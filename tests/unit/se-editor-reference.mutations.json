@@ -1,0 +1,60 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/references/se-editor-update.md",
+      "from": "`await seEditor.scan()` (all four tabs `NEW`), `await seEditor.done()`",
+      "to": "`await seEditor.done()`",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the reference creates a product overlay"
+    },
+    {
+      "file": "skills/se-widget-studio/SKILL.md",
+      "from": "[Create a product overlay](references/se-editor-update.md#create-a-product-overlay)",
+      "to": "Create a product overlay",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the reference creates a product overlay"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-update.md",
+      "from": "Read the tab context again (`tabs_context_mcp`) before the next action, take",
+      "to": "Take",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^after New overlay"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-update.md",
+      "from": "Keep the overlays tab open until [Close the tabs](#close-the-tabs)",
+      "to": "Close the overlays tab",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^after New overlay"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-update.md",
+      "from": "9. List the tabs (`tabs_context_mcp`), then close each tab",
+      "to": "9. Close each tab",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the last step lists the tabs"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-update.md",
+      "from": " The report says how many tabs the task opened and how many it closed.",
+      "to": "",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the last step lists the tabs"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-update.md",
+      "from": "11. [Close the tabs](#close-the-tabs): the new editor tab first",
+      "to": "11. Close the new editor tab first",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the last step lists the tabs"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-update.md",
+      "from": "and how many tabs the task opened and how many it [closed](#close-the-tabs).",
+      "to": ".",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the last step lists the tabs"
+    }
+  ]
+}

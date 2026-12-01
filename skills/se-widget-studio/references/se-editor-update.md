@@ -11,6 +11,8 @@ The overlay behind a sold widget's StreamElements link, the product's overlay th
 
 Every call evaluates to a JSON string. The scripts read no input's value (one of them is the overlay's link for OBS, with its key), but for `readField` and `setField`, which read only a field's own input; they never click Save, and never open the Data tab.
 
+A new product's overlay is [created](#create-a-product-overlay) with the same page scripts, its old code being the default Custom widget's.
+
 ## Load a page script
 
 No call carries a page script's text: each is 12 to 20 KB, and seven pastes on three updates cost 99,438 characters on 2026-11-03. Three calls load them instead, and what they define lasts until the tab reloads:
@@ -68,9 +70,9 @@ Ask once, in one AskUserQuestion box: name the product note the link comes from,
 7. Say what is about to be saved, then click Save once (by ref). The Save went through when the overlay's PUT answers 200 in the network log, or when "Saved!" shows. Claude in Chrome's network log kept the PUT `pending` for seconds after it ended on 2026-11-17: the page's Resource Timing says it, `performance.getEntriesByType("resource")` filtered on `kappa/v2/overlays/`, mapped to `responseStatus` and times only (a result with the URL comes back `[BLOCKED: Cookie/query string data]`).
 8. Check in the same tab: navigate it to the editor URL again, never with `force`. A navigation the page holds back means it still has unsaved changes: stop and report. After the reload, [load](#load-a-page-script) `se-editor-read.js` again, then `seEditor.use(<plan>)` and `await seEditor.canvas()`: `ok: true`, with every widget `NEW`, confirms the saved JS and CSS. A widget `UNVERIFIABLE` here is confirmed only by the hash check before Done, not by the canvas: say so in the report. HTML and FIELDS were checked by their hash before Done; after a FIELDS change, run `seEditor.labels()` again.
 
-## Close the tab
+## Close the tabs
 
-9. Close each editor tab this update opened, one at a time, and list the tabs after each close: closing an editor tab through the extension has timed out and taken its tab group along. No editor tab stays open.
+9. List the tabs (`tabs_context_mcp`), then close each tab this task opened, one at a time, and list the tabs again after each close: closing an editor tab through the extension has timed out and taken its tab group along. Close a tab outside the extension's tab group (the editor that New overlay opens) while the group still has another tab: closing a group's last tab removes the group, and the extension then no longer reaches a tab outside it (2026-11-30). No tab the task opened stays open: one that does not close is named in the report, by its title and editor link (never the OBS link), for the owner to close. The report says how many tabs the task opened and how many it closed.
 
 ## Write one field's value
 
@@ -92,4 +94,31 @@ The value lives in the open tab until a Save: neither call clicks it. Saving nee
 
 ## Report
 
-Name the product note and the overlay's editor link (never the OBS link, which carries the key), each widget with what happened to each tab (`written` or `already new`), the two commits, the Save's answer, and the result of the check after the reload. Report it as a real StreamElements change, separate from any Studio simulation.
+Name the product note and the overlay's editor link (never the OBS link, which carries the key), each widget with what happened to each tab (`written` or `already new`), the two commits, the Save's answer, the result of the check after the reload, and how many tabs the task opened and how many it [closed](#close-the-tabs). Report it as a real StreamElements change, separate from any Studio simulation.
+
+## Create a product overlay
+
+A new product's StreamElements link needs an overlay of its own, the one buyers import. It is created in the owner's account on the owner's request for this product (a launch request that names the overlay counts); otherwise ask once, in one AskUserQuestion box, naming the product note, the overlay's name, the commit, and the one Save. A product note with a `se_link` already has its overlay: [update](#before-the-approval) that one instead.
+
+1. Plan from the default code to the commit the delivery zip comes from. `se-editor-default.mjs` fetches any overlay's editor page without signing in (the test overlay's will do):
+
+   ```sh
+   node <skill>/scripts/se-editor-default.mjs --page <an overlay editor link> --out <scratchpad>/se-default
+   git -C <scratchpad>/se-default fetch -q --no-tags <widget repository> <full commit>
+   node <skill>/scripts/se-editor-plan.mjs --repo <scratchpad>/se-default --from <printed commit> --to <full commit> --out <scratchpad>/se-create-<commit>
+   ```
+
+2. Open `https://streamelements.com/dashboard/overlays` in the tab group's tab, in front, and `find` the name `[WIDGET] <product>`: if it is listed, ask before making a second one. Click New overlay by ref.
+
+   **New overlay opens the editor in a new tab, outside the extension's tab group** (`/overlay/new/editor?er=1`). Read the tab context again (`tabs_context_mcp`) before the next action, take the new tab's id from it, and count that tab among the ones this task opened. Keep the overlays tab open until [Close the tabs](#close-the-tabs): the group lives in it, and the extension reaches the new tab only while the group lives. On 2026-11-30 the overlays tab was closed first: the group went with it, the next action failed with "Couldn't determine which page this action targets", the work went on in a second editor tab of a new group, and the first one stayed open in the owner's Chrome, out of the extension's reach.
+3. The new tab asks for the overlay's resolution, 1080p already chosen: Start (by ref) creates the overlay, and the tab's URL takes its id. `https://streamelements.com/overlay/<id>/editor` is the product's editor link, the note's `se_link`.
+4. Name it `[WIDGET] <product>`, the product note's name (`[WIDGET] Date Countdown`, `[WIDGET] Streaming Bingo Widget`): triple-click the `Overlay name` box by ref, type the name, press Enter, with no `cmd+a` (it left the name wrong on 2026-11-30). Read back that one input, `document.querySelector('input[aria-label="Overlay name"]').value`, never every input: one of them holds the overlay's link for OBS, with its key.
+5. Add Widget, Static / Custom, Custom widget, each found by `find` and clicked by ref: the overlay gets one layer, `Custom widget`, 290×180 at (0, 0), selected, with the default code.
+6. [Load](#load-a-page-script) `se-editor-read.js` and `se-editor-update.js` together, then `seEditor.use(<plan>)` and `await seEditor.canvas()`: one widget, `OLD`. `seEditor.layers()` answered "No layer is listed" there on 2026-11-30; with one layer it is not needed.
+7. As in [Write every widget](#write-every-widget): `seEditor.attach()`, upload every path in the plan's `upload`, and `await seEditor.files()`. Then click the layer's Open Editor by ref, and `await seEditor.apply()`, `await seEditor.scan()` (all four tabs `NEW`), `await seEditor.done()`, and `await seEditor.canvas()` (`NEW`).
+8. Size and position, in the layer's "Position, size and style" section: triple-click Width, Height, Left, and Top by ref, type each value, press Tab, and check them on screen. The size is the layer the widget's `ETSY_LISTING.md` tells buyers to make, placed inside the 1920×1080 canvas (Streaming Bingo Widget, 720×1060 at (1180, 10); Date Countdown, 760×600 at (40, 40)); with no size there, ask.
+9. [Check the labels before the Save](#check-the-labels-before-the-save). On 2026-11-30 `labels()` found no field panel there, also with Settings open ([#65](https://github.com/guinhoshuto/se-dev-kit/issues/65)): measure the labels by their text, as that section says.
+10. [Save once, then reload the same tab](#save-once-then-reload-the-same-tab). After the reload, `seEditor.use(<plan>)` and `await seEditor.canvas()` read the widget `NEW`, and the `Overlay name` input reads the name.
+11. [Close the tabs](#close-the-tabs): the new editor tab first, while the overlays tab keeps the group, then the overlays tab.
+
+Report as [Report](#report) says, with the new editor link for the note's `se_link`, the overlay's name, the default code's commit and the product's, the layer's size and position, and how many tabs the task opened and how many it closed.
