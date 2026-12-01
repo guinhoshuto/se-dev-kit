@@ -26,6 +26,16 @@
   while closed, and one `[data-slot="field"]` row per field. A row in the Position section, outside Settings, has the
   label of a widget's field, and reading its value counts in decoyReads too.
 
+  The build of that editor seen on 2026-11-30 is chosen by ?ui=collapsible, from the editor's public JavaScript read on
+  2026-12-01 and the owner's overlay checked the same day: the code editor and the field rows of ?ui=new, but each
+  section is a Base UI collapsible whose header, a button, says aria-expanded and, while open, names its content in
+  aria-controls, and a closed section's content leaves the page, the layer list and the Settings fields with it; the
+  Settings content is built again each time it opens. Each layer of the list is an li[data-editor-action="Select
+  widget"] marked [data-selected], its name its own span, and each widget in the canvas has a se-widget with that
+  data-editor-action and no text. The Settings header stays in the page with no layer selected, where the editor shows
+  none. A field row outside every section, in the toolbar, has the label of a widget's field, and reading its value
+  counts in decoyReads.
+
   The test sets window.__FIXTURE_WIDGETS = [{name, html, css, js, fields, fieldData}] before the page loads, and reads
   window.__fixture: each widget's applied code, and counts of what was clicked and written.
 -->
@@ -53,6 +63,10 @@
   #widget-details__widget-settings [data-slot="field"] { display: block; width: 260px; }
   #widget-details__widget-settings label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #widget-details__widget-settings input, #widget-details__widget-settings textarea, #widget-details__widget-settings button { display: block; box-sizing: border-box; max-width: 100%; }
+  [data-slot="collapsible-content"] { width: 280px; }
+  [data-slot="collapsible-content"] [data-slot="field"] { display: block; width: 260px; }
+  [data-slot="collapsible-content"] label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  [data-slot="collapsible-content"] input, [data-slot="collapsible-content"] textarea, [data-slot="collapsible-content"] button { display: block; box-sizing: border-box; max-width: 100%; }
 </style>
 </head>
 <body>
@@ -86,12 +100,18 @@
     writes: 0,
     mangle: null,
     frozen: false,
-    // ?ui=new: a header click that counts in state.sections and opens nothing.
+    // ?ui=new and ?ui=collapsible: a header click that counts in state.sections and opens nothing.
     stuckSections: false
   };
   window.__fixture = state;
   const UI = new URLSearchParams(location.search).get('ui');
   const NEW_UI = UI === 'new';
+  const COLLAPSIBLE = UI === 'collapsible';
+  // The field rows and groups of the redesign's Settings section, in both of its builds.
+  const BASE_UI = NEW_UI || COLLAPSIBLE;
+  // The layer list's and the Settings section's hosts, kept here: ?ui=collapsible takes them out of the page.
+  const layersHost = document.getElementById('layers');
+  const settingsHost = document.getElementById('settings');
   const reformat = (fields) => JSON.stringify(JSON.parse(fields), null, 2);
 
   // Monaco: models live until Done disposes them.
@@ -217,9 +237,9 @@
       return [header, content];
     };
     const layersBox = tag('div');
-    layersBox.append(document.getElementById('layers'));
+    layersBox.append(layersHost);
     const settingsBox = tag('div', {id: 'widget-details__widget-settings', class: 'widget-details-expandable-content__settings'});
-    settingsBox.append(document.getElementById('settings'));
+    settingsBox.append(settingsHost);
     const position = tag('form', {class: 'widget-form widget-details-expandable-content__size'});
     const row = tag('div', {role: 'group', 'data-slot': 'field', 'data-orientation': 'vertical'});
     const decoy = tag('input', {id: 'position-decoy', class: 'decoy', type: 'text', value: 'FIXTUREPOSITION'});
@@ -228,6 +248,55 @@
     position.append(row);
     document.querySelector('.overlay-editor__toolbar').after(...section('Layers', layersBox), ...section('Settings', settingsBox),
       ...section('Position, size and style', position), ...section('Animation settings', tag('div')));
+    apply();
+  }
+  // ?ui=collapsible: the same four sections, each a Base UI collapsible; a closed one's content is out of the page.
+  if (COLLAPSIBLE) {
+    const sections = [];
+    let ids = 0;
+    const apply = () => {
+      for (const {title, root, header, panel, area} of sections) {
+        const open = expanded === title;
+        header.setAttribute('aria-expanded', String(open));
+        header.toggleAttribute('data-panel-open', open);
+        if (open) header.setAttribute('aria-controls', panel.id);
+        else header.removeAttribute('aria-controls');
+        if (!open) area.remove();
+        else if (!area.isConnected) {
+          root.append(area);
+          // The Settings content mounts again, with the selected layer's button and fields.
+          if (title === 'Settings') renderSettings();
+        }
+      }
+    };
+    const section = (title, content) => {
+      const root = tag('div', {'data-slot': 'collapsible'});
+      const header = tag('button', {type: 'button', 'data-slot': 'collapsible-trigger', 'data-editor-action': `${title} toggle expand state`});
+      header.append(tag('span', {}, title));
+      header.addEventListener('click', () => {
+        state.sections += 1;
+        if (state.stuckSections) return;
+        expanded = expanded === title ? '' : title;
+        apply();
+      });
+      const panel = tag('div', {'data-slot': 'collapsible-content', id: `base-ui-_r_${(ids += 1).toString(36)}s_`, 'data-open': ''});
+      panel.append(content);
+      const area = tag('div', {'data-slot': 'scroll-area'});
+      const viewport = tag('div', {'data-slot': 'scroll-area-viewport'});
+      viewport.append(panel);
+      area.append(viewport);
+      root.append(header);
+      sections.push({title, root, header, panel, area});
+      return root;
+    };
+    const toolbar = document.querySelector('.overlay-editor__toolbar');
+    const row = tag('div', {id: 'toolbar-decoy', role: 'group', 'data-slot': 'field', 'data-orientation': 'vertical'});
+    const decoy = tag('input', {id: 'position-decoy', class: 'decoy', type: 'text', value: 'FIXTUREPOSITION'});
+    countReads(decoy);
+    row.append(tag('label', {'data-slot': 'field-label', for: 'position-decoy'}, 'Speed'), decoy);
+    toolbar.append(row);
+    toolbar.after(section('Layers', layersHost), section('Settings', settingsHost),
+      section('Position, size and style', tag('form', {class: 'widget-details-expandable-content__size'})), section('Animation settings', tag('div')));
     apply();
   }
 
@@ -285,7 +354,7 @@
       return input;
     };
     // ?ui=new: a Base UI field row, its label a [data-slot="field-label"], and a number field committing when it is left.
-    if (NEW_UI) {
+    if (BASE_UI) {
       const row = tag('div', {role: 'group', 'data-slot': 'field', 'data-orientation': 'vertical'});
       const fieldLabel = (attributes = {}) => tag('label', {'data-slot': 'field-label', ...attributes}, label);
       const numberField = (attributes = {}) => {
@@ -340,7 +409,7 @@
   // After a layer's click: the new panel's button, then its fields, and last the layer list's mark (measured on the real
   // editor on 2026-11-05). state.unmarked is a click the list never marks.
   const renderSettings = (fieldsAfter = 0) => {
-    const settings = document.getElementById('settings');
+    const settings = settingsHost;
     settings.replaceChildren();
     const widget = state.widgets[state.selected];
     if (!widget) return;
@@ -355,7 +424,7 @@
       return;
     }
     let form;
-    if (NEW_UI) {
+    if (BASE_UI) {
       const column = tag('div', {class: 'flex min-w-0 flex-col'});
       const button = tag('button', {type: 'button', 'data-slot': 'button', class: 'my-3 self-center'}, 'Open Editor');
       button.addEventListener('click', () => openEditor(widget));
@@ -386,7 +455,7 @@
       const group = field.group ?? 'Fields';
       if (!groups.has(group)) {
         widget.expandedGroups[group] ??= groups.size === 0;
-        if (NEW_UI) groups.set(group, accordionItem(widget, group, form));
+        if (BASE_UI) groups.set(group, accordionItem(widget, group, form));
         else {
           const element = tag('custom-widget-fields-group');
           const body = tag('div', {class: 'settings-fields custom-fields'});
@@ -424,7 +493,7 @@
   // the page once Done returned (measured on 2026-11-11); this one stays in it, hidden, with its Monaco inside, so that
   // a dialog that is closing but still in the page is tested against the code that must not count it as open. The
   // default is the AngularJS Material editor above.
-  const REACT = UI === 'react' || NEW_UI;
+  const REACT = UI === 'react' || BASE_UI;
   if (REACT) {
     // A dialog of the page that is no code editor: it has no Monaco, and it stays open the whole time.
     const help = document.createElement('div');
@@ -486,7 +555,7 @@
   };
 
   const openEditor = (widget) => {
-    if (NEW_UI && expanded !== 'Settings') return;
+    if (BASE_UI && expanded !== 'Settings') return;
     if (REACT) return openReactEditor(widget);
     state.opens += 1;
     const dialog = document.createElement('md-dialog');
@@ -536,8 +605,32 @@
     });
   };
 
-  const layers = document.getElementById('layers');
-  state.widgets.forEach((widget, index) => {
+  // ?ui=collapsible: a click on a layer's row selects it; its settings show 30 ms later, the previous layer's until then,
+  // and the mark 60 ms later. A se-widget of the canvas shares the row's data-editor-action.
+  if (COLLAPSIBLE) {
+    const list = tag('ul');
+    layersHost.append(list);
+    state.widgets.forEach((widget, index) => {
+      const item = tag('li', {'data-editor-action': 'Select widget'});
+      item.append(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), tag('span', {}, widget.name),
+        tag('button', {type: 'button', 'aria-label': 'Toggle visibility off'}), tag('button', {type: 'button', 'aria-label': 'Lock layer'}));
+      item.addEventListener('click', () => {
+        state.selections += 1;
+        setTimeout(() => {
+          state.selected = index;
+          renderSettings(15);
+        }, 30);
+        setTimeout(() => {
+          if (!state.unmarked) for (const other of list.children) other.toggleAttribute('data-selected', other === item);
+        }, 60);
+      });
+      list.append(item);
+      document.getElementById('canvas').append(tag('se-widget', {'data-editor-action': 'Select widget'}));
+      renderFrame(widget);
+    });
+  }
+  const layers = layersHost;
+  if (!COLLAPSIBLE) state.widgets.forEach((widget, index) => {
     const row = tag('li', {class: 'widget-layers-list-item'});
     const header = tag('div', {class: 'widget-layers-list-item-header'});
     const name = tag('span', {class: 'widget-layers-list-item--name'}, widget.name);
