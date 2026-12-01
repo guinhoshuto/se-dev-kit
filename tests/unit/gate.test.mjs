@@ -56,9 +56,16 @@ function fake({outputs = {}, codes = {}, during = {}} = {}) {
   return {run, seen};
 }
 
+// A test that reaches the low-disk branch through this helper must not run the real machine check or write to the
+// vault through the real fechar/linhas.py: it injects its own fakes (kids below).
+const NO_CHILD = {
+  machineCheck: () => assert.fail("this test reached the machine check; inject a fake"),
+  fechar: {script: "/nonexistent/linhas.py", exec: () => assert.fail("this test reached fechar/linhas.py; inject a fake")}
+};
+
 async function gate(root, runner) {
   const lines = []; const errors = [];
-  const code = await runGate({root, run: runner.run, log: line => lines.push(line), error: line => errors.push(line), stopped: () => undefined});
+  const code = await runGate({root, run: runner.run, log: line => lines.push(line), error: line => errors.push(line), stopped: () => undefined, ...NO_CHILD});
   return {code, lines, errors, last: lines.at(-1)};
 }
 
