@@ -56,8 +56,8 @@
     },
     {
       "file": "scripts/gate.mjs",
-      "from": "${again}${tests ? ` npm test also ${skippedTests}` : ''}`; code = EXIT.notCovered;}",
-      "to": "${again}${tests ? ` npm test also ${skippedTests}` : ''}`; code = EXIT.passed;}",
+      "from": "${again}${alsoTests}`; code = EXIT.notCovered;}",
+      "to": "${again}${alsoTests}`; code = EXIT.passed;}",
       "test": "tests/unit/gate.test.mjs"
     },
     {

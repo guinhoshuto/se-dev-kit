@@ -314,15 +314,16 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
   const tests = notCoveredTestLines(below).length;
   // A skipped test names its own step; npm run test:browser is the suites' step.
   const skippedTests = `skipped ${tests} test(s) NOT COVERED, listed under it with what to run: do what each says, or name it in the question.`;
+  const alsoTests = tests ? ` npm test also ${skippedTests}` : '';
   let last; let code;
   const again = `Run npm run test:browser again, or name them in the question.`;
   if (failed) {last = `gate ${commit} FAILED at ${failed.step.name}: ${failed.shown}`; code = EXIT.failed;}
   else if (disk.length) {
     const {part, follow} = diskPart({commit, root, suites: disk, skips: (npmTest?.diskSkips ?? []).filter(skip => disk.includes(skip.suite)), machineCheck, fechar});
-    last = `gate ${commit} passed, but ${part}${uncovered.length ? ` npm test also left NOT COVERED: ${uncovered.join(', ')}. ${again}` : ''}${tests ? ` npm test also ${skippedTests}` : ''}${follow}`;
+    last = `gate ${commit} passed, but ${part}${uncovered.length ? ` npm test also left NOT COVERED: ${uncovered.join(', ')}. ${again}` : ''}${alsoTests}${follow}`;
     code = EXIT.notCovered;
   }
-  else if (uncovered.length) {last = `gate ${commit} passed, but npm test left NOT COVERED: ${uncovered.join(', ')}. ${again}${tests ? ` npm test also ${skippedTests}` : ''}`; code = EXIT.notCovered;}
+  else if (uncovered.length) {last = `gate ${commit} passed, but npm test left NOT COVERED: ${uncovered.join(', ')}. ${again}${alsoTests}`; code = EXIT.notCovered;}
   else if (tests) {last = `gate ${commit} passed, but npm test ${skippedTests}`; code = EXIT.notCovered;}
   else {last = `gate ${commit} passed: ${steps.length} step(s).`; code = EXIT.passed;}
   summary.push(last);
