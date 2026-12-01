@@ -287,6 +287,18 @@
       "from": "const noPeriod = text => text.replace(/\\.+$/, '');",
       "to": "const noPeriod = text => text;",
       "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (code === 0 && result.below.some(isDiskLine)) result.machine = machineCheck();",
+      "to": "if (code === 0 && result.below.some(isDiskLine)) result.machine = undefined;",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (code === 0 && result.below.some(isDiskLine))",
+      "to": "if (result.below.some(isDiskLine))",
+      "test": "tests/unit/gate.test.mjs"
     }
   ]
 }

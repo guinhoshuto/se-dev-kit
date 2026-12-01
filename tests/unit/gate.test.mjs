@@ -356,7 +356,9 @@ const diskHead = commit => `gate ${commit} passed, but npm test left NOT COVERED
 test("a NOT COVERED for low disk names the disk, the free space and floor, the dry run, and records the follow-up for /fechar once", async t => {
   const {root, commit} = await checkout(t);
   const kids = await children(await folder(t));
-  const {code, lines, last} = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}}), kids);
+  // The machine check is asked at the drop, right after npm test, not after the build (when the drop may be gone).
+  const during = {build: () => assert.equal(kids.calls.machine, 1, "the machine check is asked before the build")};
+  const {code, lines, last} = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}, during}), kids);
   assert.equal(code, EXIT.notCovered);
   assert.equal(last, `${diskHead(commit)} Disk sweep dry run: ${ENSAIO}. Recorded for /fechar: nova Diario/2026-12-01.md: - para o /fechar: x (sessão abc, 10:43).`);
   assert.equal(kids.calls.machine, 1);
@@ -417,13 +419,17 @@ test("disk and another cause in one run: the disk part, then today's sentence fo
   assert.equal(last, `gate ${commit} passed, but npm test left NOT COVERED for low disk: integration (2.9 GiB free on the volume of /work; browser suites need 3.0 GiB). Free some space, then run npm run test:browser. npm test also left NOT COVERED: web:browser. Run npm run test:browser again, or name them in the question. npm test also skipped 1 test(s) NOT COVERED, listed under it with what to run: do what each says, or name it in the question. For /fechar, run: python3 ${kids.script} --nova '${followText(commit, root, "integration")}'`);
 });
 
-test("a failed step keeps the FAILED line and asks neither child, even after a NOT COVERED for low disk", async t => {
+test("a failed step keeps the FAILED line and records nothing for /fechar, even after a NOT COVERED for low disk", async t => {
   const {root, commit} = await checkout(t);
   const kids = await children(await folder(t));
   const {code, last} = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}, codes: {build: 1}}), kids);
   assert.equal(code, EXIT.failed);
   assert.equal(last, `gate ${commit} FAILED at build: .cache/gate/${commit}/build.log`);
-  assert.deepEqual([kids.calls.machine, kids.calls.exec.length], [0, 0]);
+  assert.deepEqual([kids.calls.machine, kids.calls.exec.length], [1, 0], "asked at the drop, nothing recorded");
+  const failing = await children(await folder(t));
+  const npmFailed = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}, codes: {"npm test": 1}}), failing);
+  assert.equal(npmFailed.code, EXIT.failed);
+  assert.deepEqual([failing.calls.machine, failing.calls.exec.length], [0, 0], "a failed npm test asks neither child");
 });
 
 // The runner's own disk text, from the code that prints it: rewording it there breaks this test, not the gate silently.

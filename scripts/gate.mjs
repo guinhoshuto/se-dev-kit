@@ -14,7 +14,8 @@
  * of a chain that cedes. A hand-written chain that waited on
  * `maquina_livre.py --esperar` before the build stood still while that queue moved (86 min before each build, #38).
  * Only when npm test left browser suites NOT COVERED for low disk, and every step passed, does the gate ask that check
- * once, after the steps and in text mode, for its disk-sweep dry run line, which the last line quotes; it then records
+ * once, right after npm test and in text mode, for its disk-sweep dry run line of that drop, which the last line quotes
+ * (asked after the build, the drop may be gone); at the end it records
  * the follow-up for the vault's /fechar (fechar/linhas.py --nova), once per run, or prints that command (#66).
  *
  * Exit codes: 0 every step passed; 1 a step failed (or the tree changed during the gate); 2 usage, or a refusal before
@@ -55,7 +56,7 @@ with no merge base with HEAD.
 --dry-run prints the commit, the steps and the plans, and runs and writes nothing.
 Exit codes: 0 all passed, 1 a step failed, 2 usage or refusal, 3 all passed but npm test left suites or tests NOT COVERED.
 When the suites were left NOT COVERED for low disk, the last line says so with the free space and the floor npm test
-printed, adds the disk-sweep dry run line of the machine check (asked once, after the steps), and records the
+printed, adds the disk-sweep dry run line of the machine check (asked once, right after npm test), and records the
 follow-up for the vault's /fechar (fechar/linhas.py --nova), or prints that command when the script is missing.`;
 
 export function parseArgs(args) {
@@ -217,12 +218,12 @@ const noPeriod = text => text.replace(/\.+$/, '');
  * The part of the last line for suites NOT COVERED for low disk: the space and floor npm test printed, the dry run, and
  * the /fechar follow-up, recorded through `fechar.exec` when its script exists, else printed as the command to run.
  */
-function diskPart({commit, root, suites, skips, machineCheck, fechar}) {
+function diskPart({commit, root, suites, skips, machine, fechar}) {
   const volumes = [...new Set(skips.map(skip => `${skip.free} free on the volume of ${skip.path}`))];
   const floor = skips[0]?.floor;
   const where = volumes.length ? ` (${volumes.join(', ')}; browser suites need ${floor})` : '';
   let part = `npm test left NOT COVERED for low disk: ${suites.join(', ')}${where}. Free some space, then run npm run test:browser.`;
-  const sweep = dryRunLine(machineCheck());
+  const sweep = dryRunLine(machine);
   if (sweep) part += ` Disk sweep dry run: ${noPeriod(sweep)}.`;
   const short = skips.length ? ` (${skips[0].free} free, floor ${floor})` : '';
   const text = `se-dev-kit gate ${commit}: npm test left ${suites.join(', ')} NOT COVERED for low disk${short}; free some space, then run npm run test:browser in ${root} (commit ${commit}).`;
@@ -284,6 +285,8 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
     if (step.name === 'npm test') {
       result.below = notCoveredLines(output);
       result.diskSkips = diskSkips(output);
+      // Asked at the drop: on 2026-12-01 the disk was back above the floor after the build, and the check had no dry run.
+      if (code === 0 && result.below.some(isDiskLine)) result.machine = machineCheck();
       const logs = [...output.matchAll(/^Logs: (.+\/)$/gm)].at(-1);
       if (logs) result.extra.push(`Logs: ${logs[1]}`);
     }
@@ -319,7 +322,7 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
   const again = `Run npm run test:browser again, or name them in the question.`;
   if (failed) {last = `gate ${commit} FAILED at ${failed.step.name}: ${failed.shown}`; code = EXIT.failed;}
   else if (disk.length) {
-    const {part, follow} = diskPart({commit, root, suites: disk, skips: (npmTest?.diskSkips ?? []).filter(skip => disk.includes(skip.suite)), machineCheck, fechar});
+    const {part, follow} = diskPart({commit, root, suites: disk, skips: (npmTest?.diskSkips ?? []).filter(skip => disk.includes(skip.suite)), machine: npmTest?.machine, fechar});
     last = `gate ${commit} passed, but ${part}${uncovered.length ? ` npm test also left NOT COVERED: ${uncovered.join(', ')}. ${again}` : ''}${alsoTests}${follow}`;
     code = EXIT.notCovered;
   }
