@@ -116,7 +116,7 @@ const COVER = {
   orphan: ': this checkout left an orphan; run npm run kill-stale, then npm run test:browser',
   floor: `: unset ${TEST_FLOOR}, which only a test may set, then run npm run test:browser`
 };
-const cover = cause => COVER[cause] ?? '; run npm run test:browser, which waits its turn in the render slot queue';
+export const cover = cause => COVER[cause] ?? '; run npm run test:browser, which waits its turn in the render slot queue';
 
 /**
  * Whether a browser suite may run now: it waits for the render slot, then asks the machine gate. A refusal

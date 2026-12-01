@@ -5,7 +5,7 @@ import {mkdir, mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import test from "node:test";
-import {EXIT, UsageError, changedPlans, dryRun, gateBase, gitState, notCoveredSuites, parseArgs, runGate} from "../../scripts/gate.mjs";
+import {EXIT, UsageError, changedPlans, dryRun, dryRunLine, gateBase, gitState, notCoveredSuites, parseArgs, runGate, shellQuote} from "../../scripts/gate.mjs";
 
 // npm run gate is the gate of a session on one issue (AGENTS.md step 2). Sessions wrote their own zsh chains, which
 // waited on `maquina_livre.py --esperar` before npm run build while the render-slot queue moved (86 min before each
@@ -309,4 +309,135 @@ test("AGENTS.md step 2 of a session on one issue names npm run gate, and package
   assert.ok(step.includes("The gate does not fetch: `git fetch` first."), "step 2 does not say to fetch first");
   const {scripts} = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
   assert.equal(scripts.gate, "node scripts/gate.mjs");
+});
+
+// 2026-12-01 (#66): with the disk low, the gate's last line said only "run npm run test:browser again", which waits for
+// nothing the disk needs; it now names the low disk, npm test's free space and floor, the machine check's disk-sweep
+// dry run, and records the follow-up for the vault's /fechar (or prints its command).
+const DISK_RUN = [
+  "Skipped integration: only 2.9 GiB free on the volume of /work; browser suites need 3.0 GiB",
+  "Skipped web:browser: only 2.9 GiB free on the volume of /work; browser suites need 3.0 GiB",
+  "NOT COVERED: integration, web:browser. This run did not test them: the disk is low; free some space, then run npm run test:browser.",
+  "Logs: .cache/test-logs/run-5/"
+].join("\n");
+const WAIT_LINE = "NOT COVERED: integration, web:browser. This run did not test them; run npm run test:browser, which waits its turn in the render slot queue.";
+const ENSAIO = "ensaio da varredura desta queda (feito às 10:42, só leitura): 1.2 GiB liberáveis (3 pastas), em /x/ensaio.json; para mover, com o sim: `python3 ~/obsidian/AI/scripts/varredura_disco.py --valer /x/ensaio.json`";
+const MACHINE_TEXT = `a máquina está ocupada: disco baixo\n  ${ENSAIO}\n  outra linha\n`;
+const RECORDED = "nova Diario/2026-12-01.md: - para o /fechar: x (sessão abc, 10:43).";
+
+/** Fakes of the machine check and of fechar/linhas.py, counting their calls; `present` writes the script into `dir`. */
+async function children(dir, {machine = MACHINE_TEXT, answer = {code: 0, stdout: `${RECORDED}\n`, stderr: ""}, present = true} = {}) {
+  const script = join(dir, present ? "linhas.py" : join("none", "linhas.py"));
+  if (present) await writeFile(script, "# fake\n");
+  const calls = {machine: 0, exec: []};
+  return {
+    calls, script,
+    machineCheck: () => {calls.machine += 1; return machine;},
+    fechar: {script, exec: (file, args) => {calls.exec.push([file, ...args]); return answer;}}
+  };
+}
+
+async function gateWith(root, runner, kids) {
+  const lines = [];
+  const code = await runGate({root, run: runner.run, log: line => lines.push(line), error: () => {}, stopped: () => undefined, machineCheck: kids.machineCheck, fechar: kids.fechar});
+  return {code, lines, last: lines.at(-1)};
+}
+
+const followText = (commit, root, suites = "integration, web:browser") => `se-dev-kit gate ${commit}: npm test left ${suites} NOT COVERED for low disk (2.9 GiB free, floor 3.0 GiB); free some space, then run npm run test:browser in ${root} (commit ${commit}).`;
+const diskHead = commit => `gate ${commit} passed, but npm test left NOT COVERED for low disk: integration, web:browser (2.9 GiB free on the volume of /work; browser suites need 3.0 GiB). Free some space, then run npm run test:browser.`;
+
+test("a NOT COVERED for low disk names the disk, the free space and floor, the dry run, and records the follow-up for /fechar once", async t => {
+  const {root, commit} = await checkout(t);
+  const kids = await children(await folder(t));
+  const {code, lines, last} = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}}), kids);
+  assert.equal(code, EXIT.notCovered);
+  assert.equal(last, `${diskHead(commit)} Disk sweep dry run: ${ENSAIO}. Recorded for /fechar: nova Diario/2026-12-01.md: - para o /fechar: x (sessão abc, 10:43).`);
+  assert.equal(kids.calls.machine, 1);
+  assert.deepEqual(kids.calls.exec, [["python3", kids.script, "--nova", followText(commit, root)]]);
+  assert.equal(lines.filter(line => line.startsWith("Skipped ")).length, 0, "the Skipped lines stay on the npm test result, out of the summary");
+});
+
+test("with the /fechar script missing, the gate runs nothing and prints the command, quoted for the shell", async t => {
+  const {root, commit} = await checkout(t);
+  const kids = await children(await folder(t), {present: false});
+  const {code, last} = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}}), kids);
+  assert.equal(code, EXIT.notCovered);
+  assert.deepEqual(kids.calls.exec, []);
+  assert.equal(last, `${diskHead(commit)} Disk sweep dry run: ${ENSAIO}. For /fechar, run: python3 ${kids.script} --nova '${followText(commit, root)}'`);
+});
+
+test("no dry run line leaves the dry run out, and a /fechar that refuses or times out gives the command to run", async t => {
+  const {root, commit} = await checkout(t);
+  const refused = await children(await folder(t), {machine: "livre\n  ensaio de outra coisa\n", answer: {code: 2, stdout: "", stderr: "\nnão sei o id desta sessão\nmais\n"}});
+  const one = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}}), refused);
+  assert.equal(one.last, `${diskHead(commit)} Could not record it for /fechar (exit 2: não sei o id desta sessão); run: python3 ${refused.script} --nova '${followText(commit, root)}'`);
+  const timedOut = await children(await folder(t), {machine: null, answer: {code: "timeout", stdout: "", stderr: ""}});
+  const two = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}}), timedOut);
+  assert.equal(two.last, `${diskHead(commit)} Could not record it for /fechar (timeout); run: python3 ${timedOut.script} --nova '${followText(commit, root)}'`);
+});
+
+test("a NOT COVERED for another cause keeps today's last line and asks neither the machine check nor /fechar", async t => {
+  const {root, commit} = await checkout(t);
+  const orphan = "NOT COVERED: web:browser. This run did not test them: this checkout left an orphan; run npm run kill-stale, then npm run test:browser.";
+  const unrun = "NOT COVERED: web, web:browser. This run did not test them: unit failed and the run stopped there; run them with node scripts/run-tests.mjs web web:browser.";
+  const cases = [
+    [WAIT_LINE, `gate ${commit} passed, but npm test left NOT COVERED: integration, web:browser. Run npm run test:browser again, or name them in the question.`],
+    [orphan, `gate ${commit} passed, but npm test left NOT COVERED: web:browser. Run npm run test:browser again, or name them in the question.`],
+    [unrun, `gate ${commit} passed, but npm test left NOT COVERED: web, web:browser. Run npm run test:browser again, or name them in the question.`],
+    // A disk text that is not the runner's cover (the reason echoed elsewhere) is not a disk line.
+    ["NOT COVERED: integration. This run did not test them; the disk is low; whatever.", `gate ${commit} passed, but npm test left NOT COVERED: integration. Run npm run test:browser again, or name them in the question.`]
+  ];
+  for (const [line, expected] of cases) {
+    const kids = await children(await folder(t));
+    const {code, last} = await gateWith(root, fake({outputs: {"npm test": `${line}\n`}}), kids);
+    assert.equal(code, EXIT.notCovered);
+    assert.equal(last, expected);
+    assert.deepEqual([kids.calls.machine, kids.calls.exec.length], [0, 0], line);
+  }
+});
+
+test("disk and another cause in one run: the disk part, then today's sentence for the others and the skipped tests, then /fechar", async t => {
+  const {root, commit} = await checkout(t);
+  const output = [
+    "Skipped integration: only 2.9 GiB free on the volume of /work; browser suites need 3.0 GiB",
+    "NOT COVERED: integration. This run did not test them: the disk is low; free some space, then run npm run test:browser.",
+    "NOT COVERED: web:browser. This run did not test them; run npm run test:browser, which waits its turn in the render slot queue.",
+    "NOT COVERED in unit: a test # run x"
+  ].join("\n");
+  const kids = await children(await folder(t), {present: false, machine: ""});
+  const {code, last} = await gateWith(root, fake({outputs: {"npm test": output}}), kids);
+  assert.equal(code, EXIT.notCovered);
+  assert.equal(last, `gate ${commit} passed, but npm test left NOT COVERED for low disk: integration (2.9 GiB free on the volume of /work; browser suites need 3.0 GiB). Free some space, then run npm run test:browser. npm test also left NOT COVERED: web:browser. Run npm run test:browser again, or name them in the question. npm test also skipped 1 test(s) NOT COVERED, listed under it with what to run: do what each says, or name it in the question. For /fechar, run: python3 ${kids.script} --nova '${followText(commit, root, "integration")}'`);
+});
+
+test("a failed step keeps the FAILED line and asks neither child, even after a NOT COVERED for low disk", async t => {
+  const {root, commit} = await checkout(t);
+  const kids = await children(await folder(t));
+  const {code, last} = await gateWith(root, fake({outputs: {"npm test": DISK_RUN}, codes: {build: 1}}), kids);
+  assert.equal(code, EXIT.failed);
+  assert.equal(last, `gate ${commit} FAILED at build: .cache/gate/${commit}/build.log`);
+  assert.deepEqual([kids.calls.machine, kids.calls.exec.length], [0, 0]);
+});
+
+// The runner's own disk text, from the code that prints it: rewording it there breaks this test, not the gate silently.
+test("contract: the gate reads the low-disk text npm test's runner prints", async t => {
+  const {cover} = await import("../../scripts/run-tests.mjs");
+  const {browserGate} = await import("../../scripts/lib/machine.mjs");
+  const refusal = await browserGate({root: "/nowhere", paths: ["/work"], minFreeBytes: 3 * 1024 ** 3, free: async () => 2.95 * 1024 ** 3});
+  assert.equal(refusal.cause, "disk");
+  const output = `Skipped integration: ${refusal.reason}\nNOT COVERED: integration. This run did not test them${cover(refusal.cause)}.\n`;
+  const {root, commit} = await checkout(t);
+  const kids = await children(await folder(t), {machine: ""});
+  const {last} = await gateWith(root, fake({outputs: {"npm test": output}}), kids);
+  assert.ok(last.startsWith(`gate ${commit} passed, but npm test left NOT COVERED for low disk: integration (2.9 GiB free on the volume of /work; browser suites need 3.0 GiB). `), last);
+  assert.equal(kids.calls.exec.length, 1);
+});
+
+test("the /fechar command's quoting gives the text back through the shell as is", () => {
+  const text = "it's 'quoted' $HOME `x` \\ end";
+  const quoted = shellQuote(text);
+  assert.equal(quoted, "'it'\\''s '\\''quoted'\\'' $HOME `x` \\ end'");
+  assert.equal(execFileSync("/bin/sh", ["-c", `printf %s ${quoted}`], {encoding: "utf8"}), text);
+  assert.equal(shellQuote("/plain/path.py"), "/plain/path.py");
+  assert.equal(dryRunLine(`x\n   ${ENSAIO}.  \n`), `${ENSAIO}.`);
 });
