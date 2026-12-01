@@ -338,36 +338,36 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "return selected.length === 1 && selected[0] === item;",
+      "from": "return selected.length === 1 && selected[0].item === row.item;",
       "to": "return selected.length > 0;",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^a call names its layer"
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "return selected.length === 1 && selected[0] === item;",
-      "to": "return selected[0] === item;",
+      "from": "return selected.length === 1 && selected[0].item === row.item;",
+      "to": "return selected[0].item === row.item;",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^a call names its layer"
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "return selected.length === 1 && selected[0] === item;",
+      "from": "return selected.length === 1 && selected[0].item === row.item;",
       "to": "return selected.length === 1;",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^a call names its layer"
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "return isSelected() && openEditorButton() ? {ok: true, name}",
-      "to": "return openEditorButton() ? {ok: true, name}",
+      "from": "if (!isSelected()) return {ok: false",
+      "to": "if (false) return {ok: false",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^a click the layer list never marks"
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "return isSelected() && openEditorButton() ? {ok: true, name}",
-      "to": "return isSelected() ? {ok: true, name}",
+      "from": "return openEditorButton() ? {ok: true, name}",
+      "to": "return true ? {ok: true, name}",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^a call names its layer"
     },
@@ -534,7 +534,7 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "[...document.querySelectorAll(`${SETTINGS} button[data-slot=\"button\"]`)]",
+      "from": "[...panel.querySelectorAll('button[data-slot=\"button\"]')]",
       "to": "[]",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^new editor: run moves every widget"
@@ -562,15 +562,15 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "querySelectorAll(`${FIELD_LABELS}, ${NEW_FIELD_LABELS}`)",
-      "to": "querySelectorAll(FIELD_LABELS)",
+      "from": "...(panel ? panel.querySelectorAll(SETTINGS_FIELD_LABELS) : [])",
+      "to": "...[]",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^new editor: setField and readField open"
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "const NEW_FIELD_LABELS = `${SETTINGS} [data-slot",
-      "to": "const NEW_FIELD_LABELS = `[data-slot",
+      "from": "panel.querySelectorAll(SETTINGS_FIELD_LABELS)",
+      "to": "document.querySelectorAll(SETTINGS_FIELD_LABELS)",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^new editor: setField and readField open"
     },
@@ -583,8 +583,8 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-read.js",
-      "from": "if (settings && !settings.classList.contains('expanded')",
-      "to": "if (false && !settings.classList.contains('expanded')",
+      "from": "if (settings && !settings.open) {",
+      "to": "if (false) {",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^new editor: the labels call"
     },
@@ -601,6 +601,62 @@
       "to": "if (false) {",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^new editor: a Settings section that does not open"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "header.getAttribute('aria-expanded') === 'true' || ",
+      "to": "",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^collapsible editor: setField and readField"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "panel: open && id ? document.getElementById(id) : null",
+      "to": "panel: null",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^collapsible editor: setField and readField"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "'li[data-editor-action=\"Select widget\"]'",
+      "to": "'[data-editor-action=\"Select widget\"]'",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^collapsible editor: layers"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "item.hasAttribute('data-selected')",
+      "to": "true",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^collapsible editor: a call names its layer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "if (kept) return {header, open:",
+      "to": "if (null) return {header, open:",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^new editor: setField and readField open"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "if (kept.length) return kept;",
+      "to": "if (false) return kept;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^setField writes a field"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "header.click();\n    await waitFor(() => layerRows().length > 0",
+      "to": "await waitFor(() => layerRows().length > 0",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^collapsible editor: setField and readField"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "    await waitFor(() => {\n      const current = openEditorButton();\n      return current ? current !== previous : rows[0].marked();\n    }, 1500);\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^collapsible editor: run moves every widget"
     }
   ]
 }

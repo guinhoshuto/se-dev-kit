@@ -112,7 +112,8 @@ async function editor(t, widgets, {url = EDITOR, update = true, using = plan, ui
  * The fixture editor at `url` with these widgets, nothing pasted yet, served with these response headers. `ui` is the
  * fixture's code editor markup: "react" loads the page at `?ui=react`, the React dialog of StreamElements' 2026-11-11
  * redesign; "new" loads it at `?ui=new`, that dialog and the layer panel of the redesign, whose Settings section starts
- * closed; without it the page is the AngularJS Material editor.
+ * closed; "collapsible" loads it at `?ui=collapsible`, the build of that panel seen on 2026-11-30, where a closed
+ * section's content is out of the page; without it the page is the AngularJS Material editor.
  */
 async function fixture(t, widgets, {url = EDITOR, headers = {}, ui} = {}) {
   if (!browser) {
@@ -343,9 +344,12 @@ test("code that fits both commits once its placeholders are filled reads UNVERIF
 // The flows that reach the code editor, once on each markup of it: the AngularJS Material dialog and the React dialog
 // StreamElements switched to (seen 2026-11-11). The fixture's React dialog stays in the page, hidden, after Done (the
 // real one left the page), so that the visibility guard of dialog() has something to refuse.
-const SHOWN = {angular: "md-dialog.code-editor-dialog", react: "[role=\"dialog\"].bg-popover:visible", new: "[role=\"dialog\"].bg-popover:visible"};
-const IN_PAGE = {angular: "md-dialog.code-editor-dialog", react: "[role=\"dialog\"].bg-popover", new: "[role=\"dialog\"].bg-popover"};
-const UIS = {angular: undefined, react: "react", new: "new"};
+const SHOWN = {angular: "md-dialog.code-editor-dialog", react: "[role=\"dialog\"].bg-popover:visible", new: "[role=\"dialog\"].bg-popover:visible", collapsible: "[role=\"dialog\"].bg-popover:visible"};
+const IN_PAGE = {angular: "md-dialog.code-editor-dialog", react: "[role=\"dialog\"].bg-popover", new: "[role=\"dialog\"].bg-popover", collapsible: "[role=\"dialog\"].bg-popover"};
+const UIS = {angular: undefined, react: "react", new: "new", collapsible: "collapsible"};
+// The header clicks of two calls: the redesign opens Settings once and leaves it open; its 2026-11-30 build takes the
+// layer list out of the page while Settings is open, so the second call opens Layers to pick its layer, then Settings.
+const SECTIONS = {angular: 0, react: 0, new: 1, collapsible: 3};
 const NO_EDITOR = {ok: false, error: "No code editor is open."};
 
 for (const [ui, markup] of Object.entries(UIS)) {
@@ -381,7 +385,7 @@ for (const [ui, markup] of Object.entries(UIS)) {
     assert.deepEqual(codeOf(state, "halloween"), normalized(OLD), "the other widget is untouched");
     assert.deepEqual({saves: state.saves, opens: state.opens, dones: state.dones, writes: state.writes}, {saves: 0, opens: 2, dones: 2, writes: 4});
     assert.equal(await session.page.locator(IN_PAGE[ui]).count(), ui === "angular" ? 0 : 2, "the fixture's React dialog stays in the page, hidden; the AngularJS one leaves");
-    assert.equal(state.sections, ui === "new" ? 1 : 0, "the first call opened the closed Settings section, and no call closed it");
+    assert.equal(state.sections, SECTIONS[ui], "the first call opened the closed Settings section; the 2026-11-30 build's second opened Layers, then Settings again");
   });
 
   test(`${ui} editor: run moves every widget, never saves, and the canvas shows each one`, {timeout: 60_000}, async (t) => {
@@ -400,7 +404,7 @@ for (const [ui, markup] of Object.entries(UIS)) {
     for (const name of ["minimal", "halloween"]) assert.deepEqual(codeOf(state, name), normalized(NEW), `${name} has the new code`);
     assert.deepEqual(state.widgets.map(({fieldData}) => fieldData), [{speed: 3}, {speed: 9, theme: "dark"}], "DATA is never written");
     assert.deepEqual({saves: state.saves, opens: state.opens, dones: state.dones, writes: state.writes}, {saves: 0, opens: 2, dones: 2, writes: 8});
-    assert.equal(state.sections, ui === "new" ? 1 : 0, "the run opened the closed Settings section once, and never closed it");
+    assert.equal(state.sections, SECTIONS[ui], "the run opened the closed Settings section; in the 2026-11-30 build, Layers to pick the second widget, then Settings again");
     assert.equal(await session.page.locator(SHOWN[ui]).count(), 0);
     assert.equal((await session.call("seEditor.canvas()")).ok, true);
     assert.deepEqual(session.requests.filter((url) => !url.startsWith("blob:")), [markup ? `${EDITOR}?ui=${markup}` : EDITOR]);
@@ -739,6 +743,110 @@ test("new editor: a layer that is not a custom widget gets its Settings opened, 
   assert.match((await session.call("seEditor.readField('Speed', 'image')")).error, /^"image" shows no field panel: it may not be a custom widget\.$/);
   const state = await session.state();
   assert.deepEqual({sections: state.sections, opens: state.opens, decoyReads: state.decoyReads}, {sections: 1, opens: 0, decoyReads: 0});
+});
+
+// The build of that panel seen on 2026-11-30 (`?ui=collapsible`): each section is a collapsible whose content leaves
+// the page while it is closed, so the layer list is out of the page while Settings is open, and the fields while it is
+// closed. A layer is an li marked [data-selected]; each widget in the canvas is a se-widget with no name.
+const LAYERS_HEADER = "[data-editor-action=\"Layers toggle expand state\"]";
+const LAYER_ROW = "li[data-editor-action=\"Select widget\"]";
+const expandedOf = async (session, header) => session.page.getAttribute(header, "aria-expanded");
+const collapsibleEditor = (t, widgets) => editor(t, widgets, {using: null, ui: "collapsible"});
+
+test("collapsible editor: setField and readField open Layers to pick the layer and then Settings, write by label, and leave the groups as they were", {timeout: 60_000}, async (t) => {
+  const session = await collapsibleEditor(t, [widget("minimal", FORM, {items: "a, b", speed: 3})]);
+  if (!session) return;
+  assert.deepEqual([await expandedOf(session, LAYERS_HEADER), await expandedOf(session, SETTINGS_HEADER)], ["true", "false"], "the layer list is open at the load");
+  assert.equal(await session.page.locator("[data-slot=\"field\"]").count(), 1, "only the toolbar's row is in the page: the fields are out of it");
+  const answers = [];
+  const call = async (expression) => {
+    const text = await session.page.evaluate(expression);
+    answers.push(text);
+    return JSON.parse(text);
+  };
+  assert.deepEqual(await call(`seEditor.readField(${JSON.stringify(ITEMS)})`), {ok: true, layer: "minimal", label: ITEMS, value: "a, b"});
+  assert.deepEqual([await expandedOf(session, LAYERS_HEADER), await expandedOf(session, SETTINGS_HEADER)], ["false", "true"], "the call opened Settings");
+  assert.equal(await session.page.locator(LAYER_ROW).count(), 0, "which took the layer list out of the page");
+  assert.deepEqual(await call(`seEditor.setField(${JSON.stringify(ITEMS)}, "x, y", "minimal")`), {ok: true, layer: "minimal", label: ITEMS, old: "a, b", value: "x, y"});
+  assert.deepEqual(await call("seEditor.setField('Notes', 'second')"), {ok: true, layer: "minimal", label: "Notes", old: "first", value: "second"});
+  assert.deepEqual(await call("seEditor.setField('Bits', 1500)"), {ok: true, layer: "minimal", label: "Bits", old: "100", value: "1,500"});
+  // A slider is written through the number field next to it; a row in the toolbar, outside every section, shares its label.
+  assert.deepEqual(await call("seEditor.setField('Speed', 9)"), {ok: true, layer: "minimal", label: "Speed", old: "3", value: "9"});
+  assert.deepEqual(await call("seEditor.readField('Speed')"), {ok: true, layer: "minimal", label: "Speed", value: "9"});
+  assert.deepEqual(await call("seEditor.setField('Mystery items', '$10[$5 FEE], $20')"), {ok: true, layer: "minimal", label: "Mystery items", old: "$10, $20", value: "$10[$5 FEE], $20"});
+  assert.equal(await session.page.locator("[data-slot=\"accordion-trigger\"]", {hasText: "Mystery slices"}).getAttribute("aria-expanded"), "false", "a closed group stays closed");
+  for (const text of answers) assert.doesNotMatch(text, NOT_CUSTOM);
+
+  const written = {items: "x, y", speed: 9, notes: "second", bits: 1500, mystery: "$10[$5 FEE], $20"};
+  assert.deepEqual(await fieldDataOf(session), [written], "each value reached the widget's data");
+  const state = await session.state();
+  assert.deepEqual({saves: state.saves, toggles: state.toggles, sections: state.sections, selections: state.selections, renames: state.renames, decoyReads: state.decoyReads},
+    {saves: 0, toggles: 0, sections: 13, selections: 1, renames: 0, decoyReads: 0},
+    "seven calls: the first opened Settings once its layer was picked; each of the six after opened Layers to find the layer, then Settings");
+  assert.equal(await session.page.evaluate(() => document.getElementById("position-decoy").value), "FIXTUREPOSITION", "the toolbar's row is as it was");
+
+  await session.page.click("#save");
+  await session.page.reload();
+  assert.equal((await session.call(READ)).ok, true);
+  assert.equal((await session.call(UPDATE)).ok, true);
+  assert.equal(await expandedOf(session, SETTINGS_HEADER), "false", "which section is open is not saved");
+  assert.equal(JSON.parse(await session.page.evaluate("seEditor.readField('Mystery items')")).value, "$10[$5 FEE], $20", "what was saved reads back after the reload");
+  assert.equal(await expandedOf(session, SETTINGS_HEADER), "true");
+});
+
+test("collapsible editor: layers lists the layer list's names while Layers is open, and with Settings open says to open it, clicking nothing", {timeout: 60_000}, async (t) => {
+  const session = await collapsibleEditor(t, [widget("minimal", FORM, {}), widget("halloween", FORM, {})]);
+  if (!session) return;
+  assert.equal(await session.page.locator("se-widget[data-editor-action=\"Select widget\"]").count(), 2, "each widget in the canvas shares the rows' action");
+  assert.deepEqual(await session.call("seEditor.layers()"), {ok: true, layers: ["minimal", "halloween"]});
+  await session.page.click(SETTINGS_HEADER);
+  const before = (await session.state()).sections;
+  assert.deepEqual(await session.call("seEditor.layers()"), {ok: false, error: "No layer is listed: open the Layers section."});
+  assert.equal((await session.state()).sections, before, "the read-only half clicks no header");
+  assert.equal(await expandedOf(session, LAYERS_HEADER), "false");
+});
+
+test("collapsible editor: the labels call says the Settings section is closed, and measures the labels once it is open", {timeout: 60_000}, async (t) => {
+  const session = await collapsibleEditor(t, [widget("minimal", NEW_FORM, {})]);
+  if (!session) return;
+  await session.page.click(LAYER_ROW);
+  await session.page.waitForSelector(`${LAYER_ROW}[data-selected]`, {state: "attached"});
+  const texts = JSON.stringify([ITEMS, LONG, "Mystery items"]);
+  const closed = await session.page.evaluate(`seEditor.labels(${texts})`);
+  assert.doesNotMatch(closed, NOT_CUSTOM);
+  assert.equal(JSON.parse(closed).ok, false);
+  assert.match(JSON.parse(closed).error, /Settings section is closed: open it by its ref \(find "Settings" and click the ref\) and call labels\(\) again\.$/);
+  assert.equal(await expandedOf(session, SETTINGS_HEADER), "false", "the read-only half never opens it");
+  assert.equal((await session.state()).sections, 0);
+
+  await session.page.click(SETTINGS_HEADER);
+  const measured = await session.call(`seEditor.labels(${texts})`);
+  assert.equal(measured.ok, false, "a cut label fails the check");
+  assert.equal(measured.panel.overflow, false);
+  assert.deepEqual(measured.labels.map(({text, status}) => ({text, status})), [
+    {text: ITEMS, status: "whole"},
+    {text: LONG, status: "cut"},
+    {text: "Mystery items", status: "closed group, fits"}
+  ]);
+  const state = await session.state();
+  assert.deepEqual({sections: state.sections, toggles: state.toggles, decoyReads: state.decoyReads}, {sections: 1, toggles: 0, decoyReads: 0}, "only the page's own click");
+});
+
+test("collapsible editor: a call names its layer among two, and a layer that is not a custom widget says so", {timeout: 60_000}, async (t) => {
+  const session = await collapsibleEditor(t, [widget("minimal", FORM, {items: "one"}), widget("halloween", FORM, {items: "two"}), {name: "image", plain: true, ...OLD, fieldData: {}}]);
+  if (!session) return;
+  assert.match((await session.call(`seEditor.readField(${JSON.stringify(ITEMS)})`)).error, /^Name the layer, one of: minimal, halloween, image\.$/);
+  assert.deepEqual(await session.call(`seEditor.readField(${JSON.stringify(ITEMS)}, 'minimal')`), {ok: true, layer: "minimal", label: ITEMS, value: "one"});
+  assert.deepEqual(await session.call(`seEditor.readField(${JSON.stringify(ITEMS)}, 'halloween')`), {ok: true, layer: "halloween", label: ITEMS, value: "two"});
+  assert.deepEqual(await session.call(`seEditor.setField(${JSON.stringify(ITEMS)}, 'B', 'halloween')`), {ok: true, layer: "halloween", label: ITEMS, old: "two", value: "B"});
+  assert.deepEqual(await session.call(`seEditor.readField(${JSON.stringify(ITEMS)}, 'minimal')`), {ok: true, layer: "minimal", label: ITEMS, value: "one"});
+  assert.deepEqual(await fieldDataOf(session), [{items: "one"}, {items: "B"}, {}]);
+
+  assert.match((await session.call("seEditor.readField('Notes', 'image')")).error, /^"image" shows no field panel: it may not be a custom widget\.$/);
+  assert.equal(await expandedOf(session, SETTINGS_HEADER), "true", "it was said with the layer's Settings open");
+  assert.match((await session.call("seEditor.open('image')")).error, /^"image" shows no Open Editor button: it may not be a custom widget\.$/);
+  const state = await session.state();
+  assert.deepEqual({opens: state.opens, saves: state.saves, renames: state.renames, decoyReads: state.decoyReads}, {opens: 0, saves: 0, renames: 0, decoyReads: 0});
 });
 
 const READ_CALLS = ["use(plan)", "layers()", "await canvas()", "labels([texts])"];

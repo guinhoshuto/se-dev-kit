@@ -93,6 +93,46 @@
   const visible = (el) => el.getClientRects().length > 0;
   const noPlan = {ok: false, error: 'Call seEditor.use(plan) first, with the JSON se-editor-plan.mjs printed.'};
 
+  // StreamElements' redesign of 2026-11 splits the selected layer's panel into sections (Layers, Settings, Position,
+  // size and style, Animation settings), one open at a time: a click on a header opens its section and closes the open
+  // one. Which one is open lives in the tab, never in the overlay. Two builds of it, each header a
+  // `[data-editor-action="<title> toggle expand state"]`:
+  // - seen 2026-11-17 to -23: a header is a div marked `.se-widget-details-v3__header__expanded` while open, and every
+  //   section stays in the page while closed, with no height; the layer's fields are in `#widget-details__widget-settings`,
+  //   marked `.expanded` while open;
+  // - seen 2026-11-30 (the editor's public JavaScript, read on 2026-12-01): a section is a Base UI collapsible whose
+  //   header, a button, says `aria-expanded` and, while open, names its content in `aria-controls`; a closed section's
+  //   content leaves the page, the layer list and the fields with it.
+  const SETTINGS_ID = 'widget-details__widget-settings';
+  const sectionHeader = (title) => document.querySelector(`[data-editor-action="${title} toggle expand state"]`);
+  const sectionOpen = (header) => header.getAttribute('aria-expanded') === 'true' || header.classList.contains('se-widget-details-v3__header__expanded');
+  // The selected layer's Settings section, {header, open, panel}: the panel holds the layer's Open Editor button and
+  // fields, and is null while the 2026-11-30 build has the section closed. Null on the editor before the redesign.
+  const settingsSection = () => {
+    const header = sectionHeader('Settings');
+    const kept = document.getElementById(SETTINGS_ID);
+    if (kept) return {header, open: kept.classList.contains('expanded') || Boolean(header && sectionOpen(header)), panel: kept};
+    if (!header) return null;
+    const open = sectionOpen(header);
+    const id = header.getAttribute('aria-controls');
+    return {header, open, panel: open && id ? document.getElementById(id) : null};
+  };
+  // Each layer of the layer list: its name, the element a click selects it by, and whether the list marks it selected.
+  // Until the 2026-11-30 build, a `.widget-layers-list-item` marked `.selected`, its name a `.widget-layers-list-item--name`,
+  // always in the page; since, an `li[data-editor-action="Select widget"]` marked `[data-selected]`, its name its own
+  // span, in the Layers section (each widget in the canvas, a `se-widget`, has that data-editor-action too).
+  const layerRows = () => {
+    const kept = [...document.querySelectorAll('.widget-layers-list-item--name')].map((el) => {
+      const item = el.closest('.widget-layers-list-item');
+      return {name: el.textContent.trim(), item, target: el, marked: () => Boolean(item && item.classList.contains('selected'))};
+    });
+    if (kept.length) return kept;
+    return [...document.querySelectorAll('li[data-editor-action="Select widget"]')].map((item) => {
+      const own = item.querySelector(':scope > span');
+      return {name: own ? own.textContent.trim() : '', item, target: item, marked: () => item.hasAttribute('data-selected')};
+    });
+  };
+
   const use = (input) => {
     let given = input;
     try {
@@ -129,7 +169,7 @@
   };
 
   const layers = () => {
-    const names = [...document.querySelectorAll('.widget-layers-list-item--name')].map((el) => el.textContent.trim());
+    const names = layerRows().map((row) => row.name);
     const twice = [...new Set(names.filter((name, index) => names.indexOf(name) !== index))];
     if (!names.length) return {ok: false, error: 'No layer is listed: open the Layers section.'};
     return twice.length ? {ok: true, layers: names, duplicates: twice} : {ok: true, layers: names};
@@ -185,16 +225,14 @@
 
   const labels = (texts) => {
     const wanted = Array.isArray(texts) ? texts : plan() ? plan().labels : [];
-    // Since StreamElements' redesign of 2026-11 the selected layer's fields are in its Settings section, which stays in
-    // the page when closed, with no height; one section of the panel is open at a time. Each label is a
+    // Since StreamElements' redesign of 2026-11 the selected layer's fields are in its Settings section. Each label is a
     // `[data-slot="field-label"]` whose whole text is the label, an icon inside it or not (the editor's public
-    // JavaScript, read on 2026-11-22). The editor before the redesign has no such section.
-    const settings = document.querySelector('#widget-details__widget-settings');
-    if (settings && !settings.classList.contains('expanded')
-      && !document.querySelector('[data-editor-action="Settings toggle expand state"].se-widget-details-v3__header__expanded')) {
+    // JavaScript, read on 2026-11-22 and 2026-12-01). The editor before the redesign has no such section.
+    const settings = settingsSection();
+    if (settings && !settings.open) {
       return {ok: false, error: 'The selected layer\'s Settings section is closed: open it by its ref (find "Settings" and click the ref) and call labels() again.'};
     }
-    const panel = settings || [...document.querySelectorAll('.widget-form')].find(visible);
+    const panel = settings ? settings.panel : [...document.querySelectorAll('.widget-form')].find(visible);
     if (!panel) return {ok: false, error: 'No field panel is shown: select a custom widget layer and open its Settings.'};
     const edge = panel.getBoundingClientRect().right;
     const leaves = settings ? [...panel.querySelectorAll('[data-slot="field-label"]')] : [...panel.querySelectorAll('*')].filter((el) => el.children.length === 0);
@@ -229,7 +267,7 @@
     };
   };
 
-  api.core = {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan};
+  api.core = {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows};
   api.use = (input) => out(use(input));
   api.layers = () => out(layers());
   api.canvas = async () => out(await canvasState());

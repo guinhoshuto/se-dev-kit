@@ -24,7 +24,7 @@
   const api = globalThis.seEditor;
   const out = (result) => JSON.stringify(result);
   if (!api || api.version !== 1 || !api.core) return out({ok: false, error: 'Load se-editor-read.js in this tab first.'});
-  const {TABS, plan, short, tabHash, status, canvasState, noPlan} = api.core;
+  const {TABS, plan, short, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows} = api.core;
   // Each tab's name in the code editor (the name of its li.md-nav-item, the text of its React tab button), and the Monaco language of its model.
   const NAV = {html: 'html', css: 'css', js: 'js', fields: 'fields'};
   const LANGUAGE = {html: 'html', css: 'css', js: 'javascript', fields: 'json'};
@@ -33,11 +33,15 @@
   // A custom widget's fields, in the editor's own template. `.widget-form` alone would not do: the panel with the
   // overlay's link for OBS, with its key, has that class too (`.details-content.widget-form`, `#overlay-url`).
   const FIELD_LABELS = '.widget-form custom-widget-fields-group label';
-  // Since StreamElements' redesign of 2026-11, a layer's Settings section holds its Open Editor button and its fields,
-  // each a `[data-slot="field"]` row with its `[data-slot="field-label"]` (the editor's public JavaScript, read on
-  // 2026-11-22). Nothing outside that section is read: the page may still hold an input with the overlay's link.
-  const SETTINGS = '#widget-details__widget-settings';
-  const NEW_FIELD_LABELS = `${SETTINGS} [data-slot="field"] [data-slot="field-label"]`;
+  // Since StreamElements' redesign of 2026-11, a layer's Settings section (settingsSection in se-editor-read.js) holds
+  // its Open Editor button and its fields, each a `[data-slot="field"]` row with its `[data-slot="field-label"]` (the
+  // editor's public JavaScript, read on 2026-11-22 and 2026-12-01). Nothing outside that section is read: the page may
+  // still hold an input with the overlay's link.
+  const SETTINGS_FIELD_LABELS = '[data-slot="field"] [data-slot="field-label"]';
+  const settingsPanel = () => {
+    const section = settingsSection();
+    return section ? section.panel : null;
+  };
   const FIELD_ROW = 'md-input-container, .custom-fields__item, [data-slot="field"]';
   const VALUE_TYPES = ['text', 'number', 'search', 'url', 'email', 'tel'];
   // How long the editor gets to show a written value as its own: React renders it and AngularJS applies it right away.
@@ -67,28 +71,40 @@
   const doneButton = (box) => box.querySelector('.exit-code-editor')
     || [...box.querySelectorAll('button:not([role="tab"])')].find((el) => el.textContent.trim() === 'Done')
     || null;
-  const openEditorButton = () => document.querySelector('.custom-event-list-editor-button-container button')
-    || [...document.querySelectorAll(`${SETTINGS} button[data-slot="button"]`)].find((el) => el.textContent.trim() === 'Open Editor')
-    || null;
-  // The redesigned editor shows one section of the layer's panel at a time (Layers, Settings, Position, size and style,
-  // Animation settings), and a click on the open one's header closes it. Which one is open lives in the tab, not in the
-  // overlay, so opening Settings is never saved; it closes the layer list, but the calls pick a layer by the page's
-  // markup, where the list stays. The editor before the redesign has no such header, and nothing is clicked there.
-  const settingsHeader = () => document.querySelector('[data-editor-action="Settings toggle expand state"]');
+  const openEditorButton = () => {
+    const panel = settingsPanel();
+    return document.querySelector('.custom-event-list-editor-button-container button')
+      || (panel && [...panel.querySelectorAll('button[data-slot="button"]')].find((el) => el.textContent.trim() === 'Open Editor'))
+      || null;
+  };
+  // The redesigned editor shows one section of the layer's panel at a time, and a click on the open one's header closes
+  // it. Which one is open lives in the tab, not in the overlay, so opening a section is never saved. Settings is open
+  // once its panel is in the page. The editor before the redesign has no such header, and nothing is clicked there.
   const settingsOpen = () => {
-    const content = document.querySelector(SETTINGS);
-    return settingsHeader().classList.contains('se-widget-details-v3__header__expanded') || Boolean(content && content.classList.contains('expanded'));
+    const section = settingsSection();
+    return Boolean(section && section.open && section.panel);
   };
   const openSettings = async (name) => {
-    if (!settingsHeader()) return {ok: true, clicked: false};
+    const section = settingsSection();
+    if (!section || !section.header) return {ok: true, clicked: false};
     if (!settingsOpen()) {
-      settingsHeader().click();
+      section.header.click();
       if (!(await waitFor(settingsOpen, 1500))) {
         return {ok: false, error: `"${name}": its Settings section did not open: open it by its ref (find "Settings" and click the ref) and call again.`};
       }
       return {ok: true, clicked: true};
     }
     return {ok: true, clicked: false};
+  };
+  // A layer is picked in the layer list. The 2026-11-30 build takes the list out of the page while the Layers section is
+  // closed, as it is whenever Settings is open: then the Layers section is opened first, which closes Settings, and the
+  // call opens Settings again once the layer is selected.
+  const listedLayers = async () => {
+    const header = sectionHeader('Layers');
+    if (layerRows().length || !header || sectionOpen(header)) return layerRows();
+    header.click();
+    await waitFor(() => layerRows().length > 0, 1500);
+    return layerRows();
   };
   const hidden = () => (document.visibilityState === 'visible' ? null
     : {ok: false, error: 'The editor tab is in the background, where its timers stall: bring it to the front and call again.'});
@@ -223,17 +239,18 @@
     const stop = hidden();
     if (stop) return stop;
     if (dialog()) return {ok: false, error: 'A code editor is already open: close it with seEditor.done() first.'};
-    const rows = [...document.querySelectorAll('.widget-layers-list-item--name')].filter((el) => el.textContent.trim() === name);
+    const rows = (await listedLayers()).filter((row) => row.name === name);
     if (rows.length !== 1) {
       return {ok: false, error: rows.length ? `${rows.length} layers are named "${name}": tell them apart by ref instead.` : `No layer is named "${name}".`};
     }
     const previous = openEditorButton();
-    rows[0].click();
-    // The selected layer's settings replace the previous one's; wait for its Open Editor button, open its Settings
-    // section, then take what is there.
+    rows[0].target.click();
+    // The selected layer's settings replace the previous one's; wait for its Open Editor button (or, while the closed
+    // Settings section is out of the page, for the list to mark the layer), open its Settings section, then take what
+    // is there.
     await waitFor(() => {
       const current = openEditorButton();
-      return current && current !== previous ? current : null;
+      return current ? current !== previous : rows[0].marked();
     }, 1500);
     const settings = await openSettings(name);
     if (!settings.ok) return settings;
@@ -295,20 +312,20 @@
 
   const layerClicks = new Map();
   const selectLayer = async (given) => {
-    const rows = [...document.querySelectorAll('.widget-layers-list-item--name')];
-    const names = rows.map((el) => el.textContent.trim());
+    const rows = await listedLayers();
+    const names = rows.map((row) => row.name);
     if (given === undefined && names.length !== 1) {
       return {ok: false, error: names.length ? `Name the layer, one of: ${names.join(', ')}.` : 'No layer is listed: open the Layers section.'};
     }
     const name = given === undefined ? names[0] : given;
-    const matching = rows.filter((el) => el.textContent.trim() === name);
+    const matching = rows.filter((row) => row.name === name);
     if (matching.length !== 1) {
       return {ok: false, error: matching.length ? `${matching.length} layers are named "${name}": rename one or tell them apart first.` : `No layer is named "${name}".`};
     }
-    const item = matching[0].closest('.widget-layers-list-item');
+    const [row] = matching;
     const isSelected = () => {
-      const selected = document.querySelectorAll('.widget-layers-list-item.selected');
-      return selected.length === 1 && selected[0] === item;
+      const selected = layerRows().filter((other) => other.marked());
+      return selected.length === 1 && selected[0].item === row.item;
     };
     // A second click on a layer's name within 500 ms opens its rename input, so a selected layer gets no click, and one
     // left and come back to in that time waits for it.
@@ -316,24 +333,26 @@
       const early = (layerClicks.get(name) ?? 0) + RENAME_MS - Date.now();
       if (early > 0) await sleep(early);
       layerClicks.set(name, Date.now());
-      matching[0].click();
+      row.target.click();
       // After the click come the new panel's button, its fields, and last the mark in the layer list, 43 to 69 ms later
       // (measured on 2026-11-05). Until the mark, the list names the previous layer and the page may hold its fields.
       await waitFor(isSelected, 3000);
     }
-    if (isSelected()) {
-      const section = await openSettings(name);
-      if (!section.ok) return section;
-      if (section.clicked) await waitFor(openEditorButton, 1500);
-    }
-    return isSelected() && openEditorButton() ? {ok: true, name}
+    // The 2026-11-30 build takes the list out of the page when Settings opens, so the mark is read before.
+    if (!isSelected()) return {ok: false, error: `"${name}" shows no field panel: it may not be a custom widget.`};
+    const section = await openSettings(name);
+    if (!section.ok) return section;
+    if (section.clicked) await waitFor(openEditorButton, 1500);
+    return openEditorButton() ? {ok: true, name}
       : {ok: false, error: `"${name}" shows no field panel: it may not be a custom widget.`};
   };
 
   // A closed group keeps its inputs in the page, and a group left open is saved with the overlay, so no group is opened.
   const fieldInput = (label, layer) => {
     if (typeof label !== 'string' || !label.trim()) return {ok: false, error: "Pass the field's label."};
-    const matching = [...document.querySelectorAll(`${FIELD_LABELS}, ${NEW_FIELD_LABELS}`)].filter((el) => el.textContent.trim() === label.trim());
+    const panel = settingsPanel();
+    const labels = [...document.querySelectorAll(FIELD_LABELS), ...(panel ? panel.querySelectorAll(SETTINGS_FIELD_LABELS) : [])];
+    const matching = labels.filter((el) => el.textContent.trim() === label.trim());
     if (!matching.length) {
       return {ok: false, error: `No field of "${layer}" is labelled "${label}": nothing was read or written. A field its FIELDS show only under a condition may be hidden now.`};
     }
