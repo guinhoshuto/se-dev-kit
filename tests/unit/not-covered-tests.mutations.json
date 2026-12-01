@@ -93,8 +93,8 @@
     },
     {
       "file": "scripts/gate.mjs",
-      "from": "${tests ? ` npm test also ${skippedTests}` : ''}",
-      "to": "",
+      "from": "const alsoTests = tests ? ` npm test also ${skippedTests}` : '';",
+      "to": "const alsoTests = '';",
       "test": "tests/unit/gate.test.mjs",
       "name": "^a test npm test skipped NOT COVERED"
     },

@@ -56,8 +56,8 @@
     },
     {
       "file": "scripts/gate.mjs",
-      "from": "or name them in the question.${tests ? ` npm test also ${skippedTests}` : ''}`; code = EXIT.notCovered;}",
-      "to": "or name them in the question.${tests ? ` npm test also ${skippedTests}` : ''}`; code = EXIT.passed;}",
+      "from": "${again}${alsoTests}`; code = EXIT.notCovered;}",
+      "to": "${again}${alsoTests}`; code = EXIT.passed;}",
       "test": "tests/unit/gate.test.mjs"
     },
     {
@@ -226,6 +226,78 @@
       "file": "AGENTS.md",
       "from": " The gate does not fetch: `git fetch` first.",
       "to": "",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "/^NOT COVERED: .+?\\. This run did not test them: the disk is low; /",
+      "to": "/the disk is low; /",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": ".map(([, suite, free, path, floor]) => ({suite, free, path, floor}))",
+      "to": ".map(([, suite, free, path, floor]) => ({suite, free: floor, path, floor: free}))",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": ".find(line => line.startsWith('ensaio da varredura desta queda'))",
+      "to": ".find(line => line.includes('ensaio'))",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "else if (disk.length) {",
+      "to": "else if (disk.length || uncovered.length) {",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "const {code, stdout, stderr} = fechar.exec('python3', [fechar.script, '--nova', text]);",
+      "to": "fechar.exec('python3', [fechar.script, '--nova', text]); const {code, stdout, stderr} = fechar.exec('python3', [fechar.script, '--nova', text]);",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (!existsSync(fechar.script)) follow",
+      "to": "if (false) follow",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (code === 0) follow",
+      "to": "if (code === 0 || code === 2) follow",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "text.replaceAll(\"'\", \"'\\\\''\")",
+      "to": "text.replaceAll(\"'\", \"\\\\'\")",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "${uncovered.length ? ` npm test also left NOT COVERED",
+      "to": "${false ? ` npm test also left NOT COVERED",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "const noPeriod = text => text.replace(/\\.+$/, '');",
+      "to": "const noPeriod = text => text;",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (code === 0 && result.below.some(isDiskLine)) result.machine = machineCheck();",
+      "to": "if (code === 0 && result.below.some(isDiskLine)) result.machine = undefined;",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (code === 0 && result.below.some(isDiskLine))",
+      "to": "if (result.below.some(isDiskLine))",
       "test": "tests/unit/gate.test.mjs"
     }
   ]
