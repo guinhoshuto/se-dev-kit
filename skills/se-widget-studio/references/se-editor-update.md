@@ -27,6 +27,8 @@ Through a Stateroom browser tab instead of Claude in Chrome, `panel eval --text-
 
 The code editor's dialog was found redesigned on 2026-11-11 (the script had last written through the old one on 2026-11-03): the AngularJS Material `md-dialog.code-editor-dialog`, with `li.md-nav-item[name]` tabs and an `.exit-code-editor` Done button, became a React `[role="dialog"]` holding a Monaco editor, with `button[role="tab"]` tabs (HTML, CSS, JS, Fields, Data) and a `button` that reads "Done". When measured on 2026-11-11 it left the page once Done returned, but a closing dialog can still be in the page for a moment, so only one that is on screen counts as open. `se-editor-update.js` finds both: `dialog()` takes the old dialog, else a `[role="dialog"]` that holds a `.monaco-editor` and is on screen, and `tabButton` and `doneButton` do the same for the tabs and Done. If StreamElements redesigns it again, `run` answers "Open Editor did not open the code editor" and `scan` answers "No code editor is open" while the dialog is on the screen: read the new dialog's markup in the tab, change those three finders in `se-editor-update.js`, and prove it on the test overlay before any sold one.
 
+The layer panel's markup changes with StreamElements' builds, for every overlay at once, not overlay by overlay: on 2026-11-30 a new build left `labels()` with "No field panel is shown" and `layers()` with "No layer is listed" on a new product overlay, and the test overlay showed the same markup on 2026-12-01 (#65). When a call answers either while the panel is on screen, read the current public bundle first (the `/overlay/assets/index-*.js` the editor page names, fetched with `curl`, no sign-in) for `toggle expand state` and `Select widget`, then prove the change on the test overlay.
+
 ## Before the approval
 
 1. Plan, on the widget repository, from the commit the overlay has (the product note or the previous update says which) to the new one, into a new folder of the session's scratchpad (the browser tool's file upload reads only what the session can read):
@@ -73,6 +75,8 @@ Ask once, in one AskUserQuestion box: name the product note the link comes from,
 ## Close the tabs
 
 9. List the tabs (`tabs_context_mcp`), then close each tab this task opened, one at a time, and list the tabs again after each close: closing an editor tab through the extension has timed out and taken its tab group along. Close a tab outside the extension's tab group (the editor that New overlay opens) while the group still has another tab: closing a group's last tab removes the group, and the extension then no longer reaches a tab outside it (2026-11-30). No tab the task opened stays open: one that does not close is named in the report, by its title and editor link (never the OBS link), for the owner to close. The report says how many tabs the task opened and how many it closed.
+
+   Before closing an editor tab where nothing was to change (only `labels()`, `layers()`, `canvas()`, or `readField`), read its Undo button, `document.querySelector('[aria-label^="Undo"]').disabled`: `true` means the overlay holds no change; opening sections and selecting layers left it `true` on the test overlay on 2026-12-01. `false` means something changed: do not close the tab or Save, and report it.
 
 ## Write one field's value
 
