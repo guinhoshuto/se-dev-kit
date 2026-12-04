@@ -1039,7 +1039,7 @@ test('create resumes the checkpointed ID and verifies name, geometry and persist
   const repo = join(root, 'widget');
   execFileSync('git', ['-C', repo, 'update-ref', 'refs/remotes/origin/main', plan.to]);
   const zip = join(folder, 'delivery.zip'); await writeFile(zip, 'fixture delivery');
-  const spec = publicationRequest({mode: 'create', product: 'Fixture', name: '[WIDGET] Fixture', repo, to: plan.to,
+  const spec = publicationRequest({mode: 'create', noteBinding: {product: 'Fixture', proposalHash: 'a'.repeat(64)}, product: 'Fixture', name: '[WIDGET] Fixture', repo, to: plan.to,
     zip, defaultPage: EDITOR, layers: ['Custom widget'], geometry: {width: 720, height: 600, left: 0, top: 10},
     destination: {selector: '#account', text: 'Fixture account'}});
   // Only configured-ID resumption is exercised: actual allocation/menu selectors need authenticated UI validation.
@@ -1064,4 +1064,11 @@ test('create resumes the checkpointed ID and verifies name, geometry and persist
   assert.equal(result.ok, true, JSON.stringify(result)); assert.equal(result.state, 'saved-and-reopened');
   assert.equal(result.editor, EDITOR); assert.equal(finishes, 1);
   assert.ok(Object.values(result.hashes['Custom widget']).every((tab) => tab.startsWith('NEW ')));
+  const receipt = JSON.parse(readFileSync(result.receipt, 'utf8'));
+  assert.deepEqual(receipt.verified, {name: true, geometry: true, tabs: true});
+  assert.equal(receipt.noteProposalHash, spec.noteBinding.proposalHash);
+  const verified = await runEgo(runtime, {action: 'verify', input, folder, approve: digest(envelope)});
+  assert.equal(verified.state, 'verified-without-save'); assert.equal(verified.editor, EDITOR);
+  assert.equal((await session.state()).saves, 0, 'read-only receipt recovery does not click Save');
+  assert.equal(finishes, 2);
 });

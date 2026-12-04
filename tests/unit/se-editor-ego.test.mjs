@@ -15,7 +15,7 @@ function fixture(t) {
   git('init', '-q'); writeFileSync(join(folder, 'zip.zip'), 'fixture-zip');
   git('add', '.'); git('commit', '-qm', 'fixture');
   const to = git('rev-parse', 'HEAD'); git('update-ref', 'refs/remotes/origin/main', to);
-  const spec = {mode: 'create', product: 'Fixture', name: '[WIDGET] Fixture', repo: folder, to, zip: join(folder, 'zip.zip'),
+  const spec = {mode: 'create', noteBinding: {product: 'Fixture', proposalHash: 'a'.repeat(64)}, product: 'Fixture', name: '[WIDGET] Fixture', repo: folder, to, zip: join(folder, 'zip.zip'),
     defaultPage: 'https://streamelements.com/overlay/0123456789abcdef01234567/editor',
     layers: ['Custom widget'], geometry: {width: 720, height: 600, left: 0, top: 10}, destination: {selector: '#account', text: 'Fixture account'}};
   return {folder, spec, git};

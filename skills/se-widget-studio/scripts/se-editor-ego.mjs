@@ -7,7 +7,7 @@ import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {plan} from './se-editor-plan.mjs';
 import {defaultWidget} from './se-editor-default.mjs';
-import {applyTransaction, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK} from './se-editor-transaction.mjs';
+import {applyTransaction, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, isNew, target} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
 const sha = (repo, rev) => git(repo, 'rev-parse', '--verify', rev + '^{commit}');
@@ -25,6 +25,7 @@ export function request(value) {
     result.editor = editorURL(value.editor);
     result.from = sha(result.repo, value.from);
   } else {
+    if (!value.noteBinding || value.noteBinding.product !== value.product || !/^[a-f0-9]{64}$/.test(value.noteBinding.proposalHash)) throw new Error('PRODUCT_NOTE_PLAN_REQUIRED');
     if (value.dir) throw new Error('CREATE_REQUIRES_ROOT_LAYOUT');
     editorURL(value.defaultPage);
     if (!value.zip || !value.destination?.selector || !value.destination?.text || !value.defaultPage
@@ -91,7 +92,7 @@ export async function runEgo(runtime, config) {
     const folder = resolve(config.folder);
     const envelopeFile = join(folder, 'plan.json');
     const checkpointFile = join(folder, 'checkpoint.json');
-    let envelope = config.action === 'apply' ? readJSON(envelopeFile) : null;
+    let envelope = config.action !== 'plan' ? readJSON(envelopeFile) : null;
     if (envelope && digest(envelope) !== config.approve) throw new Error('PLAN_APPROVAL_HASH_MISMATCH');
     const spec = envelope ? envelope.request : request({...input, ...(config.dir ? {dir: config.dir} : {})});
     if (envelope && config.dir && config.dir !== spec.dir) throw new Error('PLAN_DIRECTORY_MISMATCH');
@@ -126,12 +127,13 @@ export async function runEgo(runtime, config) {
       }
       privateJSON(envelopeFile, envelope, true);
       await task.finish({keep: []});
-      return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), from: code.from, to: code.to, layers: spec.layers, product: spec.product, editor: spec.editor, changedTabs: Object.keys(code.tabs).filter((tab) => code.tabs[tab].old !== code.tabs[tab].new), create: spec.mode === 'create' ? {name: spec.name, geometry: spec.geometry, zipHash: spec.zipHash, destination: spec.destination.text} : undefined, saveCount: 1};
+      return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), from: code.from, to: code.to, layers: spec.layers, product: spec.product, editor: spec.editor, changedTabs: Object.keys(code.tabs).filter((tab) => code.tabs[tab].old !== code.tabs[tab].new), noteBinding: spec.noteBinding, create: spec.mode === 'create' ? {name: spec.name, geometry: spec.geometry, zipHash: spec.zipHash, destination: spec.destination.text} : undefined, saveCount: 1};
     }
     stage = 'APPLY';
     if (spec.mode === 'create') {
       if (checkpoint.phase === 'create-intent') throw new Error('CREATE_ID_UNCERTAIN_RECONCILE');
       if (!checkpoint.editor) {
+        if (config.action === 'verify') throw new Error('CREATE_ID_REQUIRED_FOR_VERIFY');
         await page.goto('https://streamelements.com/dashboard/overlays');
         await destination(page, spec.destination);
         requireOK(await page.evaluate((name) => ({ok: ![...document.querySelectorAll('a, span')].some((el) => el.textContent.trim() === name)}), spec.name), 'DUPLICATE_OVERLAY_RECONCILE');
@@ -152,6 +154,7 @@ export async function runEgo(runtime, config) {
       async function finishCreate(created) {
         if (checkpoint.phase === 'configure-intent') throw new Error('CREATE_CONFIGURATION_UNCERTAIN_RECONCILE');
         if (checkpoint.phase === 'created') {
+          if (config.action === 'verify') throw new Error('PUBLICATION_NOT_VERIFIED');
           checkpoint.phase = 'configure-intent'; persist(checkpoint);
           await nameOverlay(created, spec.name, true);
           for (const text of ['Add Widget', 'Static / Custom', 'Custom widget']) await exact(created, text);
@@ -159,17 +162,39 @@ export async function runEgo(runtime, config) {
           checkpoint.phase = 'configured'; persist(checkpoint);
         }
         const operation = {...envelope, editor: checkpoint.editor};
+        await target(created, checkpoint.editor);
         await nameOverlay(created, spec.name, false);
         if (!checkpoint.baseline) { checkpoint.baseline = await observe(created, envelope.code, spec.layers); persist(checkpoint); }
         operation.baseline = checkpoint.baseline;
-        const result = await applyTransaction(created, operation, checkpoint, persist);
+        let result;
+        if (config.action === 'verify') {
+          if (!['verified', 'publication-verified'].includes(checkpoint.phase)) throw new Error('PUBLICATION_NOT_VERIFIED');
+          const observed = await observe(created, envelope.code, spec.layers);
+          if (!isNew(observed.scans)) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
+          result = {ok: true, state: 'verified-without-save', hashes: observed.scans};
+        } else result = await applyTransaction(created, operation, checkpoint, persist);
         await nameOverlay(created, spec.name, false);
         await geometry(created, spec.geometry, false);
+        await target(created, checkpoint.editor);
+        const receipt = {version: 1, kind: 'se-editor-publication', planDigest: digest(envelope), product: spec.product,
+          editor: checkpoint.editor, to: spec.to, zipHash: spec.zipHash, geometry: spec.geometry,
+          hashes: Object.fromEntries(Object.entries(envelope.code.tabs).map(([tab, expected]) => [tab, expected.new])),
+          verified: {name: true, geometry: true, tabs: true}, noteProposalHash: spec.noteBinding?.proposalHash};
+        const receiptPath = join(folder, 'receipt.json');
+        privateJSON(receiptPath, receipt);
+        checkpoint.phase = 'publication-verified'; checkpoint.receiptHash = digest(receipt); persist(checkpoint);
         await task.finish({keep: []});
-        return {...result, editor: checkpoint.editor};
+        return {...result, editor: checkpoint.editor, receipt: receiptPath, receiptHash: digest(receipt)};
       }
     }
     await page.goto(envelope.editor);
+    if (config.action === 'verify') {
+      await target(page, envelope.editor);
+      const observed = await observe(page, envelope.code, envelope.layers);
+      if (!isNew(observed.scans)) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
+      await task.finish({keep: []});
+      return {ok: true, state: 'verified-without-save', hashes: observed.scans};
+    }
     const result = await applyTransaction(page, envelope, checkpoint, persist);
     await task.finish({keep: []});
     return result;
@@ -184,8 +209,8 @@ function entryPoint() {
 if (entryPoint()) {
   const [action, ...args] = process.argv.slice(2);
   const option = (key) => args[args.indexOf(key) + 1];
-  if (!['plan', 'apply'].includes(action) || !args.includes('--input') || !args.includes('--out') || (action === 'apply' && !args.includes('--approve'))) {
-    console.log('Usage: node se-editor-ego.mjs plan|apply --input <request.json> --out <task-folder> [--dir <customer-build>] [--approve <plan-sha256>]');
+  if (!['plan', 'apply', 'verify'].includes(action) || !args.includes('--input') || !args.includes('--out') || (action !== 'plan' && !args.includes('--approve'))) {
+    console.log('Usage: node se-editor-ego.mjs plan|apply|verify --input <request.json> --out <task-folder> [--dir <customer-build>] [--approve <plan-sha256>]');
     process.exit(2);
   }
   const config = {action, input: resolve(option('--input')), folder: resolve(option('--out')), dir: args.includes('--dir') ? option('--dir') : null, approve: args.includes('--approve') ? option('--approve') : null};

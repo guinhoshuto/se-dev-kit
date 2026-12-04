@@ -85,7 +85,7 @@ export async function applyTransaction(page, envelope, checkpoint, persist) {
     if (checkpoint.phase === 'save-intent') { checkpoint.phase = 'verified'; persist(checkpoint); }
     return {ok: true, state: 'already-applied', hashes: before.scans, matched: Object.fromEntries(TABS.map((tab) => [tab, envelope.code.tabs[tab].new]))};
   }
-  if (checkpoint.phase === 'save-intent' || checkpoint.phase === 'verified') throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
+  if (['save-intent', 'verified', 'publication-verified'].includes(checkpoint.phase)) throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
   if (digest(before) !== digest(envelope.baseline)) throw new Error('BASELINE_CHANGED');
   requireOK(await call(page, 'seEditor.attach'), 'UPLOAD_REFUSED');
   await page.setInputFiles('#se-editor-update-files', envelope.code.upload);
