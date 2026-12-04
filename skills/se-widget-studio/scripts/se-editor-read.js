@@ -238,7 +238,21 @@
     const leaves = settings ? [...panel.querySelectorAll('[data-slot="field-label"]')] : [...panel.querySelectorAll('*')].filter((el) => el.children.length === 0);
     const results = wanted.map((text) => {
       const matches = leaves.filter((el) => el.textContent.trim() === text);
-      if (!matches.length) return {text, status: 'not found'};
+      if (!matches.length) {
+        // Asset rows can have a plain text leaf instead of field-label. Restrict the fallback to this
+        // Settings panel, one visible exact leaf, and measure both its box and its parent's edge.
+        const fallback = [...panel.querySelectorAll('*')].filter((el) => !el.children.length
+          && el.textContent.trim() === text && visible(el) && !el.closest('button, input, textarea, select'));
+        if (fallback.length !== 1) return {text, status: fallback.length ? 'ambiguous' : 'not found'};
+        const leaf = fallback[0];
+        const outer = box(leaf);
+        const range = document.createRange();
+        range.selectNodeContents(leaf);
+        const bounds = range.getBoundingClientRect();
+        const parent = leaf.parentElement.getBoundingClientRect();
+        const cut = outer.scrollWidth > outer.clientWidth + 1 || bounds.right > Math.min(edge, parent.right) + 1;
+        return {text, status: cut ? 'cut' : 'whole', fallback: true, width: outer.scrollWidth, room: outer.clientWidth};
+      }
       const shown = matches.filter(visible);
       if (shown.length) {
         for (const leaf of shown) {

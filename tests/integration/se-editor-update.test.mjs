@@ -954,3 +954,114 @@ test("under a Content Security Policy that forbids eval, the load throws with no
   assert.equal(await session.page.evaluate(() => typeof seEditor), "undefined");
   assert.equal(await session.inputs(), 1);
 });
+
+// Contract of the short Ego path against the same persisted editor fixture.
+import {applyTransaction, observe, digest} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+const adapter = (page) => ({
+  evaluate: (...args) => page.evaluate(...args),
+  goto: (...args) => page.goto(...args),
+  setInputFiles: (selector, paths) => page.locator(selector).setInputFiles(paths)
+});
+
+test('Ego transaction saves once, reopens all four tabs, preserves DATA, and repeated application is a no-op', {timeout: 60_000}, async (t) => {
+  // The short label avoids an intentional overflow elsewhere in this fixture.
+  const code = {...plan, labels: ['Speed']};
+  const session = await fixture(t, [widget('minimal')]);
+  if (!session) return;
+  const page = adapter(session.page);
+  const baseline = await observe(page, code, ['minimal']);
+  const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline};
+  const checkpoint = {phase: 'planned'};
+  const phases = [];
+  const result = await applyTransaction(page, envelope, checkpoint, (value) => phases.push(value.phase));
+  assert.equal(result.state, 'saved-and-reopened');
+  assert.deepEqual(phases, ['save-intent', 'verified']);
+  assert.ok(Object.values(result.hashes.minimal).every((tab) => tab.startsWith('NEW ')));
+  assert.deepEqual((await session.state()).widgets[0].fieldData, {speed: 3});
+  const second = await applyTransaction(page, envelope, checkpoint, () => assert.fail('no-op must not save'));
+  assert.equal(second.state, 'already-applied');
+  assert.equal((await session.state()).saves, 0, 'counter resets on reload; no second Save');
+  assert.equal((await session.state()).decoyReads, 0);
+});
+
+test('Ego transaction refuses changed baseline, ambiguous layer and uncertain Save without writing', {timeout: 60_000}, async (t) => {
+  const session = await fixture(t, [widget('minimal')]);
+  if (!session) return;
+  const page = adapter(session.page);
+  const baseline = await observe(page, plan, ['minimal']);
+  const envelope = {editor: EDITOR, code: plan, layers: ['minimal'], baseline};
+  await assert.rejects(applyTransaction(page, {...envelope, baseline: {}}, {}, () => {}), /BASELINE_CHANGED/);
+  await assert.rejects(applyTransaction(page, envelope, {phase: 'save-intent'}, () => {}), /SAVE_UNCERTAIN_RECONCILE_NO_RETRY/);
+  const ambiguous = await fixture(t, [widget('same'), widget('same')]);
+  await assert.rejects(observe(adapter(ambiguous.page), plan, ['same']), /LAYER_MISSING_OR_AMBIGUOUS/);
+  assert.equal((await session.state()).saves, 0);
+  assert.equal(digest(await observe(page, plan, ['minimal'])), digest(baseline));
+});
+
+test('Ego transaction never retries an unpersisted Save', {timeout: 60_000}, async (t) => {
+  const session = await fixture(t, [widget('minimal')]);
+  if (!session) return;
+  const page = adapter(session.page);
+  const code = {...plan, labels: ['Speed']};
+  const baseline = await observe(page, code, ['minimal']);
+  await session.page.evaluate(() => document.querySelector('#save').replaceWith(document.querySelector('#save').cloneNode(true)));
+  const checkpoint = {};
+  const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline};
+  await assert.rejects(applyTransaction(page, envelope, checkpoint, () => {}), /PERSISTENCE_INCONCLUSIVE_NO_RETRY/);
+  assert.equal(checkpoint.phase, 'save-intent');
+  await assert.rejects(applyTransaction(page, envelope, checkpoint, () => {}), /SAVE_UNCERTAIN_RECONCILE_NO_RETRY/);
+});
+
+test('label fallback measures one exact visible leaf and refuses absent, ambiguous or clipped text', {timeout: 60_000}, async (t) => {
+  const session = await editor(t, [widget('minimal')], {ui: 'collapsible'});
+  if (!session) return;
+  await session.call("seEditor.open('minimal')"); await session.call('seEditor.done()');
+  await session.page.evaluate(() => {
+    const panel = seEditor.core.settingsSection().panel;
+    const row = document.createElement('div'); row.id = 'fallback'; row.style.width = '150px';
+    row.innerHTML = '<span>Decoration image</span>'; panel.append(row);
+  });
+  let result = await session.call("seEditor.labels(['Decoration image'])");
+  assert.equal(result.labels[0].status, 'whole'); assert.equal(result.labels[0].fallback, true);
+  await session.page.evaluate(() => document.querySelector('#fallback').style.width = '10px');
+  assert.equal((await session.call("seEditor.labels(['Decoration image'])")).labels[0].status, 'cut');
+  await session.page.evaluate(() => { const span = document.createElement('span'); span.textContent = 'Decoration image'; document.querySelector('#fallback').append(span); });
+  assert.equal((await session.call("seEditor.labels(['Decoration image'])")).labels[0].status, 'ambiguous');
+  assert.equal((await session.call("seEditor.labels(['Absent'])")).labels[0].status, 'not found');
+});
+
+import {runEgo, request as publicationRequest} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {privateJSON} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+test('create resumes the checkpointed ID and verifies name, geometry and persisted code without reallocating', {timeout: 60_000}, async (t) => {
+  const session = await fixture(t, [widget('Custom widget')]);
+  if (!session) return;
+  const folder = join(root, 'create-resume'); await mkdir(folder);
+  const repo = join(root, 'widget');
+  execFileSync('git', ['-C', repo, 'update-ref', 'refs/remotes/origin/main', plan.to]);
+  const zip = join(folder, 'delivery.zip'); await writeFile(zip, 'fixture delivery');
+  const spec = publicationRequest({mode: 'create', product: 'Fixture', name: '[WIDGET] Fixture', repo, to: plan.to,
+    zip, defaultPage: EDITOR, layers: ['Custom widget'], geometry: {width: 720, height: 600, left: 0, top: 10},
+    destination: {selector: '#account', text: 'Fixture account'}});
+  // Only configured-ID resumption is exercised: actual allocation/menu selectors need authenticated UI validation.
+  await session.page.addInitScript((spec) => document.addEventListener('DOMContentLoaded', () => {
+    const name = document.createElement('input'); name.setAttribute('aria-label', 'Overlay name'); name.value = spec.name;
+    document.body.append(name);
+    const button = document.createElement('button'); button.textContent = 'Position, size and style'; document.body.append(button);
+    for (const key of Object.keys(spec.geometry)) {
+      const label = document.createElement('label'); label.textContent = key[0].toUpperCase() + key.slice(1); label.htmlFor = 'geo-' + key;
+      const input = document.createElement('input'); input.id = label.htmlFor; input.value = spec.geometry[key];
+      document.body.append(label, input);
+    }
+  }), spec);
+  const code = {...plan, labels: ['Speed']};
+  const envelope = {request: spec, code, layers: spec.layers};
+  const input = join(folder, 'request.json'); privateJSON(input, spec);
+  privateJSON(join(folder, 'plan.json'), envelope);
+  privateJSON(join(folder, 'checkpoint.json'), {phase: 'configured', editor: EDITOR});
+  let finishes = 0;
+  const runtime = {taskSpace: async () => ({page: () => adapter(session.page), finish: async () => { finishes += 1; }})};
+  const result = await runEgo(runtime, {action: 'apply', input, folder, approve: digest(envelope)});
+  assert.equal(result.ok, true, JSON.stringify(result)); assert.equal(result.state, 'saved-and-reopened');
+  assert.equal(result.editor, EDITOR); assert.equal(finishes, 1);
+  assert.ok(Object.values(result.hashes['Custom widget']).every((tab) => tab.startsWith('NEW ')));
+});

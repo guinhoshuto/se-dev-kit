@@ -1,0 +1,25 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "digest(envelope) !== config.approve",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^create uncertain allocation"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "checkpoint.phase === 'create-intent'",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^create uncertain allocation"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "tabHash(tab, readFileSync(path, 'utf8')) !== plan.tabs[tab].new",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^all upload tabs"
+    }
+  ]
+}

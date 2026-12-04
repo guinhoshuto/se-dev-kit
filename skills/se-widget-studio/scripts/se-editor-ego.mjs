@@ -1,0 +1,205 @@
+#!/usr/bin/env node
+/** Short entry point. Data stays in local JSON files; Ego receives paths, never widget text in agent context. */
+import {createHash} from 'node:crypto';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {readFileSync, mkdirSync, realpathSync, rmdirSync} from 'node:fs';
+import {resolve, join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {plan} from './se-editor-plan.mjs';
+import {defaultWidget} from './se-editor-default.mjs';
+import {applyTransaction, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK} from './se-editor-transaction.mjs';
+const modulePath = fileURLToPath(import.meta.url);
+const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+const sha = (repo, rev) => git(repo, 'rev-parse', '--verify', rev + '^{commit}');
+function release(repo, commit) {
+  if (!git(repo, 'branch', '-r', '--contains', commit).split('\n').some((line) => line.trim().startsWith('origin/'))) throw new Error('RELEASE_NOT_ON_FETCHED_ORIGIN');
+}
+export function request(value) {
+  if (!['update', 'create'].includes(value.mode) || !value.repo || !value.to || !value.product) throw new Error('INVALID_REQUEST');
+  if (!Array.isArray(value.layers) || !value.layers.length || value.layers.some((v) => typeof v !== 'string' || !v.trim())
+    || new Set(value.layers).size !== value.layers.length) throw new Error('INVALID_LAYER_NAMES');
+  const result = {...value, repo: realpathSync(value.repo)};
+  result.to = sha(result.repo, value.to);
+  release(result.repo, result.to);
+  if (value.mode === 'update') {
+    result.editor = editorURL(value.editor);
+    result.from = sha(result.repo, value.from);
+  } else {
+    if (value.dir) throw new Error('CREATE_REQUIRES_ROOT_LAYOUT');
+    editorURL(value.defaultPage);
+    if (!value.zip || !value.destination?.selector || !value.destination?.text || !value.defaultPage
+      || value.name !== '[WIDGET] ' + value.product || value.layers.length !== 1) throw new Error('CREATE_IDENTITY_REQUIRED');
+    for (const key of ['width', 'height', 'left', 'top']) {
+      if (!Number.isSafeInteger(value.geometry?.[key]) || value.geometry[key] < (['width','height'].includes(key) ? 1 : 0)) throw new Error('EXPLICIT_GEOMETRY_REQUIRED');
+    }
+    result.zip = resolve(value.zip);
+    result.zipHash = createHash('sha256').update(readFileSync(result.zip)).digest('hex');
+  }
+  return result;
+}
+async function exact(page, text) {
+  requireOK(await page.evaluate((text) => {
+    const found = [...document.querySelectorAll('button, [role="menuitem"], a')].filter((el) => el.getClientRects().length && el.textContent.trim() === text);
+    if (found.length !== 1 || found[0].disabled) return {ok: false};
+    found[0].click(); return {ok: true};
+  }, text), 'UI_CONTROL_MISSING_OR_AMBIGUOUS');
+}
+async function destination(page, spec) {
+  requireOK(await page.evaluate(({selector, text}) => {
+    const found = [...document.querySelectorAll(selector)].filter((el) => el.getClientRects().length && el.textContent.trim() === text);
+    return {ok: found.length === 1};
+  }, spec), 'DESTINATION_NOT_CONFIRMED');
+}
+async function geometry(page, spec, write) {
+  await exact(page, 'Position, size and style');
+  const result = await page.evaluate(({spec, write}) => {
+    const values = {};
+    for (const label of ['Width', 'Height', 'Left', 'Top']) {
+      const labels = [...document.querySelectorAll('label')].filter((el) => el.getClientRects().length && el.textContent.trim() === label);
+      if (labels.length !== 1) return {ok: false};
+      const input = document.getElementById(labels[0].htmlFor);
+      if (!(input instanceof HTMLInputElement) || input.type === 'password') return {ok: false};
+      const key = label.toLowerCase();
+      if (write) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(spec[key]));
+        input.dispatchEvent(new Event('input', {bubbles: true})); input.dispatchEvent(new Event('change', {bubbles: true})); input.blur();
+      }
+      values[key] = Number(input.value);
+    }
+    return {ok: Object.keys(spec).every((key) => values[key] === spec[key]), values};
+  }, {spec, write});
+  return requireOK(result, 'GEOMETRY_UNCONFIRMED');
+}
+async function nameOverlay(page, name, write) {
+  requireOK(await page.evaluate(({name, write}) => {
+    const inputs = document.querySelectorAll('input[aria-label="Overlay name"]');
+    if (inputs.length !== 1) return {ok: false};
+    const input = inputs[0];
+    if (write) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, name);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); input.blur();
+    }
+    return {ok: input.value === name};
+  }, {name, write}), 'OVERLAY_NAME_UNCONFIRMED');
+}
+export async function runEgo(runtime, config) {
+  let stage = 'START';
+  let task;
+  try {
+    const input = readJSON(config.input);
+    const folder = resolve(config.folder);
+    const envelopeFile = join(folder, 'plan.json');
+    const checkpointFile = join(folder, 'checkpoint.json');
+    let envelope = config.action === 'apply' ? readJSON(envelopeFile) : null;
+    if (envelope && digest(envelope) !== config.approve) throw new Error('PLAN_APPROVAL_HASH_MISMATCH');
+    const spec = envelope ? envelope.request : request({...input, ...(config.dir ? {dir: config.dir} : {})});
+    if (envelope && config.dir && config.dir !== spec.dir) throw new Error('PLAN_DIRECTORY_MISMATCH');
+    if (envelope) {
+      if (sha(spec.repo, spec.to) !== spec.to) throw new Error('COMMIT_CHANGED');
+      release(spec.repo, spec.to);
+      if (spec.mode === 'create' && createHash('sha256').update(readFileSync(spec.zip)).digest('hex') !== spec.zipHash) throw new Error('ZIP_CHANGED');
+    }
+    task = await runtime.taskSpace('SE publish ' + digest({folder}).slice(0, 16));
+    const page = task.page('p1');
+    const checkpoint = checkpointAt(checkpointFile);
+    const persist = (value) => privateJSON(checkpointFile, value);
+    if (config.action === 'plan') {
+      stage = 'PLAN_SOURCE';
+      let source = spec.repo, from = spec.from;
+      if (spec.mode === 'create') {
+        const found = await defaultWidget({page: spec.defaultPage, out: join(folder, 'default')});
+        source = found.repo; from = found.commit;
+        git(source, 'fetch', '-q', '--no-tags', spec.repo, spec.to);
+      }
+      const code = plan({repo: source, from, to: spec.to, dir: spec.dir, out: join(folder, 'upload')});
+      if (spec.mode === 'create') {
+        await page.goto('https://streamelements.com/dashboard/overlays');
+        await destination(page, spec.destination);
+        requireOK(await page.evaluate((name) => ({ok: ![...document.querySelectorAll('a, span')].some((el) => el.textContent.trim() === name)}), spec.name), 'DUPLICATE_OVERLAY_RECONCILE');
+        envelope = {version: 1, request: spec, code, layers: spec.layers};
+      } else {
+        await page.goto(spec.editor);
+        stage = 'PLAN_BASELINE';
+        envelope = {version: 1, request: spec, editor: spec.editor, code, layers: spec.layers};
+        envelope.baseline = await observe(page, code, spec.layers);
+      }
+      privateJSON(envelopeFile, envelope, true);
+      await task.finish({keep: []});
+      return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), from: code.from, to: code.to, layers: spec.layers, product: spec.product, editor: spec.editor, changedTabs: Object.keys(code.tabs).filter((tab) => code.tabs[tab].old !== code.tabs[tab].new), create: spec.mode === 'create' ? {name: spec.name, geometry: spec.geometry, zipHash: spec.zipHash, destination: spec.destination.text} : undefined, saveCount: 1};
+    }
+    stage = 'APPLY';
+    if (spec.mode === 'create') {
+      if (checkpoint.phase === 'create-intent') throw new Error('CREATE_ID_UNCERTAIN_RECONCILE');
+      if (!checkpoint.editor) {
+        await page.goto('https://streamelements.com/dashboard/overlays');
+        await destination(page, spec.destination);
+        requireOK(await page.evaluate((name) => ({ok: ![...document.querySelectorAll('a, span')].some((el) => el.textContent.trim() === name)}), spec.name), 'DUPLICATE_OVERLAY_RECONCILE');
+        checkpoint.phase = 'create-intent'; persist(checkpoint);
+        const popup = page.waitForEvent('popup');
+        await exact(page, 'New overlay');
+        const created = await popup;
+        await created.waitForLoadState();
+        await exact(created, 'Start');
+        await created.waitForSelector('input[aria-label="Overlay name"]');
+        const idURL = await created.evaluate(() => location.origin + location.pathname);
+        checkpoint.editor = editorURL(idURL); checkpoint.phase = 'created'; persist(checkpoint);
+        // Only the newly allocated page is used from this point onward.
+        return await finishCreate(created);
+      }
+      await page.goto(checkpoint.editor);
+      return await finishCreate(page);
+      async function finishCreate(created) {
+        if (checkpoint.phase === 'configure-intent') throw new Error('CREATE_CONFIGURATION_UNCERTAIN_RECONCILE');
+        if (checkpoint.phase === 'created') {
+          checkpoint.phase = 'configure-intent'; persist(checkpoint);
+          await nameOverlay(created, spec.name, true);
+          for (const text of ['Add Widget', 'Static / Custom', 'Custom widget']) await exact(created, text);
+          await geometry(created, spec.geometry, true);
+          checkpoint.phase = 'configured'; persist(checkpoint);
+        }
+        const operation = {...envelope, editor: checkpoint.editor};
+        await nameOverlay(created, spec.name, false);
+        if (!checkpoint.baseline) { checkpoint.baseline = await observe(created, envelope.code, spec.layers); persist(checkpoint); }
+        operation.baseline = checkpoint.baseline;
+        const result = await applyTransaction(created, operation, checkpoint, persist);
+        await nameOverlay(created, spec.name, false);
+        await geometry(created, spec.geometry, false);
+        await task.finish({keep: []});
+        return {...result, editor: checkpoint.editor};
+      }
+    }
+    await page.goto(envelope.editor);
+    const result = await applyTransaction(page, envelope, checkpoint, persist);
+    await task.finish({keep: []});
+    return result;
+  } catch (error) {
+    // Keep the task's pages for diagnosis, never close someone else's tabs or dismiss a dialog.
+    return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
+  }
+}
+function entryPoint() {
+  try { return Boolean(process.argv[1] && realpathSync(process.argv[1]) === modulePath); } catch { return false; }
+}
+if (entryPoint()) {
+  const [action, ...args] = process.argv.slice(2);
+  const option = (key) => args[args.indexOf(key) + 1];
+  if (!['plan', 'apply'].includes(action) || !args.includes('--input') || !args.includes('--out') || (action === 'apply' && !args.includes('--approve'))) {
+    console.log('Usage: node se-editor-ego.mjs plan|apply --input <request.json> --out <task-folder> [--dir <customer-build>] [--approve <plan-sha256>]');
+    process.exit(2);
+  }
+  const config = {action, input: resolve(option('--input')), folder: resolve(option('--out')), dir: args.includes('--dir') ? option('--dir') : null, approve: args.includes('--approve') ? option('--approve') : null};
+  if (action === 'plan') mkdirSync(config.folder, {recursive: true, mode: 0o700});
+  const script = `const m = await import(${JSON.stringify(modulePath)}); console.log(JSON.stringify(await m.runEgo({taskSpace}, ${JSON.stringify(config)})));`;
+  let result;
+  const lock = join(config.folder, 'operation.lock');
+  try { mkdirSync(lock); } catch { console.log(JSON.stringify({ok: false, error: 'OPERATION_LOCKED_RECONCILE'})); process.exit(1); }
+  try { result = spawnSync('ego-browser', ['nodejs'], {input: script, encoding: 'utf8', maxBuffer: 1024 * 1024}); }
+  finally { rmdirSync(lock); }
+  // Do not forward Ego diagnostics: URLs, console messages or field content must not enter agent context.
+  const lines = (result.stdout || '').split('\n');
+  const answer = lines.map((line) => {try {return JSON.parse(line);} catch {return null;}}).find((v) => v && typeof v.ok === 'boolean');
+  if (answer) privateJSON(join(config.folder, 'result.json'), answer);
+  console.log(JSON.stringify(answer || {ok: false, error: 'EGO_UNAVAILABLE_OR_INTERRUPTED', state: 'inspect-task-before-retry'}));
+  process.exit(answer?.ok ? 0 : 1);
+}

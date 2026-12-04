@@ -1,5 +1,7 @@
 # Update a sold widget's overlay
 
+Normal operation now uses [Ego publication](se-editor-ego.md#ego-publication). This manual procedure remains for diagnosis and recovery; it grants no additional authorization.
+
 The overlay behind a sold widget's StreamElements link, the product's overlay that buyers import, moves to a new commit in the real StreamElements overlay editor (`https://streamelements.com/overlay/<id>/editor`), through a browser tool's page-script runner (`javascript_tool` in Claude in Chrome). Never on the Studio's private editor: the page scripts refuse any page that is not a StreamElements overlay editor, and the `open-editor` rule in SKILL.md stands. Four versioned files in `scripts/` do the work, and none is ever retyped:
 
 | File | Runs | Does |
