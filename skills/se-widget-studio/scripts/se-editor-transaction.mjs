@@ -47,22 +47,68 @@ export async function scanLayers(page, names) {
   }
   return result;
 }
-export function isNew(scans) {
-  return Object.values(scans).every((tabs) => TABS.every((tab) => tabs[tab].startsWith('NEW ')));
+/**
+ * The four expected hashes of each layer, when every layer read back every tab as exactly the new commit's code (the
+ * page reports `NEW <first 12 hex of the hash>`); null otherwise. A prefix alone is not proof: it is compared whole.
+ */
+export function confirmed(scans, code, layers = Object.keys(scans || {})) {
+  if (!scans || !layers.length) return null;
+  const expected = Object.fromEntries(TABS.map((tab) => [tab, code.tabs[tab].new]));
+  const exact = layers.every((name) => TABS.every((tab) => scans[name]?.[tab] === `NEW ${expected[tab].slice(0, 12)}`));
+  return exact ? Object.fromEntries(layers.map((name) => [name, {...expected}])) : null;
 }
-export async function labels(page, names) {
+export const isNew = (scans, code, layers) => confirmed(scans, code, layers) !== null;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Waits until the editor shows the layer list (or its closed section) and one Save control. Polled from Node: page
+ * timers stall in a background tab. A list without one of the names ends as a missing layer, anything else as not ready.
+ */
+export async function ready(page, names, {readyMs = 30_000, intervalMs = 200} = {}) {
+  const end = Date.now() + readyMs;
+  for (;;) {
+    const probe = await call(page, 'seEditor.ready', names);
+    if (probe?.ok) return probe;
+    if (Date.now() >= end) throw new Error(probe?.rows > 0 && probe.missing?.length ? 'LAYER_MISSING_OR_AMBIGUOUS' : 'EDITOR_NOT_READY');
+    await sleep(intervalMs);
+  }
+}
+/**
+ * Each plan label measured shown whole. Before Save (`toggle`), a label in a closed group is measured with its group
+ * opened by its control and closed again. After Save nothing is toggled (a group's state is saved with the overlay):
+ * a label in a closed group passes only when `before` measured the same layer's label whole.
+ */
+export async function labels(page, names, {toggle = true, before} = {}) {
   const results = {};
   for (const name of names) {
     requireOK(await call(page, 'seEditor.open', name), 'LAYER_MISSING_OR_AMBIGUOUS');
     requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
-    const measured = requireOK(await call(page, 'seEditor.labels'), 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
-    if (measured.labels.some((entry) => entry.status !== 'whole')) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
-    results[name] = measured;
+    const measured = await call(page, 'seEditor.labels');
+    if (!Array.isArray(measured?.labels) || measured.panel?.overflow) throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+    const entries = [];
+    for (const entry of measured.labels) {
+      if (entry.status === 'whole') { entries.push(entry); continue; }
+      if (!String(entry.status).startsWith('closed group')) throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+      if (!toggle) {
+        const earlier = before?.[name]?.labels?.find((seen) => seen.text === entry.text);
+        if (earlier?.status !== 'whole') throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
+        entries.push({...entry, measuredBeforeSave: true});
+        continue;
+      }
+      const shown = await call(page, 'seEditor.measureInGroup', entry.text);
+      if (!shown?.clicked) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
+      if (shown.restored !== true) throw new Error('GROUP_NOT_RESTORED');
+      if (!shown.status || shown.status.startsWith('closed group')) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
+      if (!shown.ok || shown.status !== 'whole') throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+      entries.push({text: entry.text, status: shown.status, width: shown.width, room: shown.room, group: 'restored'});
+    }
+    results[name] = {...measured, ok: true, labels: entries};
   }
   return results;
 }
-export async function observe(page, plan, names) {
+export async function observe(page, plan, names, options) {
   await load(page, plan);
+  // The loader and plan touch only the document body; the layer list and the Save control render later.
+  await ready(page, names, options);
   // Opening a layer uses the versioned finder and refuses duplicate names; no source text leaves the page.
   const scans = await scanLayers(page, names);
   return {scans, canvas: await call(page, 'seEditor.canvas')};
@@ -76,15 +122,36 @@ export async function saveButton(page) {
     return {ok: true};
   });
 }
+// A save-intent checkpoint whose four hashes per layer read back exactly becomes verified, with those hashes.
+function settle(checkpoint, persist, matched) {
+  if (checkpoint.phase === 'save-intent') {
+    checkpoint.phase = 'verified';
+    checkpoint.hashes = matched;
+    persist(checkpoint);
+  }
+}
+async function reconciled(page, envelope, checkpoint, persist, options) {
+  const observed = await observe(page, envelope.code, envelope.layers, options);
+  const matched = confirmed(observed.scans, envelope.code, envelope.layers);
+  if (matched) settle(checkpoint, persist, matched);
+  return {observed, matched};
+}
+/**
+ * Read-only recovery after a Save whose acknowledgement was lost: the reopened editor holds the new code in every tab
+ * of every layer, or it throws. Never clicks Save.
+ */
+export async function reconcile(page, envelope, checkpoint, persist, options) {
+  await target(page, envelope.editor);
+  const {observed, matched} = await reconciled(page, envelope, checkpoint, persist, options);
+  if (!matched) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
+  return {ok: true, state: 'already-applied', hashes: observed.scans, matched};
+}
 /** Persist save intent BEFORE dispatch. Re-entry can only verify, never issue another Save. */
-export async function applyTransaction(page, envelope, checkpoint, persist) {
+export async function applyTransaction(page, envelope, checkpoint, persist, options) {
   validateUploads(envelope.code);
   await target(page, envelope.editor);
-  const before = await observe(page, envelope.code, envelope.layers);
-  if (isNew(before.scans)) {
-    if (checkpoint.phase === 'save-intent') { checkpoint.phase = 'verified'; persist(checkpoint); }
-    return {ok: true, state: 'already-applied', hashes: before.scans, matched: Object.fromEntries(TABS.map((tab) => [tab, envelope.code.tabs[tab].new]))};
-  }
+  const {observed: before, matched: already} = await reconciled(page, envelope, checkpoint, persist, options);
+  if (already) return {ok: true, state: 'already-applied', hashes: before.scans, matched: already};
   if (['save-intent', 'verified', 'publication-verified'].includes(checkpoint.phase)) throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
   if (digest(before) !== digest(envelope.baseline)) throw new Error('BASELINE_CHANGED');
   requireOK(await call(page, 'seEditor.attach'), 'UPLOAD_REFUSED');
@@ -97,7 +164,7 @@ export async function applyTransaction(page, envelope, checkpoint, persist) {
     requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
   }
   const scans = await scanLayers(page, envelope.layers);
-  if (!isNew(scans)) throw new Error('PRE_SAVE_HASH_MISMATCH');
+  if (!confirmed(scans, envelope.code, envelope.layers)) throw new Error('PRE_SAVE_HASH_MISMATCH');
   const measured = await labels(page, envelope.layers);
   await target(page, envelope.editor);
   checkpoint.phase = 'save-intent';
@@ -108,11 +175,13 @@ export async function applyTransaction(page, envelope, checkpoint, persist) {
   // Ordinary navigation; never accept an unsaved-changes dialog or force a reload.
   await page.goto(envelope.editor);
   await target(page, envelope.editor);
-  const after = await observe(page, envelope.code, envelope.layers);
-  if (!isNew(after.scans)) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
-  const savedLabels = await labels(page, envelope.layers);
-  checkpoint.phase = 'verified'; persist(checkpoint);
-  return {ok: true, state: 'saved-and-reopened', hashes: after.scans, matched: Object.fromEntries(TABS.map((tab) => [tab, envelope.code.tabs[tab].new])), labels: measured, savedLabels};
+  const after = await observe(page, envelope.code, envelope.layers, options);
+  const matched = confirmed(after.scans, envelope.code, envelope.layers);
+  if (!matched) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
+  settle(checkpoint, persist, matched);
+  // Read-only after Save: toggling a group now would leave an unsaved change in the editor.
+  const savedLabels = await labels(page, envelope.layers, {toggle: false, before: measured});
+  return {ok: true, state: 'saved-and-reopened', hashes: after.scans, matched, labels: measured, savedLabels};
 }
 export const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export function privateJSON(path, value, exclusive = false) {

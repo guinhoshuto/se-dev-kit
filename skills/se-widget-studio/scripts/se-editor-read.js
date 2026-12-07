@@ -281,10 +281,28 @@
     };
   };
 
+  // Whether the editor has rendered what a transaction touches, read once and without a click: the editor loads its
+  // layer list and toolbar a while after the page does (seen 2026-12-05: a layer lookup 270 ms after the load found no
+  // list). Ready when the tab is in front, exactly one Save control is shown (enabled or not), and either every name
+  // asked for is in the layer list or, with no list in the page, the Layers section is closed (the 2026-11-30 build
+  // takes the list out then; open() opens it again). Only counts, flags, and the caller's own names come back.
+  const ready = (names) => {
+    const wanted = Array.isArray(names) ? names.filter((name) => typeof name === 'string') : [];
+    const hidden = document.visibilityState !== 'visible';
+    const save = [...document.querySelectorAll('button')].filter((el) => visible(el)
+      && (el.textContent.trim() === 'Save' || el.getAttribute('aria-label') === 'Save')).length;
+    const listed = layerRows().map((row) => row.name);
+    const missing = wanted.filter((name) => !listed.includes(name));
+    const header = sectionHeader('Layers');
+    const list = listed.length ? missing.length === 0 : Boolean(header && !sectionOpen(header));
+    return {ok: !hidden && save === 1 && list, hidden, rows: listed.length, missing, save};
+  };
+
   api.core = {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows};
   api.use = (input) => out(use(input));
   api.layers = () => out(layers());
   api.canvas = async () => out(await canvasState());
   api.labels = (texts) => out(labels(texts));
-  return out({ok: true, version: VERSION, calls: ['use(plan)', 'layers()', 'await canvas()', 'labels([texts])']});
+  api.ready = (names) => out(ready(names));
+  return out({ok: true, version: VERSION, calls: ['use(plan)', 'layers()', 'await canvas()', 'labels([texts])', 'ready([names])']});
 })();

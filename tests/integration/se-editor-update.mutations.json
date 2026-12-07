@@ -657,6 +657,55 @@
       "to": "",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^collapsible editor: run moves every widget"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "return {ok: !hidden && save === 1 && list, hidden",
+      "to": "return {ok: !hidden && list, hidden",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction waits for the layer list and Save"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "await ready(page, names, options);",
+      "to": "void ready;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction waits for the layer list and Save"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "if (!expanded('false')) control.click();",
+      "to": "void control;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^a label in a closed group is measured"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "if (!control || control.getAttribute('aria-expanded') !== 'false') {",
+      "to": "if (!control) {",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^a label in a closed group is measured"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const savedLabels = await labels(page, envelope.layers, {toggle: false, before: measured});",
+      "to": "const savedLabels = await labels(page, envelope.layers);",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^a label in a closed group is measured"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  settle(checkpoint, persist, matched);\n  // Read-only after Save",
+      "to": "  // Read-only after Save",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction saves once"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (matched) settle(checkpoint, persist, matched);",
+      "to": "void settle;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^a Save accepted but shown late"
     }
   ]
 }

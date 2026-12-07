@@ -7,7 +7,7 @@ import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {plan} from './se-editor-plan.mjs';
 import {defaultWidget} from './se-editor-default.mjs';
-import {applyTransaction, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, isNew, target} from './se-editor-transaction.mjs';
+import {applyTransaction, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, confirmed, reconcile, target} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
 const sha = (repo, rev) => git(repo, 'rev-parse', '--verify', rev + '^{commit}');
@@ -170,7 +170,7 @@ export async function runEgo(runtime, config) {
         if (config.action === 'verify') {
           if (!['verified', 'publication-verified'].includes(checkpoint.phase)) throw new Error('PUBLICATION_NOT_VERIFIED');
           const observed = await observe(created, envelope.code, spec.layers);
-          if (!isNew(observed.scans)) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
+          if (!confirmed(observed.scans, envelope.code, spec.layers)) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
           result = {ok: true, state: 'verified-without-save', hashes: observed.scans};
         } else result = await applyTransaction(created, operation, checkpoint, persist);
         await nameOverlay(created, spec.name, false);
@@ -189,11 +189,11 @@ export async function runEgo(runtime, config) {
     }
     await page.goto(envelope.editor);
     if (config.action === 'verify') {
-      await target(page, envelope.editor);
-      const observed = await observe(page, envelope.code, envelope.layers);
-      if (!isNew(observed.scans)) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
+      // A Save whose acknowledgement was lost is reconciled here: the four hashes per layer read back exactly move a
+      // save-intent checkpoint to verified, with those hashes, and nothing clicks Save.
+      const reconciledSave = await reconcile(page, envelope, checkpoint, persist);
       await task.finish({keep: []});
-      return {ok: true, state: 'verified-without-save', hashes: observed.scans};
+      return {ok: true, state: 'verified-without-save', hashes: reconciledSave.hashes};
     }
     const result = await applyTransaction(page, envelope, checkpoint, persist);
     await task.finish({keep: []});
