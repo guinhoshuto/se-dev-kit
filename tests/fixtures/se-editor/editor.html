@@ -37,7 +37,15 @@
   counts in decoyReads.
 
   The test sets window.__FIXTURE_WIDGETS = [{name, html, css, js, fields, fieldData}] before the page loads, and reads
-  window.__fixture: each widget's applied code, and counts of what was clicked and written.
+  window.__fixture: each widget's applied code, and counts of what was clicked and written. Every Save click also counts
+  in window.__fixture.saveClicks, kept in the tab's sessionStorage, so it survives the reloads that reset saves.
+
+  window.__FIXTURE_OPTIONS, set by an init script so it holds for every load of the tab, changes timings:
+  - lateMs: the layer list's rows (in every build) and the Save button come into the page only this long after each
+    load, as the editor renders its toolbar and list a while after the page loads (seen 2026-12-05);
+  - saveVisibleAfterMs: a Save is accepted but shows late: the click keeps the overlay as pending, and a load before
+    that many milliseconds after the click shows the overlay saved before it; a later load shows the new one.
+  window.__fixture.stuckGroups = true makes a field group's control open the group but never close it again.
 -->
 <html lang="en">
 <head>
@@ -85,11 +93,21 @@
 <script>
 (() => {
   const SAVED = 'se-editor-fixture-overlay';
+  const PENDING = 'se-editor-fixture-pending';
+  const CLICKS = 'se-editor-fixture-save-clicks';
+  const OPTIONS = window.__FIXTURE_OPTIONS || {};
+  const pending = JSON.parse(sessionStorage.getItem(PENDING) || 'null');
+  if (pending && Date.now() >= pending.visibleAt) {
+    sessionStorage.setItem(SAVED, pending.overlay);
+    sessionStorage.removeItem(PENDING);
+  }
   const saved = sessionStorage.getItem(SAVED);
   const state = {
     widgets: (saved ? JSON.parse(saved) : window.__FIXTURE_WIDGETS || []).map((widget) => ({...widget, frame: null})),
     selected: -1,
     saves: 0,
+    saveClicks: Number(sessionStorage.getItem(CLICKS) || 0),
+    stuckGroups: false,
     selections: 0,
     renames: 0,
     toggles: 0,
@@ -316,6 +334,7 @@
     };
     trigger.addEventListener('click', () => {
       state.toggles += 1;
+      if (state.stuckGroups && widget.expandedGroups[group]) return;
       widget.expandedGroups[group] = !widget.expandedGroups[group];
       apply();
     });
@@ -466,6 +485,7 @@
           };
           toggle.addEventListener('click', () => {
             state.toggles += 1;
+            if (state.stuckGroups && widget.expandedGroups[group]) return;
             widget.expandedGroups[group] = !widget.expandedGroups[group];
             apply();
           });
@@ -653,10 +673,27 @@
     layers.appendChild(row);
     renderFrame(widget);
   });
-  document.getElementById('save').addEventListener('click', () => {
+  const save = document.getElementById('save');
+  save.addEventListener('click', () => {
     state.saves += 1;
-    sessionStorage.setItem(SAVED, JSON.stringify(state.widgets.map(({frame, ...widget}) => widget)));
+    state.saveClicks += 1;
+    sessionStorage.setItem(CLICKS, String(state.saveClicks));
+    const overlay = JSON.stringify(state.widgets.map(({frame, ...widget}) => widget));
+    if (OPTIONS.saveVisibleAfterMs) {
+      sessionStorage.setItem(PENDING, JSON.stringify({visibleAt: Date.now() + OPTIONS.saveVisibleAfterMs, overlay}));
+    } else sessionStorage.setItem(SAVED, overlay);
   });
+  // lateMs: the list's rows and the Save button leave the page until the editor has "rendered" them.
+  if (OPTIONS.lateMs) {
+    const toolbar = save.parentElement;
+    const rows = [...layersHost.childNodes];
+    save.remove();
+    for (const row of rows) row.remove();
+    setTimeout(() => {
+      toolbar.prepend(save);
+      layersHost.append(...rows);
+    }, OPTIONS.lateMs);
+  }
 })();
 </script>
 </body>

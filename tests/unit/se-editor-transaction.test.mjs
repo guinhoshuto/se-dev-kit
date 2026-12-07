@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {mkdtempSync, rmSync, readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {confirmed, ready, reconcile, labels, observe, digest, privateJSON} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+
+const EDITOR = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
+const TABS = ['html', 'css', 'js', 'fields'];
+const HASH = {html: 'a'.repeat(64), css: 'b'.repeat(64), js: 'c'.repeat(64), fields: 'd'.repeat(64)};
+const code = {tabs: Object.fromEntries(TABS.map((tab) => [tab, {file: tab, old: 'e'.repeat(64), new: HASH[tab]}])), upload: []};
+const fresh = () => Object.fromEntries(TABS.map((tab) => [tab, `NEW ${HASH[tab].slice(0, 12)}`]));
+const READY = {ok: true, hidden: false, rows: 1, missing: [], save: 1};
+
+/** A page that answers the page scripts' calls by name, the way page.evaluate returns their JSON strings. */
+function fakePage({answers = {}, scans = {}} = {}) {
+  const calls = [];
+  let layer;
+  const answer = (method, argument) => {
+    calls.push(method);
+    if (answers[method]) return answers[method](argument);
+    if (method === 'seEditor.ready') return READY;
+    if (method === 'seEditor.open') { layer = argument; return {ok: true}; }
+    if (method === 'seEditor.scan') return {ok: true, tabs: scans[layer]};
+    return {ok: true};
+  };
+  return {
+    calls,
+    goto: async () => {},
+    setInputFiles: async () => {},
+    evaluate: async (fn, argument) => {
+      if (typeof fn === 'string') return JSON.stringify({ok: true});
+      if (argument?.method) return JSON.stringify(answer(argument.method, argument.argument));
+      return EDITOR;
+    }
+  };
+}
+
+test('confirmed() needs every tab of every layer to read exactly the new short hash', () => {
+  const matched = confirmed({a: fresh(), b: fresh()}, code);
+  assert.deepEqual(matched, {a: HASH, b: HASH});
+  assert.equal(confirmed({a: {...fresh(), css: `NEW ${'f'.repeat(12)}`}}, code), null, 'one tab off by its short hash');
+  assert.equal(confirmed({a: {...fresh(), js: `NEW ${HASH.js.slice(0, 11)}`}}, code), null, 'a shorter hash is not the hash');
+  assert.equal(confirmed({a: fresh()}, code, ['a', 'b']), null, 'a layer that was not read');
+  assert.equal(confirmed({a: {...fresh(), html: `OLD ${'e'.repeat(12)}`}}, code), null);
+  assert.equal(confirmed({a: {...fresh(), fields: 'UNVERIFIABLE'}}, code), null);
+  assert.equal(confirmed({}, code), null, 'no layer read proves nothing');
+});
+
+test('ready() polls the page from Node until the editor shows its list and Save', async () => {
+  let polls = 0;
+  const page = fakePage({answers: {'seEditor.ready': () => (++polls > 3 ? READY : {ok: false, hidden: false, rows: 0, missing: ['a'], save: 0})}});
+  assert.deepEqual(await ready(page, ['a'], {readyMs: 5_000, intervalMs: 1}), READY);
+  assert.equal(polls, 4);
+});
+
+test('ready() ends as a missing layer when the list shows without the name, else as not ready', async () => {
+  const listed = fakePage({answers: {'seEditor.ready': () => ({ok: false, hidden: false, rows: 2, missing: ['a'], save: 1})}});
+  await assert.rejects(ready(listed, ['a'], {readyMs: 20, intervalMs: 5}), /^Error: LAYER_MISSING_OR_AMBIGUOUS$/);
+  const empty = fakePage({answers: {'seEditor.ready': () => ({ok: false, hidden: false, rows: 0, missing: ['a'], save: 0})}});
+  await assert.rejects(ready(empty, ['a'], {readyMs: 20, intervalMs: 5}), /^Error: EDITOR_NOT_READY$/);
+});
+
+test('observe() waits for the editor before it opens any layer', async () => {
+  const page = fakePage({scans: {a: fresh()}});
+  await observe(page, code, ['a']);
+  assert.ok(page.calls.indexOf('seEditor.ready') > -1 && page.calls.indexOf('seEditor.ready') < page.calls.indexOf('seEditor.open'), page.calls.join());
+});
+
+test('reconcile() records the four hashes of a lost Save acknowledgement, and never clicks Save', async () => {
+  const page = fakePage({scans: {a: fresh()}});
+  const checkpoint = {phase: 'save-intent'};
+  const persisted = [];
+  const result = await reconcile(page, {editor: EDITOR, code, layers: ['a']}, checkpoint, (value) => persisted.push(structuredClone(value)));
+  assert.deepEqual(result.matched, {a: HASH});
+  assert.deepEqual(persisted, [{phase: 'verified', hashes: {a: HASH}}]);
+  const stale = fakePage({scans: {a: {...fresh(), js: `OLD ${'e'.repeat(12)}`}}});
+  const waiting = {phase: 'save-intent'};
+  await assert.rejects(reconcile(stale, {editor: EDITOR, code, layers: ['a']}, waiting, () => assert.fail('nothing to persist')), /PERSISTENCE_INCONCLUSIVE_NO_RETRY/);
+  assert.deepEqual(waiting, {phase: 'save-intent'});
+});
+
+test('labels() opens a closed group only before Save, and stops when it does not close again', async () => {
+  const closed = {ok: true, panel: {overflow: false}, labels: [{text: 'Hide after', status: 'closed group, fits'}]};
+  const measure = (restored) => () => ({ok: true, text: 'Hide after', status: 'whole', clicked: true, restored});
+  const restoredPage = fakePage({answers: {'seEditor.labels': () => closed, 'seEditor.measureInGroup': measure(true)}});
+  const before = await labels(restoredPage, ['a']);
+  assert.deepEqual(before.a.labels, [{text: 'Hide after', status: 'whole', width: undefined, room: undefined, group: 'restored'}]);
+  const stuck = fakePage({answers: {'seEditor.labels': () => closed, 'seEditor.measureInGroup': measure(false)}});
+  await assert.rejects(labels(stuck, ['a']), /GROUP_NOT_RESTORED/);
+  const refused = fakePage({answers: {'seEditor.labels': () => closed, 'seEditor.measureInGroup': () => ({ok: false, clicked: false})}});
+  await assert.rejects(labels(refused, ['a']), /LABEL_NEEDS_VISIBLE_MEASUREMENT/);
+  const after = fakePage({answers: {'seEditor.labels': () => closed, 'seEditor.measureInGroup': () => assert.fail('no toggle after Save')}});
+  assert.equal((await labels(after, ['a'], {toggle: false, before})).a.labels[0].measuredBeforeSave, true);
+  await assert.rejects(labels(after, ['a'], {toggle: false}), /LABEL_NEEDS_VISIBLE_MEASUREMENT/);
+  await assert.rejects(labels(after, ['b'], {toggle: false, before}), /LABEL_NEEDS_VISIBLE_MEASUREMENT/, 'another layer\'s measurement');
+});
+
+test('Ego verify reconciles a save-intent checkpoint from the persisted hashes without Save', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'se-ego-verify-'));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const git = (...args) => execFileSync('git', ['-C', folder, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args], {encoding: 'utf8'}).trim();
+  git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'fixture');
+  const to = git('rev-parse', 'HEAD'); git('update-ref', 'refs/remotes/origin/main', to);
+  const spec = {mode: 'update', product: 'Fixture', repo: folder, to, from: to, editor: EDITOR, layers: ['a']};
+  const envelope = {version: 1, request: spec, editor: EDITOR, code, layers: ['a']};
+  privateJSON(join(folder, 'plan.json'), envelope);
+  privateJSON(join(folder, 'checkpoint.json'), {phase: 'save-intent'});
+  const page = fakePage({scans: {a: fresh()}});
+  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const result = await runEgo(runtime, {action: 'verify', input: join(folder, 'plan.json'), folder, approve: digest(envelope)});
+  assert.equal(result.state, 'verified-without-save', JSON.stringify(result));
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')), {phase: 'verified', hashes: {a: HASH}});
+});

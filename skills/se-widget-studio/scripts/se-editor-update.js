@@ -412,7 +412,54 @@
       error: `The editor showed "${shown}" for "${written}": ${restored ? 'the old value was put back.' : 'the old value did not come back: do not Save.'}`};
   };
 
+  // A label in a closed field group has no box to measure. Its group is opened by its own control (a Base UI accordion
+  // trigger whose aria-controls names an ancestor of the label, or the custom-widget-fields-group toggle), the label is
+  // measured as labels() measures a shown one, and the group is closed again whatever happened. A group's open state is
+  // saved with the overlay, so a group that does not close again must stop the Save. Only the measurement comes back.
+  const fieldLabels = () => {
+    const section = settingsSection();
+    if (section) return section.panel ? [...section.panel.querySelectorAll('[data-slot="field-label"]')] : [];
+    return [...document.querySelectorAll(FIELD_LABELS)];
+  };
+  const groupControl = (label) => {
+    const triggers = [...document.querySelectorAll('button[aria-controls]:not([data-editor-action])')];
+    for (let el = label.parentElement; el; el = el.parentElement) {
+      const trigger = el.id ? triggers.find((button) => button.getAttribute('aria-controls') === el.id) : null;
+      if (trigger) return trigger;
+    }
+    const group = label.closest('custom-widget-fields-group');
+    return group ? group.querySelector('button.custom-fields__toggle[aria-expanded]') : null;
+  };
+  const measureInGroup = async (text) => {
+    const stop = hidden();
+    if (stop) return {...stop, clicked: false};
+    const found = fieldLabels().filter((el) => el.textContent.trim() === text);
+    if (found.length !== 1) return {ok: false, text, clicked: false, error: found.length ? `${found.length} field labels read "${text}".` : `No field label reads "${text}".`};
+    const [label] = found;
+    const control = groupControl(label);
+    if (!control || control.getAttribute('aria-expanded') !== 'false') {
+      return {ok: false, text, clicked: false, error: `"${text}" is in no closed group whose control this script knows: measure it by hand.`};
+    }
+    const expanded = (value) => control.isConnected && control.getAttribute('aria-expanded') === value;
+    let result = {ok: false, text, error: `The group of "${text}" did not open.`};
+    let restored = false;
+    try {
+      control.click();
+      if (await waitFor(() => expanded('true') && label.getClientRects().length > 0, 1500)) {
+        const measured = JSON.parse(api.labels([text]));
+        const entry = measured.labels ? measured.labels[0] : {status: 'not found'};
+        result = {ok: entry.status === 'whole' && !measured.panel.overflow, text, status: entry.status, width: entry.width, room: entry.room,
+          overflow: measured.panel ? measured.panel.overflow : undefined};
+      }
+    } finally {
+      if (!expanded('false')) control.click();
+      restored = Boolean(await waitFor(() => expanded('false'), 1500));
+    }
+    return {...result, clicked: true, restored};
+  };
+
   api.attach = () => out(attach());
+  api.measureInGroup = async (text) => out(await measureInGroup(text));
   api.files = async () => out(await files());
   api.open = async (name) => out(await open(name));
   api.scan = async () => out(await scan());
@@ -423,5 +470,5 @@
   const masked = (result) => out(result).replace(/\/overlay\/[0-9a-f]{24}\/[^\s"\\]+/gi, '/overlay/<id>/<key>');
   api.readField = async (label, layer) => masked(await readField(label, layer));
   api.setField = async (label, value, layer) => masked(await setField(label, value, layer));
-  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'await readField(label, layer)', 'await setField(label, value, layer)']});
+  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)']});
 })();

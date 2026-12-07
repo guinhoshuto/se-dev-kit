@@ -1,0 +1,88 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "await ready(page, names, options);",
+      "to": "void ready;",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^observe\\(\\) waits"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "probe?.rows > 0 && probe.missing?.length ? 'LAYER_MISSING_OR_AMBIGUOUS' : 'EDITOR_NOT_READY'",
+      "to": "'EDITOR_NOT_READY'",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^ready\\(\\) ends as a missing layer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (probe?.ok) return probe;",
+      "to": "if (false) return probe;",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^ready\\(\\) polls"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (shown.restored !== true) throw new Error('GROUP_NOT_RESTORED');",
+      "to": "",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) opens a closed group"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!shown?.clicked) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');",
+      "to": "",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) opens a closed group"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (earlier?.status !== 'whole') throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');",
+      "to": "",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) opens a closed group"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const earlier = before?.[name]?.labels?.find(",
+      "to": "const earlier = Object.values(before || {})[0]?.labels?.find(",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) opens a closed group"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "scans[name]?.[tab] === `NEW ${expected[tab].slice(0, 12)}`",
+      "to": "String(scans[name]?.[tab]).startsWith('NEW ')",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^confirmed\\(\\) needs every tab"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!scans || !layers.length) return null;",
+      "to": "if (!scans) return null;",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^confirmed\\(\\) needs every tab"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    checkpoint.hashes = matched;\n",
+      "to": "",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^reconcile\\(\\) records"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (matched) settle(checkpoint, persist, matched);",
+      "to": "void settle;",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^reconcile\\(\\) records"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "const reconciledSave = await reconcile(page, envelope, checkpoint, persist);",
+      "to": "const reconciledSave = await reconcile(page, envelope, checkpoint, () => {});",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^Ego verify reconciles"
+    }
+  ]
+}

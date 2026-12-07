@@ -115,7 +115,7 @@ async function editor(t, widgets, {url = EDITOR, update = true, using = plan, ui
  * closed; "collapsible" loads it at `?ui=collapsible`, the build of that panel seen on 2026-11-30, where a closed
  * section's content is out of the page; without it the page is the AngularJS Material editor.
  */
-async function fixture(t, widgets, {url = EDITOR, headers = {}, ui} = {}) {
+async function fixture(t, widgets, {url = EDITOR, headers = {}, ui, options} = {}) {
   if (!browser) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
     return undefined;
@@ -127,6 +127,8 @@ async function fixture(t, widgets, {url = EDITOR, headers = {}, ui} = {}) {
   page.on("request", (request) => requests.push(request.url()));
   await page.route((target) => `${target.origin}${target.pathname}` === url, (route) => route.fulfill({status: 200, contentType: "text/html", headers, body: FIXTURE}));
   await page.addInitScript((list) => { window.__FIXTURE_WIDGETS = list; }, widgets);
+  // Timings for every load of the tab (the fixture's header lists them).
+  if (options) await page.addInitScript((given) => { window.__FIXTURE_OPTIONS = given; }, options);
   await page.goto(ui ? `${url}?ui=${ui}` : url);
   const call = async (expression) => JSON.parse(await page.evaluate(expression));
   return {page, call, requests, state: () => page.evaluate(() => {
@@ -849,7 +851,7 @@ test("collapsible editor: a call names its layer among two, and a layer that is 
   assert.deepEqual({opens: state.opens, saves: state.saves, renames: state.renames, decoyReads: state.decoyReads}, {opens: 0, saves: 0, renames: 0, decoyReads: 0});
 });
 
-const READ_CALLS = ["use(plan)", "layers()", "await canvas()", "labels([texts])"];
+const READ_CALLS = ["use(plan)", "layers()", "await canvas()", "labels([texts])", "ready([names])"];
 const LOADER_LABEL = "se-editor-load files";
 const NO_SCRIPT = {ok: false, error: "Upload se-editor-read.js or se-editor-update.js."};
 
@@ -956,7 +958,7 @@ test("under a Content Security Policy that forbids eval, the load throws with no
 });
 
 // Contract of the short Ego path against the same persisted editor fixture.
-import {applyTransaction, observe, digest} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {applyTransaction, observe, digest, reconcile} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 const adapter = (page) => ({
   evaluate: (...args) => page.evaluate(...args),
   goto: (...args) => page.goto(...args),
@@ -1071,4 +1073,88 @@ test('create resumes the checkpointed ID and verifies name, geometry and persist
   assert.equal(verified.state, 'verified-without-save'); assert.equal(verified.editor, EDITOR);
   assert.equal((await session.state()).saves, 0, 'read-only receipt recovery does not click Save');
   assert.equal(finishes, 2);
+});
+
+// The editor renders its layer list and toolbar a while after the page loads (2026-12-05: a lookup 270 ms after the
+// load found no list). lateMs is above the page scripts' own 1.5 s waits, so only the Node-side wait can pass it.
+test('Ego transaction waits for the layer list and Save before measuring and after the reload', {timeout: 180_000}, async (t) => {
+  for (const ui of ['collapsible', undefined]) {
+    const session = await fixture(t, [widget('minimal')], {ui, options: {lateMs: 2000}});
+    if (!session) return;
+    const page = adapter(session.page);
+    const code = {...plan, labels: ['Speed']};
+    const baseline = await observe(page, code, ['minimal']);
+    const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline};
+    const result = await applyTransaction(page, envelope, {phase: 'planned'}, () => {}, {readyMs: 15_000});
+    assert.equal(result.state, 'saved-and-reopened', String(ui));
+    assert.equal((await session.state()).saveClicks, 1);
+  }
+  const late = await fixture(t, [widget('minimal')], {ui: 'collapsible', options: {lateMs: 4000}});
+  await assert.rejects(observe(adapter(late.page), plan, ['minimal'], {readyMs: 500}), /^Error: EDITOR_NOT_READY$/);
+  assert.equal((await late.state()).writes, 0);
+  assert.equal((await late.state()).saveClicks, 0);
+  const unsaved = await fixture(t, [widget('minimal')]);
+  await unsaved.page.evaluate(() => document.querySelector('#save').remove());
+  await assert.rejects(observe(adapter(unsaved.page), plan, ['minimal'], {readyMs: 500}), /^Error: EDITOR_NOT_READY$/, 'no Save control');
+});
+
+const GROUPED = {...NEW, fields: JSON.stringify({
+  speed: {type: 'slider', label: 'Speed', value: 1, group: 'Main'},
+  hide: {type: 'number', label: 'Hide after', value: 0, group: 'Timing'}
+}, null, 2) + '\n'};
+let grouped;
+const groupedPlan = async () => (grouped ??= await planOf('grouped', OLD, GROUPED));
+const groupState = (session) => session.page.evaluate(() => ({
+  saved: window.__fixture.widgets[0].expandedGroups?.Timing,
+  control: [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Timing')?.getAttribute('aria-expanded')
+}));
+
+test('a label in a closed group is measured with the group opened by its control and closed again before Save', {timeout: 180_000}, async (t) => {
+  for (const ui of ['collapsible', undefined]) {
+    const code = {...(await groupedPlan()), labels: ['Hide after']};
+    const session = await fixture(t, [widget('minimal')], {ui});
+    if (!session) return;
+    const page = adapter(session.page);
+    const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(page, code, ['minimal'])};
+    const result = await applyTransaction(page, envelope, {phase: 'planned'}, () => {});
+    assert.equal(result.state, 'saved-and-reopened', String(ui));
+    assert.deepEqual(result.labels.minimal.labels.map(({status, group}) => ({status, group})), [{status: 'whole', group: 'restored'}]);
+    assert.equal(result.savedLabels.minimal.labels[0].measuredBeforeSave, true);
+    assert.deepEqual(await groupState(session), {saved: false, control: 'false'}, 'the group was saved closed');
+    const state = await session.state();
+    assert.equal(state.toggles, 0, 'nothing toggled after Save');
+    assert.equal(state.saveClicks, 1);
+    const stuck = await fixture(t, [widget('minimal')], {ui});
+    const stuckPage = adapter(stuck.page);
+    const stuckEnvelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(stuckPage, code, ['minimal'])};
+    await stuck.page.evaluate(() => { window.__fixture.stuckGroups = true; });
+    await assert.rejects(applyTransaction(stuckPage, stuckEnvelope, {phase: 'planned'}, () => {}), /^Error: GROUP_NOT_RESTORED$/);
+    assert.equal((await stuck.state()).saveClicks, 0);
+    assert.equal((await stuck.call("seEditor.measureInGroup('Hide after')")).clicked, false, 'a group left open is never toggled');
+  }
+});
+
+test('a Save accepted but shown late is reconciled from the four hashes, never saved twice', {timeout: 120_000}, async (t) => {
+  const session = await fixture(t, [widget('minimal')], {options: {saveVisibleAfterMs: 3000}});
+  if (!session) return;
+  const page = adapter(session.page);
+  const code = {...plan, labels: ['Speed']};
+  const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(page, code, ['minimal'])};
+  const checkpoint = {phase: 'planned'};
+  await assert.rejects(applyTransaction(page, envelope, checkpoint, () => {}), /^Error: PERSISTENCE_INCONCLUSIVE_NO_RETRY$/);
+  assert.equal(checkpoint.phase, 'save-intent');
+  assert.equal((await session.state()).saveClicks, 1);
+  const visibleAt = await session.page.evaluate(() => JSON.parse(sessionStorage.getItem('se-editor-fixture-pending')).visibleAt);
+  await new Promise((resolve) => setTimeout(resolve, Math.max(0, visibleAt - Date.now()) + 200));
+  await session.page.goto(EDITOR);
+  const again = structuredClone(checkpoint);
+  const expected = {minimal: Object.fromEntries(Object.entries(plan.tabs).map(([tab, {new: hash}]) => [tab, hash]))};
+  const persisted = [];
+  const verified = await reconcile(page, envelope, checkpoint, (value) => persisted.push(structuredClone(value)));
+  assert.deepEqual(verified.matched, expected);
+  assert.deepEqual(persisted.map(({phase, hashes}) => ({phase, hashes})), [{phase: 'verified', hashes: expected}]);
+  const reapplied = await applyTransaction(page, envelope, again, () => {});
+  assert.equal(reapplied.state, 'already-applied');
+  assert.deepEqual({phase: again.phase, hashes: again.hashes}, {phase: 'verified', hashes: expected});
+  assert.equal((await session.state()).saveClicks, 1, 'one Save click across the whole run');
 });
