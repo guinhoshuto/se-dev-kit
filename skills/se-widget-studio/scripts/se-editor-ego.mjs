@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Short entry point. Data stays in local JSON files; Ego receives paths, never widget text in agent context. */
-import {createHash} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {readFileSync, mkdirSync, realpathSync, rmdirSync} from 'node:fs';
 import {resolve, join} from 'node:path';
@@ -203,6 +203,26 @@ export async function runEgo(runtime, config) {
     return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
   }
 }
+/**
+ * Which stream carries the script's console.log is the ego-browser build's choice: older builds print it on stdout,
+ * the current one on stderr (#73). The script prefixes its answer with a mark made for this run, and only a line with
+ * that mark counts, from stdout first and then stderr: a page's console message or Ego's own output cannot pass for
+ * the answer. No marked line means Ego is missing or the run was interrupted.
+ */
+export const answerMark = () => `SE_EGO_ANSWER_${randomBytes(16).toString('hex')}:`;
+export function egoAnswer(run, mark) {
+  for (const stream of [run?.stdout, run?.stderr]) {
+    for (const line of String(stream ?? '').split('\n')) {
+      const at = line.indexOf(mark);
+      if (at < 0) continue;
+      try {
+        const value = JSON.parse(line.slice(at + mark.length));
+        if (value && typeof value.ok === 'boolean') return value;
+      } catch {}
+    }
+  }
+  return null;
+}
 function entryPoint() {
   try { return Boolean(process.argv[1] && realpathSync(process.argv[1]) === modulePath); } catch { return false; }
 }
@@ -215,15 +235,15 @@ if (entryPoint()) {
   }
   const config = {action, input: resolve(option('--input')), folder: resolve(option('--out')), dir: args.includes('--dir') ? option('--dir') : null, approve: args.includes('--approve') ? option('--approve') : null};
   if (action === 'plan') mkdirSync(config.folder, {recursive: true, mode: 0o700});
-  const script = `const m = await import(${JSON.stringify(modulePath)}); console.log(JSON.stringify(await m.runEgo({taskSpace}, ${JSON.stringify(config)})));`;
+  const mark = answerMark();
+  const script = `const m = await import(${JSON.stringify(modulePath)}); console.log(${JSON.stringify(mark)} + JSON.stringify(await m.runEgo({taskSpace}, ${JSON.stringify(config)})));`;
   let result;
   const lock = join(config.folder, 'operation.lock');
   try { mkdirSync(lock); } catch { console.log(JSON.stringify({ok: false, error: 'OPERATION_LOCKED_RECONCILE'})); process.exit(1); }
   try { result = spawnSync('ego-browser', ['nodejs'], {input: script, encoding: 'utf8', maxBuffer: 1024 * 1024}); }
   finally { rmdirSync(lock); }
   // Do not forward Ego diagnostics: URLs, console messages or field content must not enter agent context.
-  const lines = (result.stdout || '').split('\n');
-  const answer = lines.map((line) => {try {return JSON.parse(line);} catch {return null;}}).find((v) => v && typeof v.ok === 'boolean');
+  const answer = egoAnswer(result, mark);
   if (answer) privateJSON(join(config.folder, 'result.json'), answer);
   console.log(JSON.stringify(answer || {ok: false, error: 'EGO_UNAVAILABLE_OR_INTERRUPTED', state: 'inspect-task-before-retry'}));
   process.exit(answer?.ok ? 0 : 1);

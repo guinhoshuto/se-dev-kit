@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {request, runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
 import {digest, privateJSON, editorURL, validateUploads} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
 function fixture(t) {
@@ -58,4 +59,65 @@ test('all upload tabs are hash checked before dispatch; FIELDS normalize formatt
   writeFileSync(join(folder, 'fields'), '{\n"key": 1\n}'); validateUploads(code);
   writeFileSync(join(folder, 'html'), 'unexpected');
   assert.throws(() => validateUploads(code), /UPLOAD_HASH_MISMATCH/);
+});
+
+const egoEntry = fileURLToPath(new URL('../../skills/se-widget-studio/scripts/se-editor-ego.mjs', import.meta.url));
+// Runs the entry point as an agent does, with an apply whose approval does not match: the real runEgo answers
+// PLAN_APPROVAL_HASH_MISMATCH before it asks for a page, so the fake Ego below needs no browser.
+function egoRun(t, bin) {
+  const folder = mkdtempSync(join(tmpdir(), 'se-ego-answer-'));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  privateJSON(join(folder, 'request.json'), {});
+  privateJSON(join(folder, 'plan.json'), {version: 1});
+  const path = bin(folder);
+  const run = spawnSync(process.execPath, [egoEntry, 'apply', '--input', join(folder, 'request.json'), '--out', folder, '--approve', 'wrong'],
+    {encoding: 'utf8', env: {...process.env, PATH: path}});
+  return {folder, run, printed: JSON.parse(run.stdout.trim())};
+}
+// Stands in for ego-browser: `stream` names where the script's console.log goes; `interrupted` answers without the
+// run's mark (Ego's own output, a page's console message) and is killed before the script ends.
+function fakeEgo(stream) {
+  return (folder) => {
+    const bin = join(folder, 'bin'); mkdirSync(bin);
+    const runner = join(folder, 'fake-ego.mjs');
+    writeFileSync(runner, `import {readFileSync, writeFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+const script = ${JSON.stringify(join(folder, 'script.mjs'))};
+writeFileSync(script, readFileSync(0, 'utf8'));
+if (${JSON.stringify(stream)} === 'stderr') console.log = (...values) => process.stderr.write(values.join(' ') + '\\n');
+globalThis.taskSpace = () => { throw new Error('UI_MUST_NOT_OPEN'); };
+await import(pathToFileURL(script).href);
+`);
+    const body = stream === 'interrupted'
+      ? `cat >/dev/null\necho '{"ok":true,"state":"planned"}'\necho '{"ok":true,"state":"planned"}' >&2\nkill -KILL $$\n`
+      : `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(runner)}\n`;
+    writeFileSync(join(bin, 'ego-browser'), '#!/bin/sh\n' + body); chmodSync(join(bin, 'ego-browser'), 0o755);
+    return bin + ':' + process.env.PATH;
+  };
+}
+test('the entry point reads the answer the Ego script prints on stderr, as on stdout', (t) => {
+  for (const stream of ['stderr', 'stdout']) {
+    const {folder, run, printed} = egoRun(t, fakeEgo(stream));
+    assert.deepEqual([printed.error, printed.state, run.status], ['PLAN_APPROVAL_HASH_MISMATCH', 'stopped', 1], stream);
+    assert.equal(JSON.parse(readFileSync(join(folder, 'result.json'), 'utf8')).error, 'PLAN_APPROVAL_HASH_MISMATCH', stream);
+    assert.ok(!existsSync(join(folder, 'operation.lock')), stream);
+  }
+});
+test('an absent or interrupted Ego still reports EGO_UNAVAILABLE_OR_INTERRUPTED', (t) => {
+  const absent = egoRun(t, (folder) => { const empty = join(folder, 'empty'); mkdirSync(empty); return empty; });
+  const interrupted = egoRun(t, fakeEgo('interrupted'));
+  for (const {folder, run, printed} of [absent, interrupted]) {
+    assert.deepEqual([printed.ok, printed.error, run.status], [false, 'EGO_UNAVAILABLE_OR_INTERRUPTED', 1]);
+    assert.ok(!existsSync(join(folder, 'result.json')));
+  }
+});
+test('only a line with this run\'s mark is the answer, on either stream', () => {
+  const mark = answerMark();
+  assert.notEqual(mark, answerMark());
+  const answer = {ok: true, state: 'planned'};
+  assert.deepEqual(egoAnswer({stdout: '', stderr: `[ego] started\n${mark}${JSON.stringify(answer)}\n`}, mark), answer);
+  assert.deepEqual(egoAnswer({stdout: `${mark}${JSON.stringify(answer)}\n`, stderr: null}, mark), answer);
+  assert.equal(egoAnswer({stdout: JSON.stringify(answer), stderr: `${answerMark()}${JSON.stringify(answer)}`}, mark), null);
+  assert.equal(egoAnswer({stdout: `${mark}{"state":"planned"}`, stderr: `${mark} + JSON.stringify(`}, mark), null);
+  assert.equal(egoAnswer({stdout: null, stderr: null, error: new Error('spawnSync ego-browser ENOENT')}, mark), null);
 });

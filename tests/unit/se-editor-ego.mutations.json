@@ -20,6 +20,34 @@
       "to": "false",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^all upload tabs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "[run?.stdout, run?.stderr]",
+      "to": "[run?.stdout]",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^the entry point reads the answer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "console.log(${JSON.stringify(mark)} + JSON.stringify(",
+      "to": "console.log(JSON.stringify(",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^the entry point reads the answer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "egoAnswer(result, mark)",
+      "to": "egoAnswer(result, '')",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^an absent or interrupted Ego"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "typeof value.ok === 'boolean'",
+      "to": "true",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^only a line with this run"
     }
   ]
 }
