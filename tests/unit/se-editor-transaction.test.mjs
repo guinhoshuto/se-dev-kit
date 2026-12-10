@@ -63,6 +63,39 @@ test('ready() ends as a missing layer when the list shows without the name, else
   await assert.rejects(ready(empty, ['a'], {readyMs: 20, intervalMs: 5}), /^Error: EDITOR_NOT_READY$/);
 });
 
+// On 2026-12-07 the editor loaded with its Layers section closed, and the wait ended at once with the layer unlisted (#76).
+test('ready() opens a closed Layers section once and waits until the names asked are listed', async () => {
+  const CLOSED = {ok: false, hidden: false, rows: 0, missing: ['a'], save: 1, closed: true};
+  const clicks = (page) => page.calls.filter((method) => method === 'seEditor.showLayers').length;
+  // Opened, the section lists its rows a few polls later.
+  let opened = false;
+  let polls = 0;
+  const page = fakePage({answers: {
+    'seEditor.ready': () => (!opened ? CLOSED : ++polls > 2 ? READY : {...CLOSED, closed: false}),
+    'seEditor.showLayers': () => { opened = true; return {ok: true, clicked: true}; }
+  }});
+  assert.deepEqual(await ready(page, ['a'], {readyMs: 5_000, intervalMs: 1}), READY);
+  assert.equal(clicks(page), 1);
+  // Opened, a list without the name ends as a missing layer.
+  let shown = false;
+  const absent = fakePage({answers: {
+    'seEditor.ready': () => (shown ? {...CLOSED, rows: 1, closed: false} : CLOSED),
+    'seEditor.showLayers': () => { shown = true; return {ok: true, clicked: true}; }
+  }});
+  await assert.rejects(ready(absent, ['a'], {readyMs: 30, intervalMs: 1}), /^Error: LAYER_MISSING_OR_AMBIGUOUS$/);
+  // A section the click does not open is never clicked again: a second click could close it.
+  const stuck = fakePage({answers: {'seEditor.ready': () => CLOSED, 'seEditor.showLayers': () => ({ok: true, clicked: true})}});
+  await assert.rejects(ready(stuck, ['a'], {readyMs: 30, intervalMs: 1}), /^Error: EDITOR_NOT_READY$/);
+  assert.equal(clicks(stuck), 1);
+  // Nothing is clicked with no name asked, or in a background tab.
+  const unnamed = fakePage({answers: {'seEditor.ready': () => ({...CLOSED, missing: [], save: 0})}});
+  await assert.rejects(ready(unnamed, [], {readyMs: 20, intervalMs: 1}), /^Error: EDITOR_NOT_READY$/);
+  assert.equal(clicks(unnamed), 0);
+  const background = fakePage({answers: {'seEditor.ready': () => ({...CLOSED, hidden: true})}});
+  await assert.rejects(ready(background, ['a'], {readyMs: 20, intervalMs: 1}), /^Error: EDITOR_NOT_READY$/);
+  assert.equal(clicks(background), 0);
+});
+
 test('observe() waits for the editor before it opens any layer', async () => {
   const page = fakePage({scans: {a: fresh()}});
   await observe(page, code, ['a']);

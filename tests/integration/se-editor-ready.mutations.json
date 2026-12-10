@@ -1,0 +1,25 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "const list = missing.length === 0 && (listed.length > 0 || closed);",
+      "to": "const list = listed.length ? missing.length === 0 : closed;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction opens a closed Layers section"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "    if (header) header.click();\n    return {ok: true, clicked: Boolean(header)};",
+      "to": "    return {ok: true, clicked: Boolean(header)};",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction opens a closed Layers section"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "opened = (await call(page, 'seEditor.showLayers'))?.clicked === true;",
+      "to": "void opened;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction opens a closed Layers section"
+    }
+  ]
+}

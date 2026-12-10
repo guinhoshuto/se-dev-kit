@@ -45,6 +45,8 @@
     load, as the editor renders its toolbar and list a while after the page loads (seen 2026-12-05);
   - saveVisibleAfterMs: a Save is accepted but shows late: the click keeps the overlay as pending, and a load before
     that many milliseconds after the click shows the overlay saved before it; a later load shows the new one.
+  - expanded: the section of ?ui=new and ?ui=collapsible open at each load ('' for none), Layers when unset: the
+    editor keeps which one is open in the tab, and on 2026-12-07 loaded with Layers closed (#76).
   window.__fixture.stuckGroups = true makes a field group's control open the group but never close it again.
 -->
 <html lang="en">
@@ -229,8 +231,9 @@
     return el;
   };
 
-  // ?ui=new: the layer panel's four sections, Layers open at the load. A section's content stays in the page.
-  let expanded = 'Layers';
+  // ?ui=new: the layer panel's four sections, Layers open at the load unless OPTIONS.expanded names another (or none).
+  // A section's content stays in the page.
+  let expanded = typeof OPTIONS.expanded === 'string' ? OPTIONS.expanded : 'Layers';
   if (NEW_UI) {
     const sections = [];
     const apply = () => {
@@ -282,8 +285,10 @@
         if (!open) area.remove();
         else if (!area.isConnected) {
           root.append(area);
-          // The Settings content mounts again, with the selected layer's button and fields.
-          if (title === 'Settings') renderSettings();
+          // The Settings content mounts again, with the selected layer's button and fields. At the load no layer is
+          // selected, and renderSettings is declared further down: with Settings open at the load (OPTIONS.expanded),
+          // calling it here threw and stopped the fixture before the layer list was built.
+          if (title === 'Settings' && state.selected >= 0) renderSettings();
         }
       }
     };

@@ -23,6 +23,34 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (probe?.closed && !probe.hidden && names?.length && !opened) {",
+      "to": "if (false) {",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^ready\\(\\) opens a closed Layers section"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": " && !opened) {",
+      "to": ") {",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^ready\\(\\) opens a closed Layers section"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "names?.length && !opened",
+      "to": "!opened",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^ready\\(\\) opens a closed Layers section"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!probe.hidden && names",
+      "to": "names",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^ready\\(\\) opens a closed Layers section"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
       "from": "if (shown.restored !== true) throw new Error('GROUP_NOT_RESTORED');",
       "to": "",
       "test": "tests/unit/se-editor-transaction.test.mjs",
