@@ -1,0 +1,39 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "const FIELD_LABEL = '[data-slot=\"field-label\"], [data-slot=\"field-set\"] > [data-slot=\"field-legend\"]';",
+      "to": "const FIELD_LABEL = '[data-slot=\"field-label\"]';",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "media picker's label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "        return {text, status: 'whole', ...first};",
+      "to": "        return {text, status: 'whole'};",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "media picker's label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "    if (section) return section.panel ? [...section.panel.querySelectorAll(FIELD_LABEL)] : [];",
+      "to": "    if (section) return section.panel ? [...section.panel.querySelectorAll('[data-slot=\"field-label\"]')] : [];",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "media picker's label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "    const leaves = settings ? [...panel.querySelectorAll(FIELD_LABEL)] :",
+      "to": "    const leaves = settings ? [...panel.querySelectorAll('[data-slot=\"field-label\"]')] :",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "media picker's label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "          first ??= measured;\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "media picker's label"
+    }
+  ]
+}

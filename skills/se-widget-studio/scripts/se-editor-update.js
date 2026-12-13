@@ -25,7 +25,7 @@
   const api = globalThis.seEditor;
   const out = (result) => JSON.stringify(result);
   if (!api || api.version !== 1 || !api.core) return out({ok: false, error: 'Load se-editor-read.js in this tab first.'});
-  const {TABS, plan, short, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows} = api.core;
+  const {TABS, plan, short, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows, FIELD_LABEL} = api.core;
   // Each tab's name in the code editor (the name of its li.md-nav-item, the text of its React tab button), and the Monaco language of its model.
   const NAV = {html: 'html', css: 'css', js: 'js', fields: 'fields'};
   const LANGUAGE = {html: 'html', css: 'css', js: 'javascript', fields: 'json'};
@@ -433,10 +433,11 @@
   // closed again whatever happened. A group's open state is saved with the overlay, so a group that does not close
   // again must stop the Save. Only the measurement comes back.
   // On 2026-12-08 a closed group's trigger in the real editor had no aria-controls (the open Settings trigger had one),
-  // so the closed «Spiral & rounds» and «Squares» groups were found only by their accordion item (#78).
+  // so the closed «Spiral & rounds» and «Squares» groups were found only by their accordion item (#78). A media picker's
+  // label is its field set's legend (FIELD_LABEL in se-editor-read.js, #70).
   const fieldLabels = () => {
     const section = settingsSection();
-    if (section) return section.panel ? [...section.panel.querySelectorAll('[data-slot="field-label"]')] : [];
+    if (section) return section.panel ? [...section.panel.querySelectorAll(FIELD_LABEL)] : [];
     return [...document.querySelectorAll(FIELD_LABELS)];
   };
   const groupControl = (label) => {
