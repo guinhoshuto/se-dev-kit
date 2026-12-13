@@ -119,14 +119,49 @@ export async function observe(page, plan, names, options) {
   const scans = await scanLayers(page, names);
   return {scans, canvas: await call(page, 'seEditor.canvas')};
 }
+/**
+ * Clicks the one visible Save control, watching from that moment for the overlay's PUT: a Resource Timing observer keeps
+ * the status of each response under `/kappa/v2/overlays/` (an observer still gets entries once the page's Resource
+ * Timing buffer is full). Only statuses are kept, never a URL.
+ */
 export async function saveButton(page) {
   return page.evaluate(() => {
     const found = [...document.querySelectorAll('button')].filter((el) => el.getClientRects().length
       && (el.textContent.trim() === 'Save' || el.getAttribute('aria-label') === 'Save'));
     if (found.length !== 1 || found[0].disabled) return {ok: false};
+    const watch = {statuses: []};
+    try {
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) if (entry.name.includes('/kappa/v2/overlays/')) watch.statuses.push(entry.responseStatus);
+      }).observe({type: 'resource'});
+    } catch { /* "Saved!" can still confirm the save. */ }
+    window.__seEditorSave = watch;
     found[0].click();
     return {ok: true};
   });
+}
+/**
+ * Waits after the Save click, polled from Node and bounded, until the editor confirms the save: the overlay's PUT
+ * answered 200, or "Saved!" shows. On 2026-12-05 a navigation right after the click aborted the save before it reached
+ * the server (#72), so nothing navigates or rereads before one of them. With neither, it stops and leaves the page as it
+ * is: a navigation could still abort a save on its way, and Save is never clicked again.
+ */
+export async function saveConfirmed(page, {confirmMs = 30_000, intervalMs = 200} = {}) {
+  const end = Date.now() + confirmMs;
+  for (;;) {
+    const probe = await page.evaluate(() => {
+      const put = (window.__seEditorSave?.statuses || []).includes(200);
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      let saved = false;
+      while (!saved && walker.nextNode()) {
+        saved = walker.currentNode.data.trim() === 'Saved!' && walker.currentNode.parentElement.getClientRects().length > 0;
+      }
+      return {put, saved};
+    }).catch(() => null); // A page busy for a moment is asked again.
+    if (probe?.put || probe?.saved) return {put: probe.put, saved: probe.saved};
+    if (Date.now() >= end) throw new Error('SAVE_NOT_CONFIRMED_NO_RETRY');
+    await sleep(intervalMs);
+  }
 }
 // A save-intent checkpoint whose four hashes per layer read back exactly becomes verified, with those hashes.
 function settle(checkpoint, persist, matched) {
@@ -176,8 +211,9 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
   checkpoint.phase = 'save-intent';
   persist(checkpoint);
   let receipt;
-  try { receipt = await saveButton(page); } catch { /* Verify before deciding anything about a lost receipt. */ }
+  try { receipt = await saveButton(page); } catch { /* A lost receipt still waits for the editor's confirmation. */ }
   if (receipt && !receipt.ok) throw new Error('SAVE_BUTTON_MISSING_OR_AMBIGUOUS');
+  const confirmation = await saveConfirmed(page, options);
   // Ordinary navigation; never accept an unsaved-changes dialog or force a reload.
   await page.goto(envelope.editor);
   await target(page, envelope.editor);
@@ -187,7 +223,7 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
   settle(checkpoint, persist, matched);
   // Read-only after Save: toggling a group now would leave an unsaved change in the editor.
   const savedLabels = await labels(page, envelope.layers, {toggle: false, before: measured});
-  return {ok: true, state: 'saved-and-reopened', hashes: after.scans, matched, labels: measured, savedLabels};
+  return {ok: true, state: 'saved-and-reopened', confirmation, hashes: after.scans, matched, labels: measured, savedLabels};
 }
 export const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export function privateJSON(path, value, exclusive = false) {

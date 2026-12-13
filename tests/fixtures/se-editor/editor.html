@@ -45,9 +45,15 @@
   - lateMs: the layer list's rows (in every build) and the Save button come into the page only this long after each
     load, as the editor renders its toolbar and list a while after the page loads (seen 2026-12-05);
   - saveVisibleAfterMs: a Save is accepted but shows late: the click keeps the overlay as pending, and a load before
-    that many milliseconds after the click shows the overlay saved before it; a later load shows the new one.
+    that many milliseconds after the click shows the overlay saved before it; a later load shows the new one;
+  - savedAfterMs: the Save keeps the overlay only this long after the click, so a load before then loses it, as a
+    navigation aborted the editor's save on 2026-12-05 (#72);
+  - put: the Save sends the overlay's PUT to https://api.streamelements.com/kappa/v2/overlays/<channel>/<id>, which
+    the test answers, and keeps the overlay only once it answers 200 (a load before then loses it);
+  - quiet: no "Saved!" shows;
   - expanded: the section of ?ui=new and ?ui=collapsible open at each load ('' for none), Layers when unset: the
     editor keeps which one is open in the tab, and on 2026-12-07 loaded with Layers closed (#76).
+  Once the Save keeps the overlay (pending or not), "Saved!" shows for 3 s, unless quiet.
   window.__fixture.stuckGroups = true makes a field group's control open the group but never close it again.
 -->
 <html lang="en">
@@ -688,9 +694,23 @@
     state.saveClicks += 1;
     sessionStorage.setItem(CLICKS, String(state.saveClicks));
     const overlay = JSON.stringify(state.widgets.map(({frame, ...widget}) => widget));
-    if (OPTIONS.saveVisibleAfterMs) {
-      sessionStorage.setItem(PENDING, JSON.stringify({visibleAt: Date.now() + OPTIONS.saveVisibleAfterMs, overlay}));
-    } else sessionStorage.setItem(SAVED, overlay);
+    const keep = () => {
+      if (OPTIONS.saveVisibleAfterMs) {
+        sessionStorage.setItem(PENDING, JSON.stringify({visibleAt: Date.now() + OPTIONS.saveVisibleAfterMs, overlay}));
+      } else sessionStorage.setItem(SAVED, overlay);
+      if (OPTIONS.quiet) return;
+      const toast = document.createElement('div');
+      toast.setAttribute('role', 'status');
+      toast.textContent = 'Saved!';
+      document.body.append(toast);
+      setTimeout(() => toast.remove(), 3000);
+    };
+    if (OPTIONS.put) {
+      const id = location.pathname.split('/')[2];
+      fetch(`https://api.streamelements.com/kappa/v2/overlays/fixture-channel/${id}`, {method: 'PUT', headers: {'content-type': 'application/json'}, body: overlay})
+        .then((response) => { if (response.status === 200) keep(); }, () => {});
+    } else if (OPTIONS.savedAfterMs) setTimeout(keep, OPTIONS.savedAfterMs);
+    else keep();
   });
   // lateMs: the list's rows and the Save button leave the page until the editor has "rendered" them.
   if (OPTIONS.lateMs) {

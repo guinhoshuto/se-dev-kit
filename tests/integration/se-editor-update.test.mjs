@@ -1000,18 +1000,79 @@ test('Ego transaction refuses changed baseline, ambiguous layer and uncertain Sa
   assert.equal(digest(await observe(page, plan, ['minimal'])), digest(baseline));
 });
 
-test('Ego transaction never retries an unpersisted Save', {timeout: 60_000}, async (t) => {
-  const session = await fixture(t, [widget('minimal')]);
-  if (!session) return;
-  const page = adapter(session.page);
-  const code = {...plan, labels: ['Speed']};
-  const baseline = await observe(page, code, ['minimal']);
-  await session.page.evaluate(() => document.querySelector('#save').replaceWith(document.querySelector('#save').cloneNode(true)));
-  const checkpoint = {};
-  const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline};
-  await assert.rejects(applyTransaction(page, envelope, checkpoint, () => {}), /PERSISTENCE_INCONCLUSIVE_NO_RETRY/);
-  assert.equal(checkpoint.phase, 'save-intent');
-  await assert.rejects(applyTransaction(page, envelope, checkpoint, () => {}), /SAVE_UNCERTAIN_RECONCILE_NO_RETRY/);
+// On 2026-12-05 the transaction navigated right after its Save click, and the navigation aborted the save before it
+// reached the server (#72). The fixture's `put` Save keeps the overlay only once the test answers its PUT with 200, and
+// its `savedAfterMs` Save only once "Saved!" shows: an earlier reload loses either.
+const CORS = {'access-control-allow-origin': 'https://streamelements.com'};
+/** Answers the fixture's overlay PUT with `status` after `delayMs`; says how many came and when the last was answered. */
+async function answerPut(session, status, delayMs = 0) {
+  const put = {count: 0, answeredAt: 0};
+  await session.page.route('https://api.streamelements.com/kappa/v2/overlays/**', async (route) => {
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({status: 204, headers: {...CORS, 'access-control-allow-methods': 'PUT', 'access-control-allow-headers': 'content-type'}});
+      return;
+    }
+    put.count += 1;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    put.answeredAt = Date.now();
+    await route.fulfill({status, headers: CORS, contentType: 'application/json', body: '{}'});
+  });
+  return put;
+}
+/** When each load of the editor in this tab started, from now on. */
+function reloads(session) {
+  const at = [];
+  session.page.on('request', (request) => {
+    if (request.isNavigationRequest() && request.url().split('?')[0] === EDITOR) at.push(Date.now());
+  });
+  return at;
+}
+
+test('Ego transaction waits after its one Save click for the overlay PUT 200 or "Saved!" before it reloads', {timeout: 120_000}, async (t) => {
+  for (const [options, confirmation] of [[{put: true, quiet: true}, {put: true, saved: false}], [{savedAfterMs: 2000}, {put: false, saved: true}]]) {
+    const session = await fixture(t, [widget('minimal')], {options});
+    if (!session) return;
+    const put = await answerPut(session, 200, 2000);
+    const page = adapter(session.page);
+    const code = {...plan, labels: ['Speed']};
+    const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(page, code, ['minimal'])};
+    const started = reloads(session);
+    const result = await applyTransaction(page, envelope, {phase: 'planned'}, () => {}, {confirmMs: 10_000});
+    // A reload before the confirmation would have lost the save, and the reread would have found the old code.
+    assert.equal(result.state, 'saved-and-reopened', JSON.stringify(options));
+    assert.deepEqual(result.confirmation, confirmation);
+    assert.equal(started.length, 1, 'one reload, after the Save');
+    if (options.put) assert.ok(started[0] >= put.answeredAt, 'the reload waited for the PUT to answer');
+    assert.equal(put.count, options.put ? 1 : 0);
+    assert.equal((await session.state()).saveClicks, 1);
+  }
+});
+
+// Neither the PUT 200 nor "Saved!": the tab stays on the editor that clicked Save, since a navigation could still abort a
+// save on its way, and a later run, which navigates first as runEgo does, never clicks Save again.
+test('Ego transaction never retries an unpersisted Save', {timeout: 120_000}, async (t) => {
+  for (const dead of [false, true]) {
+    const session = await fixture(t, [widget('minimal')], {options: {put: true}});
+    if (!session) return;
+    const put = await answerPut(session, 500);
+    const page = adapter(session.page);
+    const code = {...plan, labels: ['Speed']};
+    const baseline = await observe(page, code, ['minimal']);
+    // A Save control that does nothing, or a PUT that answers 500 next to a "Saved!" the page keeps hidden.
+    if (dead) await session.page.evaluate(() => document.querySelector('#save').replaceWith(document.querySelector('#save').cloneNode(true)));
+    else await session.page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<span hidden>Saved!</span>'));
+    const checkpoint = {};
+    const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline};
+    const started = reloads(session);
+    await assert.rejects(applyTransaction(page, envelope, checkpoint, () => {}, {confirmMs: 2000}), /^Error: SAVE_NOT_CONFIRMED_NO_RETRY$/);
+    assert.equal(checkpoint.phase, 'save-intent');
+    assert.deepEqual(started, [], 'no reload after the Save click');
+    assert.equal(put.count, dead ? 0 : 1);
+    await session.page.goto(EDITOR);
+    await assert.rejects(applyTransaction(page, envelope, checkpoint, () => {}), /^Error: SAVE_UNCERTAIN_RECONCILE_NO_RETRY$/);
+    assert.equal((await session.state()).saveClicks, dead ? 0 : 1);
+    assert.equal(put.count, dead ? 0 : 1);
+  }
 });
 
 test('label fallback measures one exact visible leaf and refuses absent, ambiguous or clipped text', {timeout: 60_000}, async (t) => {

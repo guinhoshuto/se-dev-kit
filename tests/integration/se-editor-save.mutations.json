@@ -1,0 +1,46 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  const confirmation = await saveConfirmed(page, options);\n",
+      "to": "  const confirmation = undefined;\n",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction waits after its one Save click"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  const confirmation = await saveConfirmed(page, options);\n",
+      "to": "  const confirmation = undefined;\n",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction never retries an unpersisted Save"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "watch.statuses.push(entry.responseStatus);",
+      "to": "void entry;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction waits after its one Save click"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "(window.__seEditorSave?.statuses || []).includes(200)",
+      "to": "(window.__seEditorSave?.statuses || []).length > 0",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction never retries an unpersisted Save"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "walker.currentNode.data.trim() === 'Saved!'",
+      "to": "walker.currentNode.data.trim() === 'Saved'",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction waits after its one Save click"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "walker.currentNode.parentElement.getClientRects().length > 0",
+      "to": "true",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction never retries an unpersisted Save"
+    }
+  ]
+}

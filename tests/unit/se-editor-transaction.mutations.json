@@ -106,6 +106,34 @@
       "name": "^reconcile\\(\\) records"
     },
     {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (probe?.put || probe?.saved) return",
+      "to": "if (probe?.saved) return",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^saveConfirmed\\(\\) polls"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (probe?.put || probe?.saved) return",
+      "to": "if (probe?.put) return",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^saveConfirmed\\(\\) polls"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "}).catch(() => null); // A page busy",
+      "to": "}); // A page busy",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^saveConfirmed\\(\\) polls"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "throw new Error('SAVE_NOT_CONFIRMED_NO_RETRY');",
+      "to": "return {put: false, saved: false};",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^saveConfirmed\\(\\) ends with neither"
+    },
+    {
       "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
       "from": "const reconciledSave = await reconcile(page, envelope, checkpoint, persist);",
       "to": "const reconciledSave = await reconcile(page, envelope, checkpoint, () => {});",
