@@ -1098,6 +1098,30 @@ test('Ego transaction waits for the layer list and Save before measuring and aft
   await assert.rejects(observe(adapter(unsaved.page), plan, ['minimal'], {readyMs: 500}), /^Error: EDITOR_NOT_READY$/, 'no Save control');
 });
 
+// On 2026-12-07 the editor loaded with its Layers section closed, so the 2026-11-30 build had no layer list in the page,
+// and the wait ended at once with "Custom widget" unlisted (#76).
+import {load as loadScripts, call as callPage} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+test('Ego transaction opens a closed Layers section and waits for the asked layer, or ends with it missing', {timeout: 60_000}, async (t) => {
+  const code = {...plan, labels: ['Speed']};
+  const session = await fixture(t, [widget('minimal')], {ui: 'collapsible', options: {expanded: 'Settings'}});
+  if (!session) return;
+  const page = adapter(session.page);
+  await loadScripts(page, code);
+  assert.deepEqual(await callPage(page, 'seEditor.ready', ['minimal']), {ok: false, hidden: false, rows: 0, missing: ['minimal'], save: 1, closed: true});
+  assert.equal((await callPage(page, 'seEditor.ready', [])).ok, true, 'with no name asked, the closed section will do');
+  assert.equal((await session.state()).sections, 0, 'the check clicks nothing');
+  const observed = await observe(page, code, ['minimal'], {readyMs: 10_000});
+  assert.deepEqual(Object.values(observed.scans.minimal).map((value) => value.split(' ')[0]), ['OLD', 'OLD', 'OLD', 'OLD']);
+  assert.equal(await session.page.getAttribute(LAYERS_HEADER, 'aria-expanded'), 'false', 'Settings was opened again to read the layer');
+  assert.equal((await session.state()).sections, 2, 'the wait opened Layers once, and open() opened Settings once its layer was picked');
+  const absent = await fixture(t, [widget('minimal')], {ui: 'collapsible', options: {expanded: 'Settings'}});
+  await assert.rejects(observe(adapter(absent.page), code, ['Custom widget'], {readyMs: 1000}), /^Error: LAYER_MISSING_OR_AMBIGUOUS$/);
+  const left = await absent.state();
+  assert.equal(left.sections, 1, 'Layers was opened once, and never closed again');
+  assert.equal(await absent.page.getAttribute(LAYERS_HEADER, 'aria-expanded'), 'true');
+  assert.equal(left.writes + left.saveClicks, 0);
+});
+
 const GROUPED = {...NEW, fields: JSON.stringify({
   speed: {type: 'slider', label: 'Speed', value: 1, group: 'Main'},
   hide: {type: 'number', label: 'Hide after', value: 0, group: 'Timing'}

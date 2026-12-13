@@ -60,14 +60,20 @@ export function confirmed(scans, code, layers = Object.keys(scans || {})) {
 export const isNew = (scans, code, layers) => confirmed(scans, code, layers) !== null;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
- * Waits until the editor shows the layer list (or its closed section) and one Save control. Polled from Node: page
- * timers stall in a background tab. A list without one of the names ends as a missing layer, anything else as not ready.
+ * Waits until the editor lists every name asked for (with none asked, a closed Layers section will do) and shows one
+ * Save control. Polled from Node: page timers stall in a background tab. A closed Layers section with no list in the
+ * page is opened once, as open() does, and the wait goes on until the names are listed (#76): a second click could
+ * close it again. A list without one of the names ends as a missing layer, anything else as not ready.
  */
 export async function ready(page, names, {readyMs = 30_000, intervalMs = 200} = {}) {
   const end = Date.now() + readyMs;
+  let opened = false;
   for (;;) {
     const probe = await call(page, 'seEditor.ready', names);
     if (probe?.ok) return probe;
+    if (probe?.closed && !probe.hidden && names?.length && !opened) {
+      opened = (await call(page, 'seEditor.showLayers'))?.clicked === true;
+    }
     if (Date.now() >= end) throw new Error(probe?.rows > 0 && probe.missing?.length ? 'LAYER_MISSING_OR_AMBIGUOUS' : 'EDITOR_NOT_READY');
     await sleep(intervalMs);
   }

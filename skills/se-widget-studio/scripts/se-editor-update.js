@@ -10,6 +10,7 @@
  *
  * or one widget a step at a time: await seEditor.open(name), scan(), apply(), done(). A widget is written only when
  * every code tab holds the old commit's code or the new one's; a tab with any other code stops it with nothing written.
+ * seEditor.showLayers() opens a closed Layers section with one click and no wait, for a caller that polls its list.
  *
  * With no plan, one value in a widget's fields, which the overlay keeps only once someone clicks Save:
  *
@@ -96,18 +97,32 @@
     }
     return {ok: true, clicked: false};
   };
+  // The Layers header while its section is closed with no list in the page; never an open one, which a click would close.
+  const closedLayers = () => {
+    const header = sectionHeader('Layers');
+    return !layerRows().length && header && !sectionOpen(header) ? header : null;
+  };
   // A layer is picked in the layer list. The 2026-11-30 build takes the list out of the page while the Layers section is
   // closed, as it is whenever Settings is open: then the Layers section is opened first, which closes Settings, and the
   // call opens Settings again once the layer is selected.
   const listedLayers = async () => {
-    const header = sectionHeader('Layers');
-    if (layerRows().length || !header || sectionOpen(header)) return layerRows();
+    const header = closedLayers();
+    if (!header) return layerRows();
     header.click();
     await waitFor(() => layerRows().length > 0, 1500);
     return layerRows();
   };
   const hidden = () => (document.visibilityState === 'visible' ? null
     : {ok: false, error: 'The editor tab is in the background, where its timers stall: bring it to the front and call again.'});
+  // For the transaction's wait (ready() in se-editor-transaction.mjs), which polls from Node until the names it asks for
+  // are listed: opens a closed Layers section with one click on its header, and waits for nothing.
+  const showLayers = () => {
+    const stop = hidden();
+    if (stop) return stop;
+    const header = closedLayers();
+    if (header) header.click();
+    return {ok: true, clicked: Boolean(header)};
+  };
   const needFiles = () => (!plan() ? noPlan : api.state.files ? null
     : {ok: false, error: 'Load the new files first: seEditor.attach(), the file upload, then await seEditor.files().'});
   const report = (found) => Object.fromEntries(TABS.map((tab) => {
@@ -462,6 +477,7 @@
   api.measureInGroup = async (text) => out(await measureInGroup(text));
   api.files = async () => out(await files());
   api.open = async (name) => out(await open(name));
+  api.showLayers = () => out(showLayers());
   api.scan = async () => out(await scan());
   api.apply = async () => out(await apply());
   api.done = async () => out(await done());
@@ -470,5 +486,5 @@
   const masked = (result) => out(result).replace(/\/overlay\/[0-9a-f]{24}\/[^\s"\\]+/gi, '/overlay/<id>/<key>');
   api.readField = async (label, layer) => masked(await readField(label, layer));
   api.setField = async (label, value, layer) => masked(await setField(label, value, layer));
-  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)']});
+  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'showLayers()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)']});
 })();
