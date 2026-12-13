@@ -44,7 +44,7 @@
     },
     {
       "file": "AGENTS.md",
-      "from": "`run_in_background: true` (`until <that grep>; do sleep 60; done`)",
+      "from": "`run_in_background: true` (`until <that command>; do sleep 60; done`)",
       "to": "`run_in_background: true`",
       "test": "tests/unit/agents-gate-launch.test.mjs"
     },
@@ -52,6 +52,30 @@
       "file": "AGENTS.md",
       "from": "The end line's `rc=` is the gate's exit code.",
       "to": "",
+      "test": "tests/unit/agents-gate-launch.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "Its `o fim: <command>` line prints a command that exits 0 only once this launch has ended;",
+      "to": "It prints a command that exits 0 only once this launch has ended;",
+      "test": "tests/unit/agents-gate-launch.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "Its `o fim: <command>` line prints a command that exits 0 only once this launch has ended;",
+      "to": "It prints the end line's check, `o fim: grep -qE '<end line>' <log>`;",
+      "test": "tests/unit/agents-gate-launch.test.mjs"
+    },
+    {
+      "file": "tests/unit/agents-gate-launch.test.mjs",
+      "from": "assert.match(source, /print\\(f\"o fim: \\{espera_do_fim\\(/,",
+      "to": "assert.ok(source.includes('print(f\"o fim: grep -qE '),",
+      "test": "tests/unit/agents-gate-launch.test.mjs"
+    },
+    {
+      "file": "tests/unit/agents-gate-launch.test.mjs",
+      "from": "assert.match(source, /^def espera_do_fim\\(/m,",
+      "to": "assert.match(source, /^def espera_pelo_fim\\(/m,",
       "test": "tests/unit/agents-gate-launch.test.mjs"
     }
   ]
