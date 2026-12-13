@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {confirmed, ready, reconcile, labels, observe, digest, privateJSON} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {confirmed, ready, reconcile, labels, observe, digest, privateJSON, saveConfirmed} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
 
 const EDITOR = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
@@ -100,6 +100,38 @@ test('observe() waits for the editor before it opens any layer', async () => {
   const page = fakePage({scans: {a: fresh()}});
   await observe(page, code, ['a']);
   assert.ok(page.calls.indexOf('seEditor.ready') > -1 && page.calls.indexOf('seEditor.ready') < page.calls.indexOf('seEditor.open'), page.calls.join());
+});
+
+// On 2026-12-05 the transaction navigated right after its Save click, and the navigation aborted the save (#72).
+/** A page whose probes answer these values in turn (the last one again), throwing an Error given as a value. */
+function probes(...answers) {
+  let polls = 0;
+  return {
+    polls: () => polls,
+    evaluate: async () => {
+      const answer = answers[Math.min(polls++, answers.length - 1)];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }
+  };
+}
+const NONE = {put: false, saved: false};
+
+test('saveConfirmed() polls after the Save click until the overlay PUT answered 200 or "Saved!" shows', async () => {
+  const put = probes(NONE, NONE, {put: true, saved: false});
+  assert.deepEqual(await saveConfirmed(put, {confirmMs: 5_000, intervalMs: 1}), {put: true, saved: false});
+  assert.equal(put.polls(), 3);
+  // A page busy for a moment is asked again.
+  const saved = probes(new Error('EGO_PAGE_UNRESPONSIVE'), {put: false, saved: true});
+  assert.deepEqual(await saveConfirmed(saved, {confirmMs: 5_000, intervalMs: 1}), {put: false, saved: true});
+  assert.equal(saved.polls(), 2);
+});
+
+test('saveConfirmed() ends with neither as an unconfirmed Save, having only read the page', async () => {
+  // The page has nothing but evaluate: a navigation or a click would throw another error.
+  const page = probes(NONE);
+  await assert.rejects(saveConfirmed(page, {confirmMs: 30, intervalMs: 1}), /^Error: SAVE_NOT_CONFIRMED_NO_RETRY$/);
+  assert.ok(page.polls() > 1, 'it asked again until the time ran out');
 });
 
 test('reconcile() records the four hashes of a lost Save acknowledgement, and never clicks Save', async () => {
