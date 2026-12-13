@@ -1243,6 +1243,93 @@ test('measureInGroup opens a closed group whose trigger names no content, measur
   assert.equal(after.saveClicks, 0);
 });
 
+// On 2026-12-13 a media picker's label in the real editor was no field-label but its field set's legend, so labels()
+// answered `not found` for it in a closed group and measured it open only through its fallback, and measureInGroup
+// found no label at all (#70). The labels are the real overlay's; the first group opens at the load.
+const DECORATION = 'Decoration image';
+const PLACEMENT = 'Placement on the wheel';
+const HUB = 'Hub image (empty = golden star)';
+const MEDIA = {...NEW, fields: JSON.stringify({
+  title: {type: 'text', label: 'Title', value: 'Wheel', group: 'Main'},
+  hub: {type: 'image-input', label: HUB, value: '', group: 'Appearance'},
+  decoration: {type: 'image-input', label: DECORATION, value: '', group: 'Decorations'},
+  placement: {type: 'dropdown', label: PLACEMENT, value: 'outside', group: 'Decorations'}
+}, null, 2) + '\n'};
+let media;
+const mediaPlan = async () => (media ??= await planOf('media', OLD, MEDIA));
+const decorations = (session) => session.page.evaluate(() => ({
+  saved: window.__fixture.widgets[0].expandedGroups?.Decorations,
+  control: [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Decorations')?.getAttribute('aria-expanded')
+}));
+const measuredAs = (labels) => labels.map(({text, status, width, room, ...rest}) =>
+  ({text, status, measured: typeof width === 'number' && typeof room === 'number' && width <= room + 1, fallback: 'fallback' in rest}));
+
+test("collapsible editor: a media picker's label, its field set's legend, reads closed group in a closed group and whole with its width once the page opens the group", {timeout: 60_000}, async (t) => {
+  const session = await collapsibleEditor(t, [widget('wheel', MEDIA, {})]);
+  if (!session) return;
+  await session.page.click(LAYER_ROW);
+  await session.page.waitForSelector(`${LAYER_ROW}[data-selected]`, {state: 'attached'});
+  await session.page.click(SETTINGS_HEADER);
+  assert.equal(await session.page.locator('[data-slot="field-set"] > [data-slot="field-legend"]').count(), 2, 'both media pickers are field sets');
+  assert.equal(await session.page.locator('[data-slot="field-label"]', {hasText: DECORATION}).count(), 0, 'with no field-label');
+  const texts = JSON.stringify([DECORATION, PLACEMENT, HUB]);
+  const closed = await session.call(`seEditor.labels(${texts})`);
+  assert.equal(closed.ok, true);
+  assert.deepEqual(closed.labels.map(({text, status, ...rest}) => ({text, status, fallback: 'fallback' in rest})), [
+    {text: DECORATION, status: 'closed group, fits', fallback: false},
+    {text: PLACEMENT, status: 'closed group, fits', fallback: false},
+    {text: HUB, status: 'closed group, fits', fallback: false}
+  ], 'a closed group is estimated, never whole nor not found');
+
+  await session.page.locator('[data-slot="accordion-trigger"]', {hasText: 'Decorations'}).click();
+  const open = await session.call(`seEditor.labels(${texts})`);
+  assert.equal(open.ok, true);
+  assert.equal(open.panel.overflow, false);
+  assert.deepEqual(measuredAs(open.labels), [
+    {text: DECORATION, status: 'whole', measured: true, fallback: false},
+    {text: PLACEMENT, status: 'whole', measured: true, fallback: false},
+    {text: HUB, status: 'closed group, fits', measured: true, fallback: false}
+  ], 'the legend is measured as a label, with its box\'s width against its room');
+  const state = await session.state();
+  assert.deepEqual({sections: state.sections, toggles: state.toggles, saves: state.saves, decoyReads: state.decoyReads},
+    {sections: 1, toggles: 1, saves: 0, decoyReads: 0}, 'only the page\'s own clicks');
+});
+
+test("measureInGroup opens a closed group to measure a media picker's label, its field set's legend, and closes it again", {timeout: 60_000}, async (t) => {
+  const session = await collapsibleEditor(t, [widget('wheel', MEDIA, {})]);
+  if (!session) return;
+  assert.equal((await session.call("seEditor.readField('Title', 'wheel')")).ok, true, 'the layer is picked and Settings opened');
+  assert.deepEqual(await decorations(session), {saved: false, control: 'false'});
+  const {toggles} = await session.state();
+  const measured = await session.call(`seEditor.measureInGroup(${JSON.stringify(DECORATION)})`);
+  assert.deepEqual({ok: measured.ok, status: measured.status, clicked: measured.clicked, restored: measured.restored, overflow: measured.overflow},
+    {ok: true, status: 'whole', clicked: true, restored: true, overflow: false});
+  assert.equal(typeof measured.width, 'number');
+  assert.equal(typeof measured.room, 'number');
+  assert.ok(measured.width <= measured.room + 1, `${measured.width} fits ${measured.room}`);
+  assert.deepEqual(await decorations(session), {saved: false, control: 'false'}, 'closed again');
+  const after = await session.state();
+  assert.equal(after.toggles - toggles, 2, 'opened once and closed once');
+  assert.equal(after.saveClicks, 0);
+});
+
+test("a media picker's label in a closed group is measured by the Ego transaction with the group opened and closed again before its one Save", {timeout: 120_000}, async (t) => {
+  const code = {...(await mediaPlan()), labels: [DECORATION]};
+  const session = await fixture(t, [widget('minimal')], {ui: 'collapsible'});
+  if (!session) return;
+  const page = adapter(session.page);
+  const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(page, code, ['minimal'])};
+  const result = await applyTransaction(page, envelope, {phase: 'planned'}, () => {});
+  assert.equal(result.state, 'saved-and-reopened');
+  assert.deepEqual(result.labels.minimal.labels.map(({text, status, group, width, room}) =>
+    ({text, status, group, measured: typeof width === 'number' && typeof room === 'number' && width <= room + 1})),
+  [{text: DECORATION, status: 'whole', group: 'restored', measured: true}]);
+  assert.deepEqual(await decorations(session), {saved: false, control: 'false'}, 'the group was saved closed');
+  const state = await session.state();
+  assert.equal(state.toggles, 0, 'nothing toggled after Save');
+  assert.equal(state.saveClicks, 1);
+});
+
 test('a Save accepted but shown late is reconciled from the four hashes, never saved twice', {timeout: 120_000}, async (t) => {
   const session = await fixture(t, [widget('minimal')], {options: {saveVisibleAfterMs: 3000}});
   if (!session) return;

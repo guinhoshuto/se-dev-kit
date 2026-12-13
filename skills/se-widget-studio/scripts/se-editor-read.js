@@ -117,6 +117,12 @@
     const id = header.getAttribute('aria-controls');
     return {header, open, panel: open && id ? document.getElementById(id) : null};
   };
+  // A field's label in the Settings section: a `[data-slot="field-label"]`, whose whole text is the label, an icon
+  // inside it or not (the editor's public JavaScript, read on 2026-11-22 and 2026-12-01); or, for a media picker, the
+  // legend of its field set, with no field-label at all: `<fieldset data-slot="field-set"><legend data-slot="field-legend"
+  // data-variant="label">`, then the file's name and its Change and Clear buttons (an image-input and a sound-input of
+  // the Ashley wheel overlay, seen on 2026-12-13, #70). A legend wraps where a field-label is cut.
+  const FIELD_LABEL = '[data-slot="field-label"], [data-slot="field-set"] > [data-slot="field-legend"]';
   // Each layer of the layer list: its name, the element a click selects it by, and whether the list marks it selected.
   // Until the 2026-11-30 build, a `.widget-layers-list-item` marked `.selected`, its name a `.widget-layers-list-item--name`,
   // always in the page; since, an `li[data-editor-action="Select widget"]` marked `[data-selected]`, its name its own
@@ -225,9 +231,8 @@
 
   const labels = (texts) => {
     const wanted = Array.isArray(texts) ? texts : plan() ? plan().labels : [];
-    // Since StreamElements' redesign of 2026-11 the selected layer's fields are in its Settings section. Each label is a
-    // `[data-slot="field-label"]` whose whole text is the label, an icon inside it or not (the editor's public
-    // JavaScript, read on 2026-11-22 and 2026-12-01). The editor before the redesign has no such section.
+    // Since StreamElements' redesign of 2026-11 the selected layer's fields are in its Settings section, each label a
+    // FIELD_LABEL. The editor before the redesign has no such section.
     const settings = settingsSection();
     if (settings && !settings.open) {
       return {ok: false, error: 'The selected layer\'s Settings section is closed: open it by its ref (find "Settings" and click the ref) and call labels() again.'};
@@ -235,7 +240,7 @@
     const panel = settings ? settings.panel : [...document.querySelectorAll('.widget-form')].find(visible);
     if (!panel) return {ok: false, error: 'No field panel is shown: select a custom widget layer and open its Settings.'};
     const edge = panel.getBoundingClientRect().right;
-    const leaves = settings ? [...panel.querySelectorAll('[data-slot="field-label"]')] : [...panel.querySelectorAll('*')].filter((el) => el.children.length === 0);
+    const leaves = settings ? [...panel.querySelectorAll(FIELD_LABEL)] : [...panel.querySelectorAll('*')].filter((el) => el.children.length === 0);
     const results = wanted.map((text) => {
       const matches = leaves.filter((el) => el.textContent.trim() === text);
       if (!matches.length) {
@@ -253,17 +258,22 @@
         const cut = outer.scrollWidth > outer.clientWidth + 1 || bounds.right > Math.min(edge, parent.right) + 1;
         return {text, status: cut ? 'cut' : 'whole', fallback: true, width: outer.scrollWidth, room: outer.clientWidth};
       }
+      // A label in a closed group has no client rect, so only a label on screen is measured here: whole or cut, with
+      // its box's width against its room (the first shown one's, or the cut one's).
       const shown = matches.filter(visible);
       if (shown.length) {
+        let first;
         for (const leaf of shown) {
           const range = document.createRange();
           range.selectNodeContents(leaf);
           const outer = box(leaf);
+          const measured = {width: outer.scrollWidth, room: outer.clientWidth};
           if (outer.scrollWidth > outer.clientWidth + 1 || range.getBoundingClientRect().right > edge + 1) {
-            return {text, status: 'cut', width: outer.scrollWidth, room: outer.clientWidth};
+            return {text, status: 'cut', ...measured};
           }
+          first ??= measured;
         }
-        return {text, status: 'whole'};
+        return {text, status: 'whole', ...first};
       }
       // A label inside a closed group has no box: its width on one line, against the panel's, is only an estimate.
       const copy = matches[0].cloneNode(true);
@@ -301,7 +311,7 @@
     return {ok: !hidden && save === 1 && list, hidden, rows: listed.length, missing, save, closed};
   };
 
-  api.core = {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows};
+  api.core = {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows, FIELD_LABEL};
   api.use = (input) => out(use(input));
   api.layers = () => out(layers());
   api.canvas = async () => out(await canvasState());

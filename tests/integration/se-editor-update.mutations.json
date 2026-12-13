@@ -51,8 +51,8 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-read.js",
-      "from": "return {text, status: 'cut', width: outer.scrollWidth, room: outer.clientWidth};",
-      "to": "return {text, status: 'whole'};",
+      "from": "return {text, status: 'cut', ...measured};",
+      "to": "return {text, status: 'whole', ...measured};",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^run moves every widget"
     },
@@ -590,7 +590,7 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-read.js",
-      "from": "const leaves = settings ? [...panel.querySelectorAll('[data-slot=\"field-label\"]')] :",
+      "from": "const leaves = settings ? [...panel.querySelectorAll(FIELD_LABEL)] :",
       "to": "const leaves =",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^new editor: the labels call"

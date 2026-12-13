@@ -24,7 +24,8 @@
   in the page when closed, with no height, and holds the React Open Editor button, which does nothing while the section
   is closed (seen on 2026-11-17), and the fields: Base UI accordion groups that keep their content in the page, hidden
   while closed, their trigger naming it in aria-controls only while open (seen on 2026-12-08), and one
-  `[data-slot="field"]` row per field. A row in the Position section, outside Settings, has the
+  `[data-slot="field"]` row per field, but for a media picker (image, video, or sound), a `[data-slot="field-set"]`
+  whose legend is its label (seen on 2026-12-13). A row in the Position section, outside Settings, has the
   label of a widget's field, and reading its value counts in decoyReads too.
 
   The build of that editor seen on 2026-11-30 is chosen by ?ui=collapsible, from the editor's public JavaScript read on
@@ -84,6 +85,11 @@
   [data-slot="collapsible-content"] [data-slot="field"] { display: block; width: 260px; }
   [data-slot="collapsible-content"] label { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   [data-slot="collapsible-content"] input, [data-slot="collapsible-content"] textarea, [data-slot="collapsible-content"] button { display: block; box-sizing: border-box; max-width: 100%; }
+  /* A media picker's legend wraps instead of being cut, as on 2026-12-13. */
+  [data-slot="field-set"] { display: flex; flex-direction: column; min-width: 0; width: 260px; margin: 0; padding: 0; border: 0; }
+  [data-slot="field-legend"] { padding: 0; font-size: 12px; white-space: normal; }
+  .media-picker { display: flex; gap: 4px; }
+  .media-picker button { width: 24px; height: 24px; }
 </style>
 </head>
 <body>
@@ -363,6 +369,7 @@
 
   // One field, as the editor's template maps each type to its field; any other type stays a native input.
   let lastId = 0;
+  const MEDIA = ['image-input', 'video-input', 'sound-input'];
   const fieldRow = (widget, key, field) => {
     const id = `field-${(lastId += 1)}`;
     const item = tag('div', {class: 'custom-fields__item'});
@@ -409,6 +416,16 @@
         row.append(fieldLabel({id}), tag('input', {type: 'range', 'aria-labelledby': id}), numberField({class: 'w-14 shrink-0'}));
       } else if (field.type === 'dropdown') {
         row.append(fieldLabel({id}), tag('button', {type: 'button', role: 'combobox', 'aria-labelledby': id}, current), tag('input', {'aria-hidden': 'true', tabindex: '-1', value: current}));
+      } else if (MEDIA.includes(field.type)) {
+        // A media picker, as an image-input and a sound-input showed on 2026-12-13 (#70): no field row and no
+        // field-label, but a field set whose legend is the label, then the file's name and its Change and Clear buttons.
+        const kind = field.type.split('-')[0];
+        const set = tag('fieldset', {'data-slot': 'field-set'});
+        const picker = tag('div', {class: 'media-picker'});
+        picker.append(tag('span', {'data-slot': 'text', title: current}, current || `No ${kind}`),
+          tag('button', {type: 'button', 'aria-label': `Change ${kind}`}), tag('button', {type: 'button', 'aria-label': `Clear ${kind}`}));
+        set.append(tag('legend', {'data-slot': 'field-legend', 'data-variant': 'label'}, label), picker);
+        return set;
       } else {
         const input = tag('input', {id, type: field.type === 'colorpicker' ? 'color' : field.type, ...(field.readonly ? {readonly: ''} : {})});
         input.value = current;
