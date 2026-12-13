@@ -5,7 +5,12 @@
  * changes against origin/main as of the last fetch (the local main without that ref). Each step is a child of its own,
  * with its output in .cache/gate/<commit>/<step>.log; the run stops at the first step that fails.
  *
- *   npm run gate [-- --dry-run | --help]
+ *   npm run gate [-- --resume] [-- --dry-run | --help]
+ *
+ * Every run records each step's result, and npm test's per suite, in .cache/gate/<commit>/state.json, written after
+ * each step. With --resume, on the same commit (full sha) and with the same mutation plans, the gate reuses every step
+ * and suite recorded passed, runs the rest (npm test only the suites left, through npm run test:suites), and prints a
+ * Resume line naming what it reused, from which run, and what it ran now; another commit or other plans run every step.
  *
  * The gate runs no machine check (maquina_livre.py) of its own before a step, and no step has a timeout: npm test's
  * runner waits for that check before each browser suite, and again after a Chrome launch that ran out of its time
@@ -25,13 +30,14 @@
  */
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createWriteStream, existsSync, readFileSync} from 'node:fs';
-import {mkdir, readdir, unlink, writeFile} from 'node:fs/promises';
+import {mkdir, readdir, rename, unlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isEntryPoint} from './lib/entry-point.mjs';
 import {machineCheckScript} from './lib/machine.mjs';
 import {opensChrome} from './mutate.mjs';
+import {SUITES} from './run-tests.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const EXIT = {passed: 0, failed: 1, usage: 2, notCovered: 3};
@@ -39,7 +45,7 @@ const SLOT = 'dist/shared/render-slot.js';
 
 export class UsageError extends Error {}
 
-const HELP = `Usage: npm run gate [-- --dry-run | --help]
+const HELP = `Usage: npm run gate [-- --resume] [-- --dry-run | --help]
 
 Runs the issue gate on the branch's last commit, one step after the other, and stops at the first that fails:
   1. typecheck      npm run typecheck
@@ -54,15 +60,21 @@ a Chrome launch that ran out of its time twice. Each step's log goes to .cache/g
 A dirty tree is refused: the gate runs on the branch's last commit, so commit first. So are no main and a base
 with no merge base with HEAD.
 --dry-run prints the commit, the steps and the plans, and runs and writes nothing.
+--resume, after a gate that failed on a cause outside the change: on the same commit and with the same mutation plans,
+reuses each step and each npm test suite recorded passed in .cache/gate/<commit>/state.json (every run writes it,
+after each step), keeps their logs, and runs the rest; npm test runs only the suites left (npm run test:suites -- …).
+A Resume line before the last one names what it reused, from which run, and what it ran now. Another commit, other
+plans, or no state.json run every step, and the line says why. With --dry-run, it prints the line it would give.
 Exit codes: 0 all passed, 1 a step failed, 2 usage or refusal, 3 all passed but npm test left suites or tests NOT COVERED.
 When the suites were left NOT COVERED for low disk, the last line says so with the free space and the floor npm test
 printed, adds the disk-sweep dry run line of the machine check (asked once, right after npm test), and records the
 follow-up for the vault's /fechar (fechar/linhas.py --nova), or prints that command when the script is missing.`;
 
 export function parseArgs(args) {
-  const options = {dryRun: false, help: false};
+  const options = {dryRun: false, help: false, resume: false};
   for (const arg of args) {
     if (arg === '--dry-run') options.dryRun = true;
+    else if (arg === '--resume') options.resume = true;
     else if (arg === '--help' || arg === '-h') options.help = true;
     else throw new UsageError(`Unknown argument ${arg}. Run with --help.`);
   }
@@ -137,6 +149,101 @@ export function gateSteps({root = ROOT, plans = [], chrome = plan => planOpensCh
     })
   ];
   return steps.map(step => ({...step, log: logName(step.name)}));
+}
+
+export const STATE_VERSION = 1;
+const SUITE_NAMES = Object.keys(SUITES);
+// The names are letters and a colon: no character of a regular expression to escape.
+const SUITE_ROW = new RegExp(`^(${SUITE_NAMES.join('|')}) +(passed|failed|skipped|not run)(?= |$)`, 'gm');
+const stamp = date => date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+const listed = plans => (plans.length ? plans.join(', ') : 'none');
+const headSha = root => git(root, ['rev-parse', 'HEAD']).trim();
+
+/**
+ * Each suite's status in npm test's summary table (the last row of each name), a passed suite with a test skipped NOT
+ * COVERED (`NOT COVERED in <suite>: …`) as `partial`, which a resume runs again.
+ */
+export function suiteResults(output) {
+  const found = {};
+  for (const [, suite, status] of output.matchAll(SUITE_ROW)) found[suite] = status;
+  for (const line of notCoveredTestLines(notCoveredLines(output))) {
+    const suite = line.match(/^NOT COVERED in ([a-z][a-z:]*): /)[1];
+    if (found[suite] === 'passed') found[suite] = 'partial';
+  }
+  return found;
+}
+
+/**
+ * The earlier runs of this commit that a resume continues ({prior}), or why it runs every step ({reason}): no
+ * state.json, one that does not parse, another commit (full sha), or other mutation plans. Reads, never writes.
+ */
+export function priorRun({directory, sha, commit, plans}) {
+  const file = join(directory, 'state.json');
+  if (!existsSync(file)) return {reason: `no earlier run recorded for ${commit}`};
+  let state;
+  try {state = JSON.parse(readFileSync(file, 'utf8'));} catch {return {reason: 'state.json could not be read'};}
+  if (state?.version !== STATE_VERSION || !Array.isArray(state.runs) || !state.runs.length || !Array.isArray(state.plans) || typeof state.steps !== 'object' || !state.steps) return {reason: 'state.json could not be read'};
+  if (state.commit !== sha) return {reason: `the recorded run is for commit ${String(state.commit).slice(0, commit.length)}`};
+  if (JSON.stringify(state.plans) !== JSON.stringify(plans)) return {reason: `the mutation plans changed: ${listed(state.plans)} → ${listed(plans)}`};
+  return {prior: state};
+}
+
+/**
+ * Each step with what an earlier run lets this one skip: `reused`, the record of a step that passed (npm test only
+ * when every suite it recorded passed and it left nothing NOT COVERED); else, for npm test with some suites passed,
+ * `kept` (those suites' records) and a step that runs only the suites left, in their order, through test:suites.
+ */
+export function resumePlan(steps, recorded = {}) {
+  return steps.map(step => {
+    const record = recorded[step.name];
+    if (step.name !== 'npm test') return record?.status === 'passed' ? {step, reused: record} : {step};
+    const suites = record?.suites ?? {};
+    if (record?.status === 'passed' && !record.below?.length && Object.values(suites).every(suite => suite.status === 'passed')) return {step, reused: record};
+    const passed = SUITE_NAMES.filter(name => suites[name]?.status === 'passed');
+    const left = SUITE_NAMES.filter(name => !passed.includes(name));
+    if (!passed.length || !left.length) return {step};
+    return {step: {...step, args: ['run', 'test:suites', '--', ...left], suites: left}, kept: Object.fromEntries(passed.map(name => [name, suites[name]]))};
+  });
+}
+
+/** The suites of `suites` grouped by the run each passed in, in SUITES order: Map run → names. */
+function suitesByRun(suites) {
+  const runs = new Map();
+  for (const name of SUITE_NAMES) if (suites[name]) runs.set(suites[name].run, [...(runs.get(suites[name].run) ?? []), name]);
+  return runs;
+}
+
+/**
+ * The Resume line: what this run reused, grouped by the run each item passed in (with that run's start), and what it
+ * ran now; or nothing reused, with why.
+ */
+export function resumeLine({number, runs = [], reason, entries}) {
+  const groups = new Map();
+  const add = (run, text) => groups.set(run, [...(groups.get(run) ?? []), text]);
+  const ran = [];
+  for (const {step, reused, kept, ranNow} of entries) {
+    if (reused) {
+      if (step.name === 'npm test' && Object.keys(reused.suites ?? {}).length) for (const [run, names] of suitesByRun(reused.suites)) add(run, `npm test [${names.join(', ')}]`);
+      else add(reused.run, step.name);
+      continue;
+    }
+    if (kept) for (const [run, names] of suitesByRun(kept)) add(run, `npm test [${names.join(', ')}]`);
+    if (ranNow) ran.push(step.suites ? `${step.name} [${step.suites.join(', ')}]` : step.name);
+  }
+  if (!groups.size) return `Resume (run ${number}): nothing reused (${reason ?? 'no step or suite passed in an earlier run'}); ran every step.`;
+  const started = run => runs.find(entry => entry.run === run)?.started ?? 'start unknown';
+  const from = [...groups.keys()].sort((a, b) => a - b).map(run => `from run ${run} (${started(run)}): ${groups.get(run).join(', ')}`);
+  return `Resume (run ${number}): reused ${from.join('; ')}; ran now: ${ran.length ? ran.join(', ') : 'nothing'}.`;
+}
+
+/** The number of the run that follows the recorded ones, 1 without them. */
+const nextRun = prior => (prior ? Math.max(...prior.runs.map(entry => entry.run)) + 1 : 1);
+
+/** Writes state.json whole or not at all: a temporary file, then a rename over it. */
+async function saveState(directory, state) {
+  const file = join(directory, 'state.json');
+  await writeFile(`${file}.tmp`, `${JSON.stringify(state, null, 2)}\n`);
+  await rename(`${file}.tmp`, file);
 }
 
 let current;
@@ -241,10 +348,14 @@ function diskPart({commit, root, suites, skips, machine, fechar}) {
   return {part, follow};
 }
 
-/** Removes, directly in the folder, only the *.log files and summary.txt an earlier run of the same commit left. */
-async function clearEarlierRun(directory) {
+/**
+ * Removes, directly in the folder, only the *.log files and summary.txt an earlier run of the same commit left, but the
+ * logs in `keep` (those of the steps a resume reuses), and state.json when the run starts afresh.
+ */
+async function clearEarlierRun(directory, {keep = [], fresh = true} = {}) {
   for (const entry of await readdir(directory, {withFileTypes: true})) {
-    if (entry.isFile() && (entry.name.endsWith('.log') || entry.name === 'summary.txt')) await unlink(join(directory, entry.name));
+    const earlier = entry.isFile() && (entry.name.endsWith('.log') || entry.name === 'summary.txt' || (fresh && entry.name === 'state.json'));
+    if (earlier && !keep.includes(entry.name)) await unlink(join(directory, entry.name));
   }
 }
 
@@ -252,7 +363,7 @@ async function clearEarlierRun(directory) {
  * The gate: refuses a dirty tree, then runs each step in turn through `run`, stopping at the first that fails or after
  * which HEAD or the tree changed. Returns the exit code; prints progress, the summary and the last line through `log`.
  */
-export async function runGate({root = ROOT, run = runStep, log = console.log, error = console.error, stopped = () => stopSignal, awake = () => {}, machineCheck = askMachineCheck, fechar = {script: DEFAULT_FECHAR, exec: execChild}} = {}) {
+export async function runGate({root = ROOT, run = runStep, log = console.log, error = console.error, stopped = () => stopSignal, awake = () => {}, machineCheck = askMachineCheck, fechar = {script: DEFAULT_FECHAR, exec: execChild}, resume = false, date = () => new Date()} = {}) {
   const {commit, dirty} = gitState(root);
   if (dirty.length) {
     error(`gate ${commit} refused: the tree is not clean, and the gate runs on the branch's last commit, so commit first.\n${dirty.map(line => `  ${line}`).join('\n')}`);
@@ -268,20 +379,29 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
     return EXIT.usage;
   }
   awake();
-  const steps = gateSteps({root, plans});
   const directory = join(root, '.cache', 'gate', commit);
+  const {prior, reason} = resume ? priorRun({directory, sha: headSha(root), commit, plans}) : {};
+  const items = resumePlan(gateSteps({root, plans}), prior?.steps);
+  const steps = items.map(item => item.step);
   await mkdir(directory, {recursive: true});
-  await clearEarlierRun(directory);
+  await clearEarlierRun(directory, {keep: items.filter(item => item.reused).map(item => item.step.log), fresh: !prior});
+  const number = nextRun(prior);
+  const state = {version: STATE_VERSION, commit: headSha(root), plans, runs: [...(prior?.runs ?? []), {run: number, started: stamp(date())}], steps: {...prior?.steps}};
+  await saveState(directory, state);
   const results = [];
   let failed;
-  for (const step of steps) {
+  for (const item of items) {
+    const {step, reused} = item;
     const logPath = join(directory, step.log);
     const shown = relative(root, logPath);
+    // A step that passed on this commit stays passed, also after one that fails now.
+    if (reused) {results.push({step, status: 'reused', took: reused.took, shown: reused.log ?? '', extra: [`from run ${reused.run}`, ...(reused.extra ?? [])], below: [], item}); continue;}
     if (failed) {results.push({step, status: 'not run', shown: ''}); continue;}
     log(`${clock()} gate ${commit} · ${step.name} …`);
     const started = Date.now();
     const {code, output} = await run(step, {root, logPath});
-    const result = {step, status: code === 0 ? 'passed' : 'failed', took: seconds(Date.now() - started), shown, extra: [], below: []};
+    const result = {step, status: code === 0 ? 'passed' : 'failed', took: seconds(Date.now() - started), shown, extra: [], below: [], item};
+    if (item.kept) result.extra.push(`reused ${Object.entries(item.kept).map(([name, suite]) => `${name} (run ${suite.run})`).join(', ')}`);
     if (step.name === 'npm test') {
       result.below = notCoveredLines(output);
       result.diskSkips = diskSkips(output);
@@ -296,10 +416,20 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
     }
     const signal = stopped();
     if (result.status === 'passed' && signal) {result.status = 'failed'; result.extra.push(`stopped by ${signal}`);}
-    if (result.status === 'passed') {
+    // Checked after npm test also when it failed: its suites are recorded only on the tree the gate started on.
+    let held = true;
+    if (result.status === 'passed' || step.name === 'npm test') {
       const now = gitState(root);
-      if (now.commit !== commit || now.dirty.length) {result.status = 'failed'; result.extra.push('the tree changed during the gate');}
+      if (now.commit !== commit || now.dirty.length) {held = false; result.status = 'failed'; result.extra.push('the tree changed during the gate');}
     }
+    const record = {status: result.status, run: number, took: result.took, log: shown, extra: result.extra, below: result.below};
+    if (step.name === 'npm test') {
+      const logs = output.match(/^Logs: (.+\/)$/gm)?.at(-1)?.slice('Logs: '.length);
+      record.suites = {...item.kept};
+      if (held) for (const [name, status] of Object.entries(suiteResults(output))) record.suites[name] = {status, run: number, ...(logs ? {logs} : {})};
+    }
+    state.steps[step.name] = record;
+    await saveState(directory, state);
     results.push(result);
     if (result.status === 'failed') failed = result;
   }
@@ -329,6 +459,7 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
   else if (uncovered.length) {last = `gate ${commit} passed, but npm test left NOT COVERED: ${uncovered.join(', ')}. ${again}${alsoTests}`; code = EXIT.notCovered;}
   else if (tests) {last = `gate ${commit} passed, but npm test ${skippedTests}`; code = EXIT.notCovered;}
   else {last = `gate ${commit} passed: ${steps.length} step(s).`; code = EXIT.passed;}
+  if (resume) summary.push(resumeLine({number, runs: state.runs, reason, entries: results.map(result => ({...result.item, step: result.step, ranNow: result.status === 'passed' || result.status === 'failed'}))}));
   summary.push(last);
   await writeFile(join(directory, 'summary.txt'), `${summary.join('\n')}\n`);
   log('');
@@ -337,17 +468,21 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
 }
 
 /** What the gate would do, without running or writing anything. */
-export function dryRun({root = ROOT, log = console.log} = {}) {
+export function dryRun({root = ROOT, log = console.log, resume = false} = {}) {
   const {commit, dirty} = gitState(root);
   const base = gateBase({root});
   const plans = changedPlans({root, base});
-  const steps = gateSteps({root, plans});
+  const directory = join(root, '.cache', 'gate', commit);
+  const {prior, reason} = resume ? priorRun({directory, sha: headSha(root), commit, plans}) : {};
+  const items = resumePlan(gateSteps({root, plans}), prior?.steps);
+  const steps = items.map(item => item.step);
   const width = Math.max(...steps.map(step => step.name.length));
   log(`gate ${commit} (dry run: nothing runs, nothing is written)`);
   log(`Logs would go to ${relative(root, join(root, '.cache', 'gate', commit))}/`);
   log(`Base: ${base.name} (${base.short})`);
-  steps.forEach((step, index) => log(`  ${index + 1}. ${step.name.padEnd(width)}  ${[step.command, ...step.args].join(' ')}`));
+  items.forEach(({step, reused}, index) => log(`  ${index + 1}. ${step.name.padEnd(width)}  ${reused ? `reused from run ${reused.run}` : [step.command, ...step.args].join(' ')}`));
   log(plans.length ? `Mutation plans added or changed against ${base.name}: ${plans.join(', ')}` : `Mutation plans: none added or changed against ${base.name}.`);
+  if (resume) log(`Would print: ${resumeLine({number: nextRun(prior), runs: prior?.runs, reason, entries: items.map(item => ({...item, ranNow: !item.reused}))})}`);
   if (dirty.length) log(`The tree is not clean, so the real run would refuse (exit 2): commit first.\n${dirty.map(line => `  ${line}`).join('\n')}`);
   return EXIT.passed;
 }
@@ -362,9 +497,9 @@ async function main() {
   try {
     const options = parseArgs(process.argv.slice(2));
     if (options.help) {console.log(HELP); return;}
-    if (options.dryRun) {process.exitCode = dryRun(); return;}
+    if (options.dryRun) {process.exitCode = dryRun({resume: options.resume}); return;}
     forwardSignals();
-    process.exitCode = await runGate({awake: stayAwake});
+    process.exitCode = await runGate({awake: stayAwake, resume: options.resume});
   } catch (error) {
     console.error(error instanceof UsageError ? error.message : error instanceof Error ? error.stack : String(error));
     process.exitCode = EXIT.usage;

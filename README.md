@@ -89,7 +89,7 @@ npm run build
 npm run verify:bundle
 ```
 
-`npm run gate` runs the four in order, the build in the render-slot queue, then the mutation plans the branch changes against `origin/main` as of the last fetch (the local `main` without that ref; `git fetch` first), and stops at the first failure.
+`npm run gate` runs the four in order, the build in the render-slot queue, then the mutation plans the branch changes against `origin/main` as of the last fetch (the local `main` without that ref; `git fetch` first), and stops at the first failure. After a failure on a cause outside the change, `npm run gate -- --resume` reruns only what did not pass: on the same commit and with the same plans it reuses each step and `npm test` suite recorded passed in `.cache/gate/<commit>/state.json`, keeps their logs, and prints a `Resume` line naming what it reused, from which run, and what it ran now; another commit or other plans run every step.
 
 `verify:bundle` checks that the traced sample media list, import, preview, job, and workflow functions and the npm package contain every file in `sample-media/manifest.json`.
 
