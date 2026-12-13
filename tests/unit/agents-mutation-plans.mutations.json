@@ -1,0 +1,40 @@
+{
+  "mutations": [
+    {
+      "file": "AGENTS.md",
+      "from": "run `node --test tests/unit/mutation-plans.test.mjs` too, not only the changed test files",
+      "to": "run the changed test files",
+      "test": "tests/unit/agents-mutation-plans.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "`node --test tests/unit/mutation-plans.test.mjs` too",
+      "to": "`node --test tests/unit/mutation-plan.test.mjs` too",
+      "test": "tests/unit/agents-mutation-plans.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "`node --test tests/unit/mutation-plans.test.mjs` too",
+      "to": "`node --test tests/unit/mutate.test.mjs` too",
+      "test": "tests/unit/agents-mutation-plans.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "when the diff touches a file that a `tests/**/*.mutations.json` names, run",
+      "to": "run",
+      "test": "tests/unit/agents-mutation-plans.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "`tests/unit/<topic>.mutations.json`). Before the commit,",
+      "to": "`tests/unit/<topic>.mutations.json`); the commit says `Closes #N`. After the commit,",
+      "test": "tests/unit/agents-mutation-plans.test.mjs"
+    },
+    {
+      "file": "README.md",
+      "from": "`node --test tests/unit/mutation-plans.test.mjs` before the commit",
+      "to": "`node --test tests/unit/mutate.test.mjs` before the commit",
+      "test": "tests/unit/agents-mutation-plans.test.mjs"
+    }
+  ]
+}
