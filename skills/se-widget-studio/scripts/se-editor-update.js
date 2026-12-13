@@ -428,9 +428,12 @@
   };
 
   // A label in a closed field group has no box to measure. Its group is opened by its own control (a Base UI accordion
-  // trigger whose aria-controls names an ancestor of the label, or the custom-widget-fields-group toggle), the label is
-  // measured as labels() measures a shown one, and the group is closed again whatever happened. A group's open state is
-  // saved with the overlay, so a group that does not close again must stop the Save. Only the measurement comes back.
+  // trigger whose aria-controls names an ancestor of the label, or else the trigger of the label's own accordion item,
+  // or the custom-widget-fields-group toggle), the label is measured as labels() measures a shown one, and the group is
+  // closed again whatever happened. A group's open state is saved with the overlay, so a group that does not close
+  // again must stop the Save. Only the measurement comes back.
+  // On 2026-12-08 a closed group's trigger in the real editor had no aria-controls (the open Settings trigger had one),
+  // so the closed «Spiral & rounds» and «Squares» groups were found only by their accordion item (#78).
   const fieldLabels = () => {
     const section = settingsSection();
     if (section) return section.panel ? [...section.panel.querySelectorAll('[data-slot="field-label"]')] : [];
@@ -442,6 +445,10 @@
       const trigger = el.id ? triggers.find((button) => button.getAttribute('aria-controls') === el.id) : null;
       if (trigger) return trigger;
     }
+    const item = label.closest('[data-slot="accordion-item"]');
+    const own = item ? [...item.querySelectorAll('button[data-slot="accordion-trigger"]:not([data-editor-action])')]
+      .find((button) => button.closest('[data-slot="accordion-item"]') === item) : null;
+    if (own) return own;
     const group = label.closest('custom-widget-fields-group');
     return group ? group.querySelector('button.custom-fields__toggle[aria-expanded]') : null;
   };

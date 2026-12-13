@@ -1133,6 +1133,9 @@ const groupState = (session) => session.page.evaluate(() => ({
   control: [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Timing')?.getAttribute('aria-expanded')
 }));
 
+// On 2026-12-08 a closed group's accordion trigger in the real editor had no aria-controls, and the transaction stopped
+// before Save with LABEL_NEEDS_VISIBLE_MEASUREMENT (#78): the fixture's closed trigger has none either, so the
+// collapsible run below measures through the accordion item.
 test('a label in a closed group is measured with the group opened by its control and closed again before Save', {timeout: 180_000}, async (t) => {
   for (const ui of ['collapsible', undefined]) {
     const code = {...(await groupedPlan()), labels: ['Hide after']};
@@ -1156,6 +1159,27 @@ test('a label in a closed group is measured with the group opened by its control
     assert.equal((await stuck.state()).saveClicks, 0);
     assert.equal((await stuck.call("seEditor.measureInGroup('Hide after')")).clicked, false, 'a group left open is never toggled');
   }
+});
+
+// The transaction reloads at the bare editor URL after Save, the editor before the redesign here, so the redesigned
+// accordion's trigger is read before any Save: closed, it names no content, and measureInGroup leaves it that way.
+test('measureInGroup opens a closed group whose trigger names no content, measures its label, and closes it again', {timeout: 60_000}, async (t) => {
+  const session = await collapsibleEditor(t, [widget('minimal', GROUPED)]);
+  if (!session) return;
+  assert.equal((await session.call("seEditor.readField('Speed', 'minimal')")).ok, true, 'the layer is picked and Settings opened');
+  const trigger = () => session.page.evaluate(() => {
+    const el = [...document.querySelectorAll('[data-slot="accordion-trigger"]')].find((button) => button.textContent.trim() === 'Timing');
+    return {expanded: el?.getAttribute('aria-expanded'), controls: el?.getAttribute('aria-controls') ?? null};
+  });
+  assert.deepEqual(await trigger(), {expanded: 'false', controls: null}, 'a closed trigger names no content');
+  const {toggles} = await session.state();
+  const measured = await session.call("seEditor.measureInGroup('Hide after')");
+  assert.deepEqual({ok: measured.ok, status: measured.status, clicked: measured.clicked, restored: measured.restored},
+    {ok: true, status: 'whole', clicked: true, restored: true});
+  assert.deepEqual(await trigger(), {expanded: 'false', controls: null}, 'closed again, naming no content');
+  const after = await session.state();
+  assert.equal(after.toggles - toggles, 2, 'opened once and closed once');
+  assert.equal(after.saveClicks, 0);
 });
 
 test('a Save accepted but shown late is reconciled from the four hashes, never saved twice', {timeout: 120_000}, async (t) => {

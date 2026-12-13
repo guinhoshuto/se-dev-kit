@@ -1,0 +1,32 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "    if (own) return own;\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^(a label in a closed group is measured|measureInGroup opens a closed group)"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "const item = label.closest('[data-slot=\"accordion-item\"]');",
+      "to": "const item = null;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^(a label in a closed group is measured|measureInGroup opens a closed group)"
+    },
+    {
+      "file": "tests/fixtures/se-editor/editor.html",
+      "from": "      if (open) trigger.setAttribute('aria-controls', id);\n      else trigger.removeAttribute('aria-controls');\n",
+      "to": "      trigger.setAttribute('aria-controls', id);\n",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^measureInGroup opens a closed group whose trigger names no content"
+    },
+    {
+      "file": "tests/fixtures/se-editor/editor.html",
+      "from": "      else trigger.removeAttribute('aria-controls');\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^measureInGroup opens a closed group whose trigger names no content"
+    }
+  ]
+}

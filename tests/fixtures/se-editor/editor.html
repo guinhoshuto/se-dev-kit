@@ -23,7 +23,8 @@
   page, never in what Save keeps, and each header click counts in window.__fixture.sections. The Settings section stays
   in the page when closed, with no height, and holds the React Open Editor button, which does nothing while the section
   is closed (seen on 2026-11-17), and the fields: Base UI accordion groups that keep their content in the page, hidden
-  while closed, and one `[data-slot="field"]` row per field. A row in the Position section, outside Settings, has the
+  while closed, their trigger naming it in aria-controls only while open (seen on 2026-12-08), and one
+  `[data-slot="field"]` row per field. A row in the Position section, outside Settings, has the
   label of a widget's field, and reading its value counts in decoyReads too.
 
   The build of that editor seen on 2026-11-30 is chosen by ?ui=collapsible, from the editor's public JavaScript read on
@@ -324,13 +325,16 @@
   }
 
   // ?ui=new: a group is a Base UI accordion item, whose content stays in the page, hidden while the group is closed.
+  // Its trigger names the content in aria-controls only while the group is open, as the editor's did on 2026-12-08.
   const accordionItem = (widget, group, accordion) => {
     const item = tag('div', {'data-slot': 'accordion-item'});
     const id = `panel-${(lastId += 1)}`;
-    const trigger = tag('button', {type: 'button', 'data-slot': 'accordion-trigger', 'aria-controls': id}, group);
+    const trigger = tag('button', {type: 'button', 'data-slot': 'accordion-trigger'}, group);
     const content = tag('div', {id, 'data-slot': 'accordion-content'});
     const apply = () => {
       const open = Boolean(widget.expandedGroups[group]);
+      if (open) trigger.setAttribute('aria-controls', id);
+      else trigger.removeAttribute('aria-controls');
       trigger.setAttribute('aria-expanded', String(open));
       trigger.toggleAttribute('data-panel-open', open);
       content.toggleAttribute('data-open', open);
