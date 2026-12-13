@@ -5,7 +5,7 @@
  * changes against origin/main as of the last fetch (the local main without that ref). Each step is a child of its own,
  * with its output in .cache/gate/<commit>/<step>.log; the run stops at the first step that fails.
  *
- *   npm run gate [-- --resume] [-- --dry-run | --help]
+ *   npm run gate [-- [--resume] [--dry-run] | --help]
  *
  * Every run records each step's result, and npm test's per suite, in .cache/gate/<commit>/state.json, written after
  * each step. With --resume, on the same commit (full sha) and with the same mutation plans, the gate reuses every step
@@ -45,7 +45,7 @@ const SLOT = 'dist/shared/render-slot.js';
 
 export class UsageError extends Error {}
 
-const HELP = `Usage: npm run gate [-- --resume] [-- --dry-run | --help]
+const HELP = `Usage: npm run gate [-- [--resume] [--dry-run] | --help]
 
 Runs the issue gate on the branch's last commit, one step after the other, and stops at the first that fails:
   1. typecheck      npm run typecheck
@@ -215,7 +215,7 @@ function suitesByRun(suites) {
 
 /**
  * The Resume line: what this run reused, grouped by the run each item passed in (with that run's start), and what it
- * ran now; or nothing reused, with why.
+ * ran now; or nothing reused, with why, and what ran (every step, or the steps up to the one that failed).
  */
 export function resumeLine({number, runs = [], reason, entries}) {
   const groups = new Map();
@@ -230,7 +230,7 @@ export function resumeLine({number, runs = [], reason, entries}) {
     if (kept) for (const [run, names] of suitesByRun(kept)) add(run, `npm test [${names.join(', ')}]`);
     if (ranNow) ran.push(step.suites ? `${step.name} [${step.suites.join(', ')}]` : step.name);
   }
-  if (!groups.size) return `Resume (run ${number}): nothing reused (${reason ?? 'no step or suite passed in an earlier run'}); ran every step.`;
+  if (!groups.size) return `Resume (run ${number}): nothing reused (${reason ?? 'no step or suite passed in an earlier run'}); ${ran.length === entries.length ? 'ran every step' : `ran now: ${ran.length ? ran.join(', ') : 'nothing'}`}.`;
   const started = run => runs.find(entry => entry.run === run)?.started ?? 'start unknown';
   const from = [...groups.keys()].sort((a, b) => a - b).map(run => `from run ${run} (${started(run)}): ${groups.get(run).join(', ')}`);
   return `Resume (run ${number}): reused ${from.join('; ')}; ran now: ${ran.length ? ran.join(', ') : 'nothing'}.`;

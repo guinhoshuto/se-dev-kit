@@ -101,6 +101,24 @@
       "from": "if (resume) log(`Would print: ",
       "to": "if (false) log(`Would print: ",
       "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (state?.version !== STATE_VERSION || !Array.isArray(state.runs)",
+      "to": "if (!Array.isArray(state.runs)",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (reused) {results.push({step, status: 'reused'",
+      "to": "if (reused && !failed) {results.push({step, status: 'reused'",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "${ran.length === entries.length ? 'ran every step' :",
+      "to": "${true ? 'ran every step' :",
+      "test": "tests/unit/gate.test.mjs"
     }
   ]
 }
