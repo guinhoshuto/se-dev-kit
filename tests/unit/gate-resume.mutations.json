@@ -1,0 +1,124 @@
+{
+  "mutations": [
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (state.commit !== sha) return",
+      "to": "if (false) return",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (JSON.stringify(state.plans) !== JSON.stringify(plans)) return",
+      "to": "if (false) return",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "return record?.status === 'passed' ? {step, reused: record} : {step};",
+      "to": "return record?.status ? {step, reused: record} : {step};",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "const passed = SUITE_NAMES.filter(name => suites[name]?.status === 'passed');",
+      "to": "const passed = SUITE_NAMES.filter(name => suites[name]?.status !== 'failed');",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "    if (found[suite] === 'passed') found[suite] = 'partial';\n",
+      "to": "",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (record?.status === 'passed' && !record.below?.length && ",
+      "to": "if (record?.status === 'passed' && ",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "awake();\n  const directory = join(root, '.cache', 'gate', commit);\n  const {prior, reason} = resume ?",
+      "to": "awake();\n  const directory = join(root, '.cache', 'gate', commit);\n  const {prior, reason} = false ?",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "awake();\n  const directory = join(root, '.cache', 'gate', commit);\n  const {prior, reason} = resume ?",
+      "to": "awake();\n  const directory = join(root, '.cache', 'gate', commit);\n  const {prior, reason} = true ?",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "record.suites = {...item.kept};",
+      "to": "record.suites = Object.fromEntries(Object.entries(item.kept ?? {}).map(([name, suite]) => [name, {...suite, run: number}]));",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "else add(reused.run, step.name);",
+      "to": "else add(number, step.name);",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (held) for",
+      "to": "if (true) for",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (result.status === 'passed' || step.name === 'npm test') {",
+      "to": "if (result.status === 'passed') {",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "args: ['run', 'test:suites', '--', ...left]",
+      "to": "args: ['run', 'test:suites', '--', ...SUITE_NAMES]",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (!passed.length || !left.length) return {step};",
+      "to": "if (!left.length) return {step};",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (earlier && !keep.includes(entry.name))",
+      "to": "if (earlier)",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "    await saveState(directory, state);\n    results.push(result);",
+      "to": "    results.push(result);",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (resume) log(`Would print: ",
+      "to": "if (false) log(`Would print: ",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (state?.version !== STATE_VERSION || !Array.isArray(state.runs)",
+      "to": "if (!Array.isArray(state.runs)",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "if (reused) {results.push({step, status: 'reused'",
+      "to": "if (reused && !failed) {results.push({step, status: 'reused'",
+      "test": "tests/unit/gate.test.mjs"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "${ran.length === entries.length ? 'ran every step' :",
+      "to": "${true ? 'ran every step' :",
+      "test": "tests/unit/gate.test.mjs"
+    }
+  ]
+}

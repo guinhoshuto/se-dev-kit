@@ -6,6 +6,7 @@ import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import test from "node:test";
 import {EXIT, UsageError, changedPlans, dryRun, dryRunLine, gateBase, gitState, notCoveredSuites, parseArgs, runGate, shellQuote} from "../../scripts/gate.mjs";
+import {SUITES} from "../../scripts/run-tests.mjs";
 
 // npm run gate is the gate of a session on one issue (AGENTS.md step 2). Sessions wrote their own zsh chains, which
 // waited on `maquina_livre.py --esperar` before npm run build while the render-slot queue moved (86 min before each
@@ -296,7 +297,8 @@ test("--dry-run prints the steps and plans, says a dirty tree would be refused, 
   assert.match(text, /the real run would refuse \(exit 2\).*\n  \?\? notes\.txt/);
   assert.equal(existsSync(join(root, ".cache")), false);
   assert.throws(() => parseArgs(["--force"]), UsageError);
-  assert.deepEqual(parseArgs(["--dry-run"]), {dryRun: true, help: false});
+  assert.deepEqual(parseArgs(["--dry-run"]), {dryRun: true, help: false, resume: false});
+  assert.deepEqual(parseArgs(["--resume", "--dry-run"]), {dryRun: true, help: false, resume: true});
 });
 
 test("outside a git checkout the gate refuses", async t => {
@@ -453,4 +455,222 @@ test("the /fechar command's quoting gives the text back through the shell as is"
   assert.equal(execFileSync("/bin/sh", ["-c", `printf %s ${quoted}`], {encoding: "utf8"}), text);
   assert.equal(shellQuote("/plain/path.py"), "/plain/path.py");
   assert.equal(dryRunLine(`x\n   ${ENSAIO}.  \n`), `${ENSAIO}.`);
+});
+
+// 2026-12-13 (#77): a gate that failed on a cause outside the change (a Chrome timeout under load) ran again every step
+// and suite that had passed on the same commit, 20-30 min per browser suite. --resume reuses them.
+const T1 = new Date("2026-12-08T14:02:11.250Z");
+const T2 = new Date("2026-12-08T15:10:00.000Z");
+const T3 = new Date("2026-12-08T16:20:30.000Z");
+
+/** npm test's summary table, as scripts/run-tests.mjs prints it, then its Logs line. */
+const table = (rows, logs = "run-1") => `${rows.map(([name, status]) => `${name.padEnd(12)} ${status.padEnd(8)} 1.0 s`).join("\n")}\nLogs: .cache/test-logs/${logs}/\n`;
+const BROWSER_FAILED = table([["unit", "passed"], ["integration", "passed"], ["web", "passed"], ["web:browser", "failed"]]);
+const failsAtBrowser = (during = {}) => fake({outputs: {"npm test": BROWSER_FAILED}, codes: {"npm test": 1}, during});
+const ALL = ["npm test", "build", "verify:bundle", "mutate tests/unit/a.mutations.json", "mutate tests/unit/b.mutations.json"];
+
+/** The steps a runner saw, npm test with its command (npm test, or npm run test:suites -- <suites>). */
+const ran = runner => runner.seen.map(step => (step.name === "npm test" ? ["npm", ...step.args].join(" ") : step.name));
+
+async function gateRun(root, runner, {resume = false, date = T1} = {}) {
+  const lines = [];
+  const code = await runGate({root, run: runner.run, log: line => lines.push(line), error: line => lines.push(line), stopped: () => undefined, ...NO_CHILD, resume, date: () => date});
+  return {code, lines, last: lines.at(-1), resumed: lines.find(line => line.startsWith("Resume "))};
+}
+
+const stateOf = async (root, commit) => JSON.parse(await readFile(join(root, ".cache", "gate", commit, "state.json"), "utf8"));
+
+test("--resume on the same commit reuses the steps and suites that passed, keeps their logs, and runs only the rest", async t => {
+  const {root, commit} = await checkout(t);
+  const first = await gateRun(root, failsAtBrowser());
+  assert.equal(first.code, EXIT.failed);
+  assert.equal(first.resumed, undefined, "a run without --resume prints a Resume line");
+  const runner = fake({outputs: {"npm test": table([["web:browser", "passed"]], "run-2")}});
+  const second = await gateRun(root, runner, {resume: true, date: T2});
+  assert.equal(second.code, EXIT.passed);
+  assert.deepEqual(ran(runner), ["npm run test:suites -- web:browser", ...ALL.slice(1)]);
+  assert.match(second.lines.find(line => line.startsWith("typecheck ")), new RegExp(`^typecheck +reused +\\S+ s +\\.cache/gate/${commit}/typecheck\\.log from run 1$`));
+  assert.match(second.lines.find(line => line.startsWith("npm test ")), /npm-test\.log reused unit \(run 1\), integration \(run 1\), web \(run 1\) Logs: \.cache\/test-logs\/run-2\/$/);
+  assert.equal(second.resumed, "Resume (run 2): reused from run 1 (2026-12-08T14:02:11Z): typecheck, npm test [unit, integration, web]; ran now: npm test [web:browser], build, verify:bundle, mutate tests/unit/a.mutations.json, mutate tests/unit/b.mutations.json.");
+  assert.equal(second.last, `gate ${commit} passed: 6 step(s).`);
+  assert.equal(second.lines.at(-2), second.resumed, "the Resume line is not right before the last line");
+  const directory = join(root, ".cache", "gate", commit);
+  assert.ok((await readFile(join(directory, "summary.txt"), "utf8")).endsWith(`${second.resumed}\n${second.last}\n`));
+  assert.equal(existsSync(join(directory, "typecheck.log")), true, "the log of a reused step was removed");
+  const state = await stateOf(root, commit);
+  assert.equal(state.commit, git(root, "rev-parse", "HEAD"));
+  assert.deepEqual(state.runs, [{run: 1, started: "2026-12-08T14:02:11Z"}, {run: 2, started: "2026-12-08T15:10:00Z"}]);
+  assert.deepEqual(state.steps["npm test"].suites.unit, {status: "passed", run: 1, logs: ".cache/test-logs/run-1/"});
+  assert.deepEqual(state.steps["npm test"].suites["web:browser"], {status: "passed", run: 2, logs: ".cache/test-logs/run-2/"});
+});
+
+test("--resume after a run of another commit runs every step and says whose run it was", async t => {
+  const {root, commit} = await checkout(t);
+  await gateRun(root, failsAtBrowser());
+  const recorded = await readFile(join(root, ".cache", "gate", commit, "state.json"), "utf8");
+  await put(root, {"y.mjs": "y\n"});
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "next");
+  const next = git(root, "rev-parse", "--short", "HEAD");
+  await put(root, {[`.cache/gate/${next}/state.json`]: recorded});
+  const runner = fake();
+  const {code, resumed} = await gateRun(root, runner, {resume: true});
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(ran(runner), ["typecheck", ...ALL]);
+  assert.equal(resumed, `Resume (run 1): nothing reused (the recorded run is for commit ${commit}); ran every step.`);
+});
+
+test("--resume after the mutation plans changed runs every step and names both lists", async t => {
+  const {root} = await checkout(t);
+  await gateRun(root, failsAtBrowser());
+  git(root, "update-ref", "refs/heads/main", "HEAD");
+  const runner = fake();
+  const {code, resumed} = await gateRun(root, runner, {resume: true});
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(ran(runner), ["typecheck", "npm test", "build", "verify:bundle"]);
+  assert.equal(resumed, "Resume (run 1): nothing reused (the mutation plans changed: tests/unit/a.mutations.json, tests/unit/b.mutations.json → none); ran every step.");
+});
+
+test("--resume with a state.json of another version runs every step as unreadable", async t => {
+  const {root, commit} = await checkout(t);
+  await gateRun(root, failsAtBrowser());
+  const file = join(root, ".cache", "gate", commit, "state.json");
+  await writeFile(file, JSON.stringify({...(await stateOf(root, commit)), version: 2}));
+  const runner = fake();
+  const {code, resumed} = await gateRun(root, runner, {resume: true, date: T2});
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(ran(runner), ["typecheck", ...ALL]);
+  assert.equal(resumed, "Resume (run 1): nothing reused (state.json could not be read); ran every step.");
+});
+
+// The review of #77: "ran every step" was printed also when nothing was reused and the run stopped at a failure.
+test("--resume that reuses nothing and stops at a failure says what it ran, not every step", async t => {
+  const {root, commit} = await checkout(t);
+  const {code, resumed} = await gateRun(root, fake({codes: {typecheck: 2}}), {resume: true});
+  assert.equal(code, EXIT.failed);
+  assert.equal(resumed, `Resume (run 1): nothing reused (no earlier run recorded for ${commit}); ran now: typecheck.`);
+});
+
+test("steps reused after the npm test of a resume fails stay reused in the table and the Resume line", async t => {
+  const {root, commit} = await checkout(t);
+  const skipped = `${table([["unit", "passed"], ["integration", "passed"], ["web", "passed"], ["web:browser", "skipped"]])}NOT COVERED: web:browser. This run did not test them; run npm run test:browser, which waits its turn in the render slot queue.\n`;
+  assert.equal((await gateRun(root, fake({outputs: {"npm test": skipped}}))).code, EXIT.notCovered);
+  const runner = fake({outputs: {"npm test": table([["web:browser", "failed"]], "run-2")}, codes: {"npm test": 1}});
+  const {code, lines, resumed, last} = await gateRun(root, runner, {resume: true, date: T2});
+  assert.equal(code, EXIT.failed);
+  assert.deepEqual(ran(runner), ["npm run test:suites -- web:browser"]);
+  for (const name of ALL.slice(1)) assert.match(lines.find(line => line.startsWith(`${name} `)), / reused .* from run 1$/, `${name} is not reused after the failed npm test`);
+  assert.equal(resumed, "Resume (run 2): reused from run 1 (2026-12-08T14:02:11Z): typecheck, npm test [unit, integration, web], build, verify:bundle, mutate tests/unit/a.mutations.json, mutate tests/unit/b.mutations.json; ran now: npm test [web:browser].");
+  assert.match(last, new RegExp(`^gate ${commit} FAILED at npm test: `));
+});
+
+test("without --resume every step runs again and the record starts over at run 1", async t => {
+  const {root, commit} = await checkout(t);
+  await gateRun(root, failsAtBrowser());
+  const runner = fake();
+  const {code, resumed} = await gateRun(root, runner, {date: T2});
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(ran(runner), ["typecheck", ...ALL]);
+  assert.equal(resumed, undefined);
+  const state = await stateOf(root, commit);
+  assert.deepEqual(state.runs, [{run: 1, started: "2026-12-08T15:10:00Z"}]);
+  assert.equal(state.steps.typecheck.run, 1);
+  assert.deepEqual(state.steps["npm test"].suites, {});
+});
+
+test("a third run reuses each item from the run it passed in and runs what failed since", async t => {
+  const {root, commit} = await checkout(t);
+  await gateRun(root, failsAtBrowser());
+  const second = await gateRun(root, fake({outputs: {"npm test": table([["web:browser", "passed"]], "run-2")}, codes: {build: 2}}), {resume: true, date: T2});
+  assert.equal(second.code, EXIT.failed);
+  assert.equal(second.resumed, "Resume (run 2): reused from run 1 (2026-12-08T14:02:11Z): typecheck, npm test [unit, integration, web]; ran now: npm test [web:browser], build.");
+  const runner = fake();
+  const third = await gateRun(root, runner, {resume: true, date: T3});
+  assert.equal(third.code, EXIT.passed);
+  assert.deepEqual(ran(runner), ALL.slice(1));
+  assert.match(third.lines.find(line => line.startsWith("npm test ")), / reused +\S+ s +\S+npm-test\.log from run 2 reused unit \(run 1\), integration \(run 1\), web \(run 1\) Logs: \.cache\/test-logs\/run-2\/$/);
+  assert.equal(third.resumed, "Resume (run 3): reused from run 1 (2026-12-08T14:02:11Z): typecheck, npm test [unit, integration, web]; from run 2 (2026-12-08T15:10:00Z): npm test [web:browser]; ran now: build, verify:bundle, mutate tests/unit/a.mutations.json, mutate tests/unit/b.mutations.json.");
+  assert.equal(third.last, `gate ${commit} passed: 6 step(s).`);
+});
+
+test("after npm test left a suite NOT COVERED, --resume runs only that suite and reuses the steps after it", async t => {
+  const {root, commit} = await checkout(t);
+  const skipped = `${table([["unit", "passed"], ["integration", "passed"], ["web", "passed"], ["web:browser", "skipped"]])}NOT COVERED: web:browser. This run did not test them; run npm run test:browser, which waits its turn in the render slot queue.\n`;
+  assert.equal((await gateRun(root, fake({outputs: {"npm test": skipped}}))).code, EXIT.notCovered);
+  const runner = fake({outputs: {"npm test": table([["web:browser", "passed"]], "run-2")}});
+  const {code, resumed, last} = await gateRun(root, runner, {resume: true, date: T2});
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(ran(runner), ["npm run test:suites -- web:browser"]);
+  assert.equal(resumed, "Resume (run 2): reused from run 1 (2026-12-08T14:02:11Z): typecheck, npm test [unit, integration, web], build, verify:bundle, mutate tests/unit/a.mutations.json, mutate tests/unit/b.mutations.json; ran now: npm test [web:browser].");
+  assert.equal(last, `gate ${commit} passed: 6 step(s).`);
+});
+
+test("an npm test that passed with a NOT COVERED line but no summary table runs whole again on --resume", async t => {
+  const {root} = await checkout(t);
+  const output = "NOT COVERED: web:browser. This run did not test them; run npm run test:browser, which waits its turn in the render slot queue.\n";
+  assert.equal((await gateRun(root, fake({outputs: {"npm test": output}}))).code, EXIT.notCovered);
+  const runner = fake();
+  assert.equal((await gateRun(root, runner, {resume: true, date: T2})).code, EXIT.passed);
+  assert.deepEqual(ran(runner), ["npm test"]);
+});
+
+test("a suite that passed with a test skipped NOT COVERED runs again on --resume", async t => {
+  const {root} = await checkout(t);
+  const output = `${table([["unit", "passed"], ["integration", "passed"], ["web", "passed"], ["web:browser", "passed"]])}NOT COVERED in web: tests/web/x.test.ts > draws # needs a font\n`;
+  assert.equal((await gateRun(root, fake({outputs: {"npm test": output}}))).code, EXIT.notCovered);
+  const runner = fake({outputs: {"npm test": table([["web", "passed"]], "run-2")}});
+  const {code, resumed} = await gateRun(root, runner, {resume: true, date: T2});
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(ran(runner), ["npm run test:suites -- web"]);
+  assert.match(resumed, /; ran now: npm test \[web\]\.$/);
+});
+
+test("a gate killed during the build keeps what passed, and --resume starts at the build", async t => {
+  const {root} = await checkout(t);
+  const killed = fake({during: {build: () => {throw new Error("killed");}}});
+  await assert.rejects(gateRun(root, killed), /killed/);
+  const runner = fake();
+  const {code, resumed} = await gateRun(root, runner, {resume: true, date: T2});
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(ran(runner), ALL.slice(1));
+  assert.equal(resumed, "Resume (run 2): reused from run 1 (2026-12-08T14:02:11Z): typecheck, npm test; ran now: build, verify:bundle, mutate tests/unit/a.mutations.json, mutate tests/unit/b.mutations.json.");
+});
+
+test("the suites of a failed npm test during which the tree changed are not reused", async t => {
+  const {root} = await checkout(t);
+  const first = await gateRun(root, failsAtBrowser({"npm test": () => writeFile(join(root, "x.mjs"), "changed\n")}));
+  assert.match(first.lines.find(line => line.startsWith("npm test ")), /the tree changed during the gate$/);
+  await writeFile(join(root, "x.mjs"), "a\n");
+  const runner = fake();
+  const {code, resumed} = await gateRun(root, runner, {resume: true, date: T2});
+  assert.equal(code, EXIT.passed);
+  assert.deepEqual(ran(runner), ALL);
+  assert.match(resumed, /: typecheck; ran now: npm test, build, /);
+});
+
+test("--dry-run --resume prints the Resume line it would give and writes nothing", async t => {
+  const {root, commit} = await checkout(t);
+  let lines = [];
+  dryRun({root, log: line => lines.push(line), resume: true});
+  assert.ok(lines.includes(`Would print: Resume (run 1): nothing reused (no earlier run recorded for ${commit}); ran every step.`), lines.join("\n"));
+  assert.equal(existsSync(join(root, ".cache")), false);
+  await gateRun(root, failsAtBrowser());
+  const directory = join(root, ".cache", "gate", commit);
+  const before = await readFile(join(directory, "state.json"), "utf8");
+  lines = [];
+  assert.equal(dryRun({root, log: line => lines.push(line), resume: true}), EXIT.passed);
+  assert.ok(lines.some(line => /^ {2}1\. typecheck +reused from run 1$/.test(line)), lines.join("\n"));
+  assert.ok(lines.some(line => line.endsWith("npm run test:suites -- web:browser")), lines.join("\n"));
+  assert.equal(lines.at(-1), "Would print: Resume (run 2): reused from run 1 (2026-12-08T14:02:11Z): typecheck, npm test [unit, integration, web]; ran now: npm test [web:browser], build, verify:bundle, mutate tests/unit/a.mutations.json, mutate tests/unit/b.mutations.json.");
+  assert.equal(await readFile(join(directory, "state.json"), "utf8"), before);
+  await writeFile(join(directory, "state.json"), "{");
+  lines = [];
+  dryRun({root, log: line => lines.push(line), resume: true});
+  assert.equal(lines.at(-1), "Would print: Resume (run 1): nothing reused (state.json could not be read); ran every step.");
+});
+
+test("npm test runs the suites of SUITES in their order, so test:suites with the ones left cannot drift from it", () => {
+  const {scripts} = JSON.parse(readFileSync(resolve(import.meta.dirname, "../../package.json"), "utf8"));
+  assert.equal(scripts.test, `npm run build:engine && node scripts/run-tests.mjs ${Object.keys(SUITES).join(" ")}`);
+  assert.equal(scripts["test:suites"], "npm run build:engine && node scripts/run-tests.mjs");
 });

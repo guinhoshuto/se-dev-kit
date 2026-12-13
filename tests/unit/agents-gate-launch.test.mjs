@@ -30,8 +30,8 @@ test("AGENTS.md step 2 launches the gate through lancar_job.py, not a background
 });
 
 test("AGENTS.md step 2 waits for the end line lancar_job.py prints, in one background Bash", () => {
-  assert.ok(step.includes("`o fim: grep -qE '<end line>' <log>`"), "step 2 does not quote the end line's check");
-  assert.ok(step.includes("`run_in_background: true` (`until <that grep>; do sleep 60; done`)"), "step 2 does not say how to wait for the end line");
+  assert.ok(step.includes("Its `o fim: <command>` line prints a command that exits 0 only once this launch has ended"), "step 2 does not say what the launcher's end-line check is");
+  assert.ok(step.includes("`run_in_background: true` (`until <that command>; do sleep 60; done`)"), "step 2 does not say how to wait for the end line");
   assert.ok(step.includes("The end line's `rc=` is the gate's exit code."), "step 2 does not say what the end line carries");
 });
 
@@ -48,9 +48,13 @@ test("AGENTS.md says the gate's runner waits for the machine check, so nothing g
   assert.match(gate, /^Nothing goes in front of the gate: npm test waits for the machine check before each browser suite/m, "the gate's help does not say npm test waits for the machine check");
 });
 
-test("the launch in AGENTS.md step 2 is one lancar_job.py accepts, and it prints the end line's check", async (t) => {
+test("the launch in AGENTS.md step 2 is one lancar_job.py accepts, and it prints the end line's check from espera_do_fim", async (t) => {
   if (!existsSync(LAUNCHER)) return t.skip("no vault on this machine");
-  assert.ok(readFileSync(LAUNCHER, "utf8").includes('print(f"o fim: grep -qE '), "lancar_job.py no longer prints the end line's check that step 2 quotes");
+  // Since 2026-12-09 the launcher prints `o fim: <command>` from espera_do_fim, a command that exits 0 only once this
+  // launch has ended (#79); step 2 puts that command in the `until`, whatever its internals.
+  const source = readFileSync(LAUNCHER, "utf8");
+  assert.match(source, /^def espera_do_fim\(/m, "lancar_job.py has no espera_do_fim, the end-line check step 2 waits with");
+  assert.match(source, /print\(f"o fim: \{espera_do_fim\(/, "lancar_job.py no longer prints its end-line check on an `o fim: ` line");
   const cwd = await mkdtemp(join(tmpdir(), "sws-gate-launch-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   // --seco says what it would launch and writes nothing; the placeholder becomes a task name zsh can parse.
