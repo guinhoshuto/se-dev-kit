@@ -300,6 +300,20 @@
       "to": "",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^data mode: a baseline or layer list that changed after the plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "{keys: outside}",
+      "to": "{}",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops on FIELDS not at the commit"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "...(Array.isArray(error.keys) ? {keys: error.keys} : {})",
+      "to": "...{}",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops on FIELDS not at the commit"
     }
   ]
 }

@@ -392,7 +392,8 @@ export async function planData(page, spec, source, options) {
   if (read.json !== true) throw new Error('DATA_NOT_JSON');
   if (holdsTheme(read)) throw new Error('DATA_ALREADY_HAS_THEME');
   const outside = read.extraNotDefault.filter((key) => !spec.reset.includes(key));
-  if (outside.length) throw new Error('DATA_OUTSIDE_KEYS_NOT_DEFAULT');
+  // Key names only (FIELDS keys), so the owner can choose what to list in `reset`; never their values.
+  if (outside.length) throw Object.assign(new Error('DATA_OUTSIDE_KEYS_NOT_DEFAULT'), {keys: outside});
   const data = {layer: spec.layer, to: spec.to, theme: spec.theme, themeHash: source.themeHash, fieldsHash: source.fieldsHash,
     reset: spec.reset, layers: state.layers};
   const fillable = Object.keys(source.defaults).filter((key) => !Object.hasOwn(source.theme, key));

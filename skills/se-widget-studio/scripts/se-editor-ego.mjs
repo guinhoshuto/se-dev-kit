@@ -294,7 +294,7 @@ export async function runEgo(runtime, config) {
     return result;
   } catch (error) {
     // Keep the task's pages for diagnosis, never close someone else's tabs or dismiss a dialog.
-    return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
+    return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', ...(Array.isArray(error.keys) ? {keys: error.keys} : {}), resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
   }
 }
 /**

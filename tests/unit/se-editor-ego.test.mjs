@@ -510,12 +510,14 @@ test('data mode: the plan stops on FIELDS not at the commit, a non-JSON DATA, th
     [{fieldsText: JSON.stringify({...DATA_FIELDS, extra: {type: 'text'}})}, 'DATA_FIELDS_NOT_AT_COMMIT'],
     [{data: 'not json'}, 'DATA_NOT_JSON'],
     [{data: {title: 'Xmas', color: '#ff0000', alwaysShow: true, size: 10}}, 'DATA_ALREADY_HAS_THEME'],
-    [{data: {title: 'Plain', alwaysShow: false}}, 'DATA_OUTSIDE_KEYS_NOT_DEFAULT'],
-    [{data: {title: 'Plain', note: 'any'}}, 'DATA_OUTSIDE_KEYS_NOT_DEFAULT']
+    [{data: {title: 'Plain', alwaysShow: false}}, 'DATA_OUTSIDE_KEYS_NOT_DEFAULT', ['alwaysShow']],
+    [{data: {title: 'Plain', note: 'any'}}, 'DATA_OUTSIDE_KEYS_NOT_DEFAULT', ['note']]
   ];
-  for (const [layer, error] of cases) {
+  for (const [layer, error, keys] of cases) {
     const page = dataEditor({layers: wheelLayers(repo, layer)});
-    assert.equal((await fieldRun(t, page, dataInput(repo))).planned.error, error, error);
+    const {planned} = await fieldRun(t, page, dataInput(repo));
+    assert.equal(planned.error, error, error);
+    assert.deepEqual(planned.keys, keys, `${error} names only the keys outside the theme that are not at their default`);
     assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0], error);
   }
   const page = dataEditor({layers: wheelLayers(repo, {data: {title: 'Plain', alwaysShow: false, junk: 1}})});

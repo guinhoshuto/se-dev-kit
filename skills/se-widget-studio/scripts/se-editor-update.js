@@ -492,7 +492,7 @@
     if (!(await waitFor(() => typeof monaco !== 'undefined' && monaco.editor, 10000))) return {ok: false, error: 'The code editor has no Monaco.'};
     const names = panelTabs[kind];
     const tabs = [...box.querySelectorAll('[role="tab"]')].filter((el) => names.includes(el.textContent.trim().toLowerCase()))
-      .concat(names.flatMap((name) => [...box.querySelectorAll(`.md-nav-item[name="${name}"]`)]));
+      .concat(names.flatMap((name) => [...box.querySelectorAll(`.md-nav-item[name="${name}" i]`)]));
     const found = [...new Set(tabs.map((el) => el.closest('.md-nav-item') || el))];
     if (found.length !== 1) return {ok: false, error: `The code editor has ${found.length} ${kind} tabs.`};
     const tab = found[0];
