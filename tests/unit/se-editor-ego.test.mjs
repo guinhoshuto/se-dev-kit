@@ -530,7 +530,9 @@ test('data mode: a baseline or layer list that changed after the plan, or a refu
   const changes = [
     [(page) => { page.saved().Other.data = '{"a":2}'; }, 'DATA_BASELINE_CHANGED'],
     [(page) => { page.saved().Wheel.data = '{"title":"Edited"}'; }, 'DATA_BASELINE_CHANGED'],
-    [(page) => { page.saved().Added = {...page.saved().Other}; }, 'DATA_LAYERS_CHANGED']
+    [(page) => { page.saved().Added = {...page.saved().Other}; }, 'DATA_LAYERS_CHANGED'],
+    // The layer's FIELDS changed after the plan, its DATA did not: the apply reads the Fields tab again.
+    [(page) => { page.saved().Wheel.fieldsText = JSON.stringify({...DATA_FIELDS, extra: {type: 'text'}}); }, 'DATA_FIELDS_NOT_AT_COMMIT']
   ];
   for (const [change, error] of changes) {
     const page = dataEditor({layers: wheelLayers(repo)});

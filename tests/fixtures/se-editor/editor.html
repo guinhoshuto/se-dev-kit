@@ -56,6 +56,12 @@
     editor keeps which one is open in the tab, and on 2026-12-07 loaded with Layers closed (#76).
   Once the Save keeps the overlay (pending or not), "Saved!" shows for 3 s, unless quiet.
   window.__fixture.stuckGroups = true makes a field group's control open the group but never close it again.
+
+  In both code editors each tab names its panel in aria-controls, the selected tab says aria-selected (and its md li
+  md-active), and monaco.editor.getEditors() gives each open model's editor, whose container is in its tab's panel. Done
+  keeps the Data tab's text only when it changed, with every FIELDS key it lacks filled with the field's default, as the
+  editor did on 2026-12-07 (64 keys became 78). window.__fixture.twinDataEditor = true puts a second editor in the Data
+  tab's panel.
 -->
 <html lang="en">
 <head>
@@ -134,7 +140,8 @@
     mangle: null,
     frozen: false,
     // ?ui=new and ?ui=collapsible: a header click that counts in state.sections and opens nothing.
-    stuckSections: false
+    stuckSections: false,
+    twinDataEditor: false
   };
   window.__fixture = state;
   const UI = new URLSearchParams(location.search).get('ui');
@@ -147,12 +154,15 @@
   const settingsHost = document.getElementById('settings');
   const reformat = (fields) => JSON.stringify(JSON.parse(fields), null, 2);
 
-  // Monaco: models live until Done disposes them.
+  // Monaco: models live until Done disposes them, and each editor until its model is disposed. An editor shows one
+  // model in its container, which a code editor's dialog keeps in the panel of the model's tab.
   let models = [];
-  const createModel = (language, text, tab) => {
+  let editors = [];
+  const createModel = (language, text, tab, host) => {
     let value = text;
     const model = {
       tab,
+      initial: text,
       getLanguageId: () => language,
       getValue: () => value,
       // state.mangle names a tab whose next write loses its last character, once.
@@ -166,6 +176,16 @@
       }
     };
     models.push(model);
+    if (host) {
+      // state.twinDataEditor puts a second editor, a diff view's, in the Data tab's panel.
+      const count = tab === 'fieldData' && state.twinDataEditor ? 2 : 1;
+      for (let index = 0; index < count; index += 1) {
+        const container = document.createElement('div');
+        container.className = 'editor-host';
+        host.appendChild(container);
+        editors.push({getContainerDomNode: () => container, getModel: () => model});
+      }
+    }
     return model;
   };
   // window.monaco is defined only once the first code editor has opened, a moment later.
@@ -174,7 +194,7 @@
     if (monacoLoaded) return then();
     setTimeout(() => {
       monacoLoaded = true;
-      window.monaco = {editor: {getModels: () => models.slice(), getEditors: () => []}};
+      window.monaco = {editor: {getModels: () => models.slice(), getEditors: () => editors.filter((editor) => models.includes(editor.getModel()))}};
       then();
     }, 300);
   };
@@ -555,6 +575,28 @@
     document.body.appendChild(help);
   }
 
+  // Done keeps a Data tab whose text changed, as an object, with every FIELDS key it lacks filled with that field's
+  // default, as the editor does (a 64-key theme became 78 keys on 2026-12-07). A Data tab left as it was keeps the
+  // widget's DATA as it is.
+  const keepData = (widget) => {
+    const model = models.find((entry) => entry.tab === 'fieldData');
+    if (!model || model.getValue() === model.initial) return;
+    let data;
+    try { data = JSON.parse(model.getValue()); } catch { return; }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+    for (const [key, field] of Object.entries(JSON.parse(widget.fields))) {
+      if (!Object.hasOwn(data, key) && field && typeof field === 'object' && Object.hasOwn(field, 'value')) data[key] = field.value;
+    }
+    widget.fieldData = data;
+  };
+  // Each tab names its panel in aria-controls; only the selected tab's panel is shown.
+  const tabPanel = (id) => {
+    const panel = document.createElement('div');
+    panel.setAttribute('role', 'tabpanel');
+    panel.id = id;
+    return panel;
+  };
+
   const openReactEditor = (widget) => {
     state.opens += 1;
     const dialog = document.createElement('div');
@@ -568,17 +610,22 @@
     tablist.setAttribute('aria-label', 'Code');
     const open = {html: true};
     const buttons = [];
+    const panels = {};
     for (const [name, title] of tabs) {
       const button = document.createElement('button');
       button.setAttribute('role', 'tab');
       button.setAttribute('aria-selected', String(name === 'html'));
+      panels[name] = tabPanel(`${dialog.id}-panel-${name}`);
+      panels[name].hidden = name !== 'html';
+      button.setAttribute('aria-controls', panels[name].id);
       button.textContent = title;
       button.addEventListener('click', () => {
         for (const other of buttons) other.setAttribute('aria-selected', String(other === button));
+        for (const [other, panel] of Object.entries(panels)) panel.hidden = other !== name;
         if (open[name]) return;
         open[name] = true;
         setTimeout(() => {
-          if (live()) createModel(languages[name], textOf(widget, name), name);
+          if (live()) createModel(languages[name], textOf(widget, name), name, panels[name]);
         }, 40);
       });
       buttons.push(button);
@@ -591,6 +638,7 @@
     done.addEventListener('click', () => {
       state.dones += 1;
       for (const model of models) if (model.tab !== 'fieldData') widget[model.tab] = model.getValue();
+      keepData(widget);
       models = [];
       closed = true;
       dialog.style.display = 'none';
@@ -599,10 +647,10 @@
         renderSettings();
       }, 80);
     });
-    dialog.append(tablist, monacoBox, done);
+    dialog.append(tablist, monacoBox, ...Object.values(panels), done);
     document.body.appendChild(dialog);
     whenMonaco(() => {
-      if (live()) createModel('html', widget.html, 'html');
+      if (live()) createModel('html', widget.html, 'html', panels.html);
     });
   };
 
@@ -616,13 +664,21 @@
     const list = document.createElement('ul');
     bar.appendChild(list);
     const open = {};
+    const panels = {};
+    const items = {};
     const show = (tab) => {
+      for (const [name, item] of Object.entries(items)) {
+        item.classList.toggle('md-active', name === tab);
+        item.querySelector('button').setAttribute('aria-selected', String(name === tab));
+        panels[name].hidden = name !== tab;
+      }
       if (open[tab]) return;
       open[tab] = true;
       setTimeout(() => {
-        if (dialog.isConnected) createModel(languages[tab], textOf(widget, tab), tab);
+        if (dialog.isConnected) createModel(languages[tab], textOf(widget, tab), tab, panels[tab]);
       }, 40);
     };
+    const content = document.createElement('md-dialog-content');
     for (const [name, title] of tabs) {
       // md-nav-item compiles to an li that keeps its name, with the button inside (seen on 2026-10-24).
       const item = document.createElement('li');
@@ -630,7 +686,14 @@
       item.setAttribute('name', name);
       item.innerHTML = '<button class="_md-nav-button md-button" role="tab"><span></span></button>';
       item.querySelector('span').textContent = title;
+      panels[name] = tabPanel(`md-code-${state.opens}-panel-${name}`);
+      panels[name].hidden = name !== 'html';
+      content.appendChild(panels[name]);
+      item.classList.toggle('md-active', name === 'html');
+      item.querySelector('button').setAttribute('aria-selected', String(name === 'html'));
+      item.querySelector('button').setAttribute('aria-controls', panels[name].id);
       item.querySelector('button').addEventListener('click', () => show(name));
+      items[name] = item;
       list.appendChild(item);
     }
     const actions = document.createElement('md-dialog-actions');
@@ -640,6 +703,7 @@
     done.addEventListener('click', () => {
       state.dones += 1;
       for (const model of models) if (model.tab !== 'fieldData') widget[model.tab] = model.getValue();
+      keepData(widget);
       models = [];
       dialog.remove();
       // state.frozen keeps the canvas as it was, as if the code had not reached the widget.
@@ -649,11 +713,11 @@
       }, 80);
     });
     actions.appendChild(done);
-    dialog.append(bar, document.createElement('md-dialog-content'), actions);
+    dialog.append(bar, content, actions);
     document.body.appendChild(dialog);
     open.html = true;
     whenMonaco(() => {
-      if (dialog.isConnected) createModel('html', widget.html, 'html');
+      if (dialog.isConnected) createModel('html', widget.html, 'html', panels.html);
     });
   };
 

@@ -1381,3 +1381,97 @@ test('a Save accepted but shown late is reconciled from the four hashes, never s
   assert.deepEqual({phase: again.phase, hashes: again.hashes}, {phase: 'verified', hashes: expected});
   assert.equal((await session.state()).saveClicks, 1, 'one Save click across the whole run');
 });
+
+// The Ego data mode through the page scripts: a theme committed in a widget repository replaces one layer's DATA. The
+// fields have defaults the theme lacks, which Done fills (on 2026-12-07 a 64-key theme became 78 keys), and one field with
+// no default, which nothing fills.
+import {planData, applyData} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {dataSource} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+const THEMED = {...OLD, fields: JSON.stringify({
+  title: {type: 'text', label: 'Title', value: 'Wheel'},
+  tint: {type: 'colorpicker', label: 'Tint', value: '#ffffff'},
+  speed: {type: 'slider', label: 'Speed', value: 1},
+  alwaysShow: {type: 'checkbox', label: 'Always show', value: true},
+  command: {type: 'text', label: 'Results command', value: ''},
+  note: {type: 'text', label: 'Note'}
+}, null, 2) + '\n'};
+const THEME = {title: 'Christmas', tint: '#c0392b'};
+const THEME_FILE = 'themes/christmas.json';
+let themeRepos = 0;
+/** A widget repository whose one commit holds THEMED's fields.json and the theme. */
+async function themeCommit() {
+  const repo = join(root, `theme-${themeRepos += 1}`);
+  await mkdir(join(repo, 'themes'), {recursive: true});
+  await writeFile(join(repo, 'fields.json'), THEMED.fields);
+  await writeFile(join(repo, THEME_FILE), JSON.stringify(THEME, null, 2) + '\n');
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args]).toString().trim();
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'theme');
+  return {repo, to: git('rev-parse', 'HEAD')};
+}
+const dataSpec = (to, reset = []) => ({mode: 'data', editor: EDITOR, layer: 'wheel', to, theme: THEME_FILE, reset});
+const IMAGE = {name: 'image', plain: true, ...OLD, fieldData: {}};
+
+test('Ego data mode puts a theme in one layer through the page scripts, saves once, and the reopened DATA is the theme and the defaults', {timeout: 120_000}, async (t) => {
+  // The default UI: the reload after Save drops any ?ui= (README, «Known pitfalls»). Every key outside the theme holds
+  // its default, so only the theme keys' values tell this DATA from the theme.
+  const session = await fixture(t, [widget('minimal'), widget('wheel', THEMED, {title: 'Wheel', tint: '#ffffff', speed: 1, alwaysShow: true}), IMAGE]);
+  if (!session) return;
+  const errors = [];
+  session.page.on('pageerror', (error) => errors.push(error.message));
+  const page = adapter(session.page);
+  const {repo, to} = await themeCommit();
+  const source = dataSource(repo, to, THEME_FILE);
+  const {data, summary} = await planData(page, dataSpec(to), source);
+  assert.deepEqual(data.layers.map(({layer, keys}) => ({layer, keys})), [{layer: 'minimal', keys: 1}, {layer: 'wheel', keys: 4}, {layer: 'image', keys: null}]);
+  assert.deepEqual({themeKeys: summary.themeKeys, fillable: summary.fillable, dropped: summary.dropped},
+    {themeKeys: 2, fillable: ['speed', 'alwaysShow', 'command', 'note'], dropped: []});
+  assert.equal((await session.state()).saveClicks, 0, 'the plan writes nothing');
+  const checkpoint = {phase: 'planned'};
+  const phases = [];
+  const result = await applyData(page, {editor: EDITOR, data}, checkpoint, (value) => phases.push(value.phase), source);
+  assert.equal(result.state, 'saved-and-reopened', JSON.stringify(errors));
+  assert.deepEqual(phases, ['save-intent', 'verified']);
+  assert.deepEqual(result.layers.map(({layer, same}) => ({layer, same})), [{layer: 'minimal', same: true}, {layer: 'wheel', same: true}, {layer: 'image', same: true}]);
+  const state = await session.state();
+  assert.deepEqual({saveClicks: state.saveClicks, decoyReads: state.decoyReads}, {saveClicks: 1, decoyReads: 0});
+  assert.deepEqual(state.widgets.map(({fieldData}) => fieldData), [
+    {speed: 3},
+    {title: 'Christmas', tint: '#c0392b', speed: 1, alwaysShow: true, command: ''},
+    {}
+  ], 'the theme with each missing default, and every other layer as it was');
+  const again = await applyData(page, {editor: EDITOR, data}, checkpoint, () => assert.fail('no second Save'), source);
+  assert.equal(again.state, 'already-applied');
+  assert.equal((await session.state()).saveClicks, 1);
+  // Chromium reports a sandboxed frame's navigator.serviceWorker read as a page error; it is not the data flow's.
+  assert.deepEqual(errors.filter((message) => !message.includes("'serviceWorker' property")), []);
+});
+
+test('Ego data mode stops before any Save on a key off its default, two editors in the Data panel, or a write that does not read back', {timeout: 120_000}, async (t) => {
+  // The React code editor; nothing here reaches the Save and its reload.
+  const before = {title: 'Wheel', tint: '#ffffff', speed: 1, alwaysShow: false, legacy: 'kept'};
+  const session = await fixture(t, [widget('minimal'), widget('wheel', THEMED, before)], {ui: 'react'});
+  if (!session) return;
+  const page = adapter(session.page);
+  const {repo, to} = await themeCommit();
+  await assert.rejects(planData(page, dataSpec(to), dataSource(repo, to, THEME_FILE)), /DATA_OUTSIDE_KEYS_NOT_DEFAULT/);
+  // The owner accepts that alwaysShow goes back to its default; the key outside FIELDS is named as dropped.
+  const source = dataSource(repo, to, THEME_FILE, ['alwaysShow']);
+  await session.page.evaluate(() => { window.__fixture.twinDataEditor = true; });
+  await assert.rejects(planData(page, dataSpec(to, ['alwaysShow']), source), /DATA_UNREADABLE/);
+  // The refusal leaves the first layer's code editor open, as a session would find it.
+  assert.deepEqual(await session.call('seEditor.done()'), {ok: true});
+  await session.page.evaluate(() => { window.__fixture.twinDataEditor = false; });
+  const {data, summary} = await planData(page, dataSpec(to, ['alwaysShow']), source);
+  assert.deepEqual({reset: summary.reset, dropped: summary.dropped}, {reset: ['alwaysShow'], dropped: ['legacy']});
+  // The Data tab's next write loses its last character.
+  await session.page.evaluate(() => { window.__fixture.mangle = 'fieldData'; });
+  await assert.rejects(applyData(page, {editor: EDITOR, data}, {phase: 'planned'}, () => assert.fail('no Save'), source), /DATA_WRITE_REFUSED/);
+  // The refused write left the old text in the open Data tab.
+  const reread = await session.call('seEditor.readData({})');
+  assert.equal(reread.hash, data.layers.find((entry) => entry.layer === 'wheel').hash);
+  const state = await session.state();
+  assert.deepEqual({saveClicks: state.saveClicks, decoyReads: state.decoyReads}, {saveClicks: 0, decoyReads: 0});
+  assert.deepEqual(state.widgets.map(({fieldData}) => fieldData), [{speed: 3}, before]);
+});

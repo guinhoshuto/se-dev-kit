@@ -293,6 +293,13 @@
       "to": "",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^data mode: the request"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  if (before.target.fieldsHash !== data.fieldsHash) throw new Error('DATA_FIELDS_NOT_AT_COMMIT');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a baseline or layer list that changed after the plan"
     }
   ]
 }
