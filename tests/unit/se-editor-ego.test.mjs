@@ -123,9 +123,11 @@ test('only a line with this run\'s mark is the answer, on either stream', () => 
 });
 
 // The field mode, against an in-memory editor: each layer's fields by label, what Save keeps, and what a reopened editor
-// shows. A label listed twice in a layer is ambiguous; `status` gives a label's measurement (whole unless said).
+// shows. A label listed twice in a layer is ambiguous; `status` gives a label's measurement (whole unless said), and
+// stays live, so a test may change it after the plan. `shows` is the form an input keeps for a value (a number field
+// shows 1500 as "1,500"); `setRefuses`, `saveRefuses` and `garbled` make setField, the Save button and readField fail.
 const FIELD_EDITOR = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
-function fieldEditor({fields, status = {}, saveKeeps = true}) {
+function fieldEditor({fields, status = {}, saveKeeps = true, shows = (value) => String(value), setRefuses = false, saveRefuses = false, garbled = false}) {
   const saved = structuredClone(fields);
   let shown = structuredClone(saved);
   const counts = {saveClicks: 0, reads: [], writes: 0, uses: 0};
@@ -140,13 +142,14 @@ function fieldEditor({fields, status = {}, saveKeeps = true}) {
     'seEditor.readField': (label, layer) => {
       counts.reads.push(label);
       const found = lookup(label, layer);
-      return found.ok ? {ok: true, layer, label, value: found.entry.value} : found;
+      return found.ok ? {ok: true, layer, label, value: garbled ? null : found.entry.value} : found;
     },
     'seEditor.setField': (label, value, layer) => {
       const found = lookup(label, layer);
       if (!found.ok) return found;
+      if (setRefuses) return {ok: false, error: 'input refused the value'};
       const old = found.entry.value;
-      found.entry.value = String(value); counts.writes += 1;
+      found.entry.value = shows(value); counts.writes += 1;
       return {ok: true, layer, label, old, value: found.entry.value};
     },
     'seEditor.labels': ([label]) => ({ok: true, panel: {overflow: false}, labels: [{text: label, status: status[label] || 'whole'}]}),
@@ -167,6 +170,7 @@ function fieldEditor({fields, status = {}, saveKeeps = true}) {
       if (body.includes('location.origin')) return FIELD_EDITOR;
       if (body.includes('createTreeWalker')) return {put: true, saved: true};
       if (body.includes('__seEditorSave')) {
+        if (saveRefuses) return {ok: false, error: 'no Save button'};
         counts.saveClicks += 1;
         if (saveKeeps) Object.assign(saved, structuredClone(shown));
         return {ok: true};
@@ -257,6 +261,59 @@ test('field mode: a reopened editor without the new value stops, with no second 
   const again = await runEgo({taskSpace: async () => ({page: () => page, finish: async () => {}})}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: planned.approval});
   assert.equal(again.error, 'SAVE_UNCERTAIN_RECONCILE_NO_RETRY', 'a save-intent checkpoint never clicks Save again');
   assert.equal(page.counts.saveClicks, 1);
+});
+
+test('field mode: a label cut between the plan and the apply stops with no write and no Save', async (t) => {
+  const status = {};
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), status});
+  const {planned, applied} = await fieldRun(t, page, fieldInput(), {tamper: () => { status.Items = 'cut'; }});
+  assert.equal(planned.state, 'planned');
+  assert.equal(applied.error, 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', JSON.stringify(applied));
+  assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0]);
+});
+
+test('field mode: a value the input refuses stops before Save', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), setRefuses: true});
+  const {applied, folder} = await fieldRun(t, page, fieldInput());
+  assert.equal(applied.error, 'FIELD_WRITE_REFUSED', JSON.stringify(applied));
+  assert.equal(page.counts.saveClicks, 0);
+  assert.equal(existsSync(join(folder, 'checkpoint.json')), false, 'no save intent is recorded');
+});
+
+test('field mode: a value the field shows in its own form (1500 as "1,500") is saved and read back', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: '20'}]), shows: (value) => Number(value).toLocaleString('en-US')});
+  const {applied, folder} = await fieldRun(t, page, fieldInput('1500'));
+  assert.equal(applied.state, 'saved-and-reopened', JSON.stringify(applied));
+  assert.equal(applied.reread, '1,500');
+  assert.equal(page.counts.saveClicks, 1);
+  assert.equal(JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')).phase, 'verified');
+});
+
+test('field mode: verify reads the field back and never clicks Save', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), saveKeeps: false});
+  const {applied, folder, planned} = await fieldRun(t, page, fieldInput());
+  assert.equal(applied.error, 'FIELD_NOT_SAVED_NO_RETRY');
+  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const verify = () => runEgo(runtime, {action: 'verify', input: join(folder, 'request.json'), folder, approve: planned.approval});
+  const phase = () => JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')).phase;
+  const missing = await verify();
+  assert.equal(missing.error, 'FIELD_NOT_SAVED_NO_RETRY', JSON.stringify(missing));
+  assert.equal(phase(), 'save-intent', 'a field without the value stays at its save intent');
+  page.saved()['Custom widget'][0].value = 'x, y';
+  const found = await verify();
+  assert.deepEqual([found.state, found.reread], ['verified-without-save', 'x, y'], JSON.stringify(found));
+  assert.equal(phase(), 'verified');
+  assert.equal(page.counts.saveClicks, 1, 'verify never clicks Save');
+});
+
+test('field mode: a missing Save button and an unreadable field stop without a Save', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), saveRefuses: true});
+  const {applied} = await fieldRun(t, page, fieldInput());
+  assert.equal(applied.error, 'SAVE_BUTTON_MISSING_OR_AMBIGUOUS', JSON.stringify(applied));
+  assert.equal(page.counts.saveClicks, 0);
+  const garbled = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), garbled: true});
+  assert.equal((await fieldRun(t, garbled, fieldInput())).planned.error, 'FIELD_MISSING_OR_AMBIGUOUS');
+  assert.deepEqual([garbled.counts.saveClicks, garbled.counts.writes], [0, 0]);
 });
 
 test('request() checks a field write by its mode; update and create still need repo, to and product', () => {

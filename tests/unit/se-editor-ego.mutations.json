@@ -104,6 +104,55 @@
       "to": "false",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^request\\(\\) checks a field write"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  const measured = await fieldLabel(page, field.label);\n",
+      "to": "  const measured = null;\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a label cut between the plan and the apply"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!written?.ok || typeof written.value !== 'string'",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a value the input refuses"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "(typeof checkpoint.shown === 'string' && read === checkpoint.shown)",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a value the field shows in its own form"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!holds(reread, envelope.field, checkpoint)",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: verify reads the field back"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "config.action === 'verify' ? await verifyField",
+      "to": "false ? await verifyField",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: verify reads the field back"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (receipt && !receipt.ok) throw new Error('SAVE_BUTTON_MISSING_OR_AMBIGUOUS');\n  const saved",
+      "to": "const saved",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a missing Save button"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (typeof read.value !== 'string') throw new Error('FIELD_MISSING_OR_AMBIGUOUS');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a missing Save button"
     }
   ]
 }
