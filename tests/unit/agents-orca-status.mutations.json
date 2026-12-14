@@ -2,8 +2,8 @@
   "mutations": [
     {
       "file": "AGENTS.md",
-      "from": ", then read the status back with `orca worktree current --json | jq -r .result.worktree.workspaceStatus`, which prints",
-      "to": ". `orca worktree current --json` prints",
+      "from": "Then read the status back with the same selector, `orca worktree show --worktree path:<worktree> --json | jq -r .result.worktree.workspaceStatus`, which prints",
+      "to": "`orca worktree show --worktree path:<worktree> --json` prints",
       "test": "tests/unit/agents-orca-status.test.mjs"
     },
     {
@@ -14,8 +14,8 @@
     },
     {
       "file": "AGENTS.md",
-      "from": "--workspace-status completed` (an Orca session",
-      "to": "--workspace-status in-review` (an Orca session",
+      "from": "--workspace-status completed` marks the Orca workspace done",
+      "to": "--workspace-status in-review` marks the Orca workspace done",
       "test": "tests/unit/agents-orca-status.test.mjs"
     },
     {
@@ -28,6 +28,30 @@
       "file": "AGENTS.md",
       "from": "when the command fails or prints anything but `completed`, it says the workspace could not be confirmed completed",
       "to": "when the command fails, it runs it again",
+      "test": "tests/unit/agents-orca-status.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "`orca worktree set --worktree path:<worktree> --workspace-status",
+      "to": "`orca worktree set --worktree current --workspace-status",
+      "test": "tests/unit/agents-orca-status.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "`orca worktree show --worktree path:<worktree> --json | jq",
+      "to": "`orca worktree show --worktree current --json | jq",
+      "test": "tests/unit/agents-orca-status.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "`orca worktree show --worktree path:<worktree> --json | jq",
+      "to": "`orca worktree show --worktree id:<worktree> --json | jq",
+      "test": "tests/unit/agents-orca-status.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "(#68). Then read the status back",
+      "to": "(#68). `orca worktree current --json` shows the worktree `current` resolves. Then read the status back",
       "test": "tests/unit/agents-orca-status.test.mjs"
     }
   ]
