@@ -11,7 +11,7 @@ The overlay behind a sold widget's StreamElements link, the product's overlay th
 | `se-editor-read.js` | in the editor tab, before the approval and after the reload | reads only: the layer names, each canvas widget's JS and CSS against the plan, the labels in the field panel |
 | `se-editor-update.js` | in the editor tab, after the approval | for each layer: opens its code editor and the HTML, CSS, JS, and Fields tabs, writes, clicks Done; and [one field's value](#write-one-fields-value), by its label |
 
-Every call evaluates to a JSON string. The scripts read no input's value (one of them is the overlay's link for OBS, with its key), but for `readField` and `setField`, which read only a field's own input; they never click Save, and never open the Data tab.
+Every call evaluates to a JSON string. The scripts read no input's value (one of them is the overlay's link for OBS, with its key), but for `readField` and `setField`, which read only a field's own input; they never click Save, and never open the Data tab, but for `readData` and `writeData`, which only the Ego [data mode](se-editor-ego.md#data) calls to replace a layer's DATA (a theme) and which return only key names, key counts and hashes.
 
 A new product's overlay is [created](#create-a-product-overlay) with the same page scripts, its old code being the default Custom widget's.
 
@@ -51,7 +51,7 @@ The layer panel's markup changes with StreamElements' builds, for every overlay 
 
 ## One approval for every widget
 
-Ask once, in one AskUserQuestion box: name the product note the link comes from, every layer that changes, the two commits, and the tabs that change, and say that DATA stays as it is and that one Save follows. Ask the owner, in the same box, to reload any tab of theirs open on this overlay: a tab opened before the Save keeps the old code, and a Save there undoes this one. Nothing in the editor changes before the answer.
+Ask once, in one AskUserQuestion box: name the product note the link comes from, every layer that changes, the two commits, and the tabs that change, and say that DATA stays as it is and that one Save follows (to replace a layer's DATA, a theme, use the Ego [data mode](se-editor-ego.md#data) instead). Ask the owner, in the same box, to reload any tab of theirs open on this overlay: a tab opened before the Save keeps the old code, and a Save there undoes this one. Nothing in the editor changes before the answer.
 
 ## Write every widget
 
@@ -78,7 +78,7 @@ Ask once, in one AskUserQuestion box: name the product note the link comes from,
 
 9. List the tabs (`tabs_context_mcp`), then close each tab this task opened, one at a time, and list the tabs again after each close: closing an editor tab through the extension has timed out and taken its tab group along. Close a tab outside the extension's tab group (the editor that New overlay opens) while the group still has another tab: closing a group's last tab removes the group, and the extension then no longer reaches a tab outside it (2026-11-30). No tab the task opened stays open: one that does not close is named in the report, by its title and editor link (never the OBS link), for the owner to close. The report says how many tabs the task opened and how many it closed.
 
-   Before closing an editor tab where nothing was to change (only `labels()`, `layers()`, `canvas()`, or `readField`), read its Undo button, `document.querySelector('[aria-label^="Undo"]').disabled`: `true` means the overlay holds no change; opening sections and selecting layers left it `true` on the test overlay on 2026-12-01. `false` means something changed: do not close the tab or Save, and report it.
+   Before closing an editor tab where nothing was to change (only `labels()`, `layers()`, `canvas()`, or `readField`), read its Undo button, `document.querySelector('[aria-label^="Undo"]').disabled`: `true` means the overlay holds no change; opening sections and selecting layers left it `true` on the test overlay on 2026-12-01. `false` means something changed: do not close the tab or Save, and report it. A Done enables Undo even when nothing changed (seen on 2026-12-07 after only opening a code editor and reading it), so after a Done, `false` does not prove a change: read Undo before the first Done.
 
 ## Write one field's value
 

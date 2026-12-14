@@ -65,8 +65,8 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "checkpoint.phase !== 'planned'",
-      "to": "false",
+      "from": "if (checkpoint.phase !== 'planned') throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');\n  if (current !== field.old)",
+      "to": "if (current !== field.old)",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^field mode: a reopened editor"
     },
@@ -153,6 +153,244 @@
       "to": "",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^field mode: a missing Save button"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "[read.themeDiffering, read.unknown, read.extraNotDefault]",
+      "to": "[read.themeDiffering, read.unknown]",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the reopened layers"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "[read.themeDiffering, read.unknown, read.extraNotDefault]",
+      "to": "[read.unknown, read.extraNotDefault]",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the reopened layers"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "read.extraNotDefault.filter((key) => !spec.reset.includes(key))",
+      "to": "read.extraNotDefault",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (read.fieldsHash !== source.fieldsHash) throw new Error('DATA_FIELDS_NOT_AT_COMMIT');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (before.layers.some((entry, index) => entry.hash !== data.layers[index].hash)) throw",
+      "to": "if (false) throw",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a baseline"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!sameList(before, data)) throw new Error('DATA_LAYERS_CHANGED');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a baseline"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!othersSame(written, data)) throw new Error('DATA_OTHER_LAYER_CHANGED');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the reopened layers"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!othersSame(after, data)) throw new Error('DATA_OTHER_LAYER_CHANGED_NO_RETRY');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a Save that is not kept"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!holdsTheme(after.target) || after.target.hash !== checkpoint.presave) throw new Error('DATA_NOT_SAVED_NO_RETRY');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a Save that is not kept"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (checkpoint.phase !== 'planned') throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');\n  if (!sameList",
+      "to": "if (!sameList",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a Save that is not kept"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (typeof checkpoint.presave === 'string' && state.target.hash !== checkpoint.presave) return false;",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a save intent whose Save was kept"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "(await call(page, 'seEditor.codeEditorOpen'))?.open === true",
+      "to": "true",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a code editor that opens late"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!error.includes('did not open the code editor')) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a code editor that opens late"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (attempt >= attempts) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');",
+      "to": "if (attempt >= 5) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a code editor that opens late"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (Object.keys(parsed).some((key) => !Object.hasOwn(fields, key))) throw new Error('DATA_THEME_KEY_NOT_IN_FIELDS');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the request"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (themeBytes.length > THEME_BYTES) throw new Error('DATA_THEME_INVALID');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the request"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "['', '.', '..']",
+      "to": "['']",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the request"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (reset.some((key) => !Object.hasOwn(fields, key) || Object.hasOwn(parsed, key))) throw new Error('INVALID_DATA_REQUEST');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the request"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "source.themeHash !== envelope.data?.themeHash",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the approval binds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (value?.mode === 'data') return dataRequest(value);",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the request"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  if (before.target.fieldsHash !== data.fieldsHash) throw new Error('DATA_FIELDS_NOT_AT_COMMIT');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a baseline or layer list that changed after the plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "{keys: outside}",
+      "to": "{}",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops on FIELDS not at the commit"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "...(Array.isArray(error.keys) ? {keys: error.keys} : {})",
+      "to": "...{}",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops on FIELDS not at the commit"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  checkpoint.phase = 'save-intent';\n  checkpoint.presave = written.target.hash;\n",
+      "to": "  checkpoint.presave = written.target.hash;\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a Save that is not kept"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": " || source.fieldsHash !== envelope.data?.fieldsHash",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the approval binds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!sameList(state, data)) throw new Error('DATA_LAYERS_CHANGED');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: verify stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!holdsTheme(state.target) || (typeof",
+      "to": "false || (typeof",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: verify stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "state.target.hash !== checkpoint.presave)) throw",
+      "to": "false)) throw",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: verify stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!othersSame(state, data)) throw new Error('DATA_OTHER_LAYER_CHANGED_NO_RETRY');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: verify stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "[read.themeDiffering, read.unknown, read.extraNotDefault]",
+      "to": "[read.themeDiffering, read.extraNotDefault]",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  if (holdsTheme(read)) throw new Error('DATA_ALREADY_HAS_THEME');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "  release(repo, to);\n  dataSource(repo, to, theme, reset);\n",
+      "to": "  dataSource(repo, to, theme, reset);\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the request"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "    if (mode === 'data') throw new Error('DATA_HAS_NO_NOTE');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: resume-note"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "    if (mode === 'field') throw new Error('FIELD_HAS_NO_NOTE');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: resume-note"
     }
   ]
 }
