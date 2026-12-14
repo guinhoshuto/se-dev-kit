@@ -391,6 +391,62 @@
       "to": "",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^data mode: resume-note"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (checkpoint.phase === 'save-intent') {\n    checkpoint.phase = 'verified';\n    checkpoint.reread = reread;",
+      "to": "if (true) {\n    checkpoint.phase = 'verified';\n    checkpoint.reread = reread;",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a field that already holds the value at apply"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const saved = await saveConfirmed(page, options);",
+      "to": "const saved = {put: true, saved: true};",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a Save never confirmed"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "NOTELESS.includes(readJSON(resolve(option('--input'))).mode)",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: a field plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "      if (field) {\n",
+      "to": "      if (false) {\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: a field plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "if (NOTELESS.includes(publication.request?.mode)) return",
+      "to": "if (false) return",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: a field plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "return browser('apply', folder, option('--approve'));",
+      "to": "return browser('apply', folder);",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: a field plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "    if (mode === 'field') throw new Error('FIELD_HAS_NO_NOTE');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: a field plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "(!field && (!option('--vault') || !option('--scope')))",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: an update plan"
     }
   ]
 }

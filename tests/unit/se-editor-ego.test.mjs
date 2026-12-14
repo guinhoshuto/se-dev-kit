@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
-import {digest, privateJSON, editorURL, validateUploads, openLayer} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
 function fixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'se-ego-contract-'));
@@ -125,9 +125,10 @@ test('only a line with this run\'s mark is the answer, on either stream', () => 
 // The field mode, against an in-memory editor: each layer's fields by label, what Save keeps, and what a reopened editor
 // shows. A label listed twice in a layer is ambiguous; `status` gives a label's measurement (whole unless said), and
 // stays live, so a test may change it after the plan. `shows` is the form an input keeps for a value (a number field
-// shows 1500 as "1,500"); `setRefuses`, `saveRefuses` and `garbled` make setField, the Save button and readField fail.
+// shows 1500 as "1,500"); `setRefuses`, `saveRefuses` and `garbled` make setField, the Save button and readField fail;
+// `unconfirmed` keeps the PUT status and "Saved!" from ever showing after a Save.
 const FIELD_EDITOR = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
-function fieldEditor({fields, status = {}, saveKeeps = true, shows = (value) => String(value), setRefuses = false, saveRefuses = false, garbled = false}) {
+function fieldEditor({fields, status = {}, saveKeeps = true, shows = (value) => String(value), setRefuses = false, saveRefuses = false, garbled = false, unconfirmed = false}) {
   const saved = structuredClone(fields);
   let shown = structuredClone(saved);
   const counts = {saveClicks: 0, reads: [], writes: 0, uses: 0};
@@ -168,7 +169,7 @@ function fieldEditor({fields, status = {}, saveKeeps = true, shows = (value) => 
       }
       const body = String(fn);
       if (body.includes('location.origin')) return FIELD_EDITOR;
-      if (body.includes('createTreeWalker')) return {put: true, saved: true};
+      if (body.includes('createTreeWalker')) return unconfirmed ? {put: false, saved: false} : {put: true, saved: true};
       if (body.includes('__seEditorSave')) {
         if (saveRefuses) return {ok: false, error: 'no Save button'};
         counts.saveClicks += 1;
@@ -651,4 +652,100 @@ test('data mode: a code editor that opens late counts as opened; only "did not o
   await assert.rejects(openLayer(missing, 'Nope', {retryMs: 0, attempts: 1}), /LAYER_MISSING_OR_AMBIGUOUS/);
   assert.deepEqual(await openLayer(missing, 'Image', {retryMs: 0}), {custom: false, attempts: 1});
   assert.equal(missing.counts.opens, 0);
+});
+
+test('field mode: a field that already holds the value at apply is reported applied, and a planned checkpoint is not verified', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}])});
+  // Someone wrote the value by hand between the plan and the apply: no Save happened through this plan.
+  const {applied, folder} = await fieldRun(t, page, fieldInput(), {tamper: () => { page.saved()['Custom widget'][0].value = 'x, y'; }});
+  assert.deepEqual([applied.state, applied.reread], ['already-applied', 'x, y'], JSON.stringify(applied));
+  assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0]);
+  assert.equal(checkpointAt(join(folder, 'checkpoint.json')).phase, 'planned', 'only a save intent becomes verified');
+});
+
+test('field mode: a Save never confirmed stops at its save intent, and a later apply never clicks Save again', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), saveKeeps: false, unconfirmed: true});
+  const folder = mkdtempSync(join(tmpdir(), 'se-ego-field-'));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  privateJSON(join(folder, 'request.json'), fieldInput());
+  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const config = {input: join(folder, 'request.json'), folder};
+  const planned = await runEgo(runtime, {...config, action: 'plan'});
+  assert.equal(planned.state, 'planned', JSON.stringify(planned));
+  const envelope = JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8'));
+  const checkpointFile = join(folder, 'checkpoint.json');
+  await page.goto(FIELD_EDITOR);
+  await assert.rejects(applyField(page, envelope, checkpointAt(checkpointFile), (value) => privateJSON(checkpointFile, value), {confirmMs: 0, intervalMs: 0}),
+    /SAVE_NOT_CONFIRMED_NO_RETRY/);
+  assert.equal(page.counts.saveClicks, 1);
+  assert.equal(checkpointAt(checkpointFile).phase, 'save-intent', 'an unconfirmed Save stays at its save intent');
+  const again = await runEgo(runtime, {...config, action: 'apply', approve: planned.approval});
+  assert.equal(again.error, 'SAVE_UNCERTAIN_RECONCILE_NO_RETRY', JSON.stringify(again));
+  assert.equal(page.counts.saveClicks, 1, 'a later apply never clicks Save again');
+  assert.equal(checkpointAt(checkpointFile).phase, 'save-intent');
+  // The Save landed after all: the next apply reads it back and settles the save intent, still with no Save.
+  page.saved()['Custom widget'][0].value = 'x, y';
+  const landed = await runEgo(runtime, {...config, action: 'apply', approve: planned.approval});
+  assert.equal(landed.state, 'already-applied', JSON.stringify(landed));
+  assert.equal(page.counts.saveClicks, 1);
+  assert.equal(checkpointAt(checkpointFile).phase, 'verified');
+});
+
+// The publication entry point as the reference gives it for a field write, with a fake ego-browser on PATH that runs the
+// Ego script against the in-memory field editor above (rebuilt from its source in that process).
+const publishEntry = fileURLToPath(new URL('../../skills/se-widget-studio/scripts/se-editor-publish.mjs', import.meta.url));
+function fieldEgo(t) {
+  const folder = mkdtempSync(join(tmpdir(), 'se-ego-publish-'));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const bin = join(folder, 'bin'); mkdirSync(bin);
+  const runner = join(folder, 'fake-ego.mjs');
+  writeFileSync(runner, `import assert from 'node:assert/strict';
+import {readFileSync, writeFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+const FIELD_EDITOR = ${JSON.stringify(FIELD_EDITOR)};
+${fieldEditor.toString()}
+const page = fieldEditor({fields: {'Custom widget': [{label: 'Items', value: 'a, b'}]}});
+globalThis.taskSpace = async () => ({page: () => page, finish: async () => {}});
+const script = ${JSON.stringify(join(folder, 'script.mjs'))};
+writeFileSync(script, readFileSync(0, 'utf8'));
+await import(pathToFileURL(script).href);
+`);
+  writeFileSync(join(bin, 'ego-browser'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(runner)}\n`);
+  chmodSync(join(bin, 'ego-browser'), 0o755);
+  const env = {...process.env, PATH: bin + ':' + process.env.PATH};
+  const publish = (...args) => {
+    const run = spawnSync(process.execPath, [publishEntry, ...args], {encoding: 'utf8', env});
+    return {status: run.status, printed: JSON.parse(run.stdout.trim())};
+  };
+  return {folder, publish};
+}
+
+test('publish: a field plan needs no --vault or --scope, apply hands the approval to Ego, resume-note refuses it', (t) => {
+  const {folder, publish} = fieldEgo(t);
+  const input = join(folder, 'request.json'); privateJSON(input, fieldInput());
+  const out = join(folder, 'field');
+  const planned = publish('plan', '--input', input, '--out', out);
+  assert.deepEqual([planned.status, planned.printed.state, planned.printed.mode, planned.printed.old], [0, 'planned', 'field', 'a, b'], JSON.stringify(planned));
+  assert.ok(!existsSync(join(out, 'note-plan.json')), 'a field plan writes no note plan');
+  const refused = publish('apply', '--out', out, '--approve', 'b'.repeat(64));
+  assert.deepEqual([refused.status, refused.printed.error], [1, 'PLAN_APPROVAL_HASH_MISMATCH'], 'the Ego process checks the approval');
+  const applied = publish('apply', '--out', out, '--approve', planned.printed.approval);
+  assert.deepEqual([applied.status, applied.printed.state, applied.printed.reread], [0, 'saved-and-reopened', 'x, y'], JSON.stringify(applied));
+  assert.equal(JSON.parse(readFileSync(join(out, 'checkpoint.json'), 'utf8')).phase, 'verified');
+  const note = publish('resume-note', '--out', out, '--approve', planned.printed.approval);
+  assert.deepEqual([note.status, note.printed], [1, {ok: false, state: 'stopped', error: 'FIELD_HAS_NO_NOTE'}]);
+  assert.ok(!existsSync(join(out, 'publication.lock')), 'the lock is released');
+});
+
+test('publish: an update plan without --vault or --scope still stops with the usage error', (t) => {
+  const {folder, publish} = fieldEgo(t);
+  const input = join(folder, 'request.json');
+  privateJSON(input, {mode: 'update', product: 'Fixture', repo: folder, from: 'a'.repeat(40), to: 'b'.repeat(40), editor: FIELD_EDITOR, layers: ['Custom widget']});
+  const usage = {ok: false, state: 'stopped', error: 'USAGE_PLAN_INPUT_VAULT_SCOPE_OUT_OR_APPLY_APPROVE_WRITER'};
+  for (const extra of [[], ['--scope', 'Products'], ['--vault', folder]]) {
+    const out = join(folder, `update-${extra.length ? extra[0].slice(2) : 'none'}`);
+    const run = publish('plan', '--input', input, '--out', out, ...extra);
+    assert.deepEqual([run.status, run.printed], [1, usage], extra.join(' '));
+    assert.ok(!existsSync(out), 'nothing is created before the usage check');
+  }
 });

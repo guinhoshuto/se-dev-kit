@@ -87,11 +87,6 @@ export async function ready(page, names, {readyMs = 30_000, intervalMs = 200} = 
     await sleep(intervalMs);
   }
 }
-/**
- * Each plan label measured shown whole. Before Save (`toggle`), a label in a closed group is measured with its group
- * opened by its control and closed again. After Save nothing is toggled (a group's state is saved with the overlay):
- * a label in a closed group passes only when `before` measured the same layer's label whole.
- */
 // A label in a closed group, measured with its group opened by its control and closed again: whole, or it throws.
 async function measuredInGroup(page, text) {
   const shown = await call(page, 'seEditor.measureInGroup', text);
@@ -101,6 +96,11 @@ async function measuredInGroup(page, text) {
   if (!shown.ok || shown.status !== 'whole') throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
   return {text, status: shown.status, width: shown.width, room: shown.room, group: 'restored'};
 }
+/**
+ * Each plan label measured shown whole. Before Save (`toggle`), a label in a closed group is measured with its group
+ * opened by its control and closed again. After Save nothing is toggled (a group's state is saved with the overlay):
+ * a label in a closed group passes only when `before` measured the same layer's label whole.
+ */
 export async function labels(page, names, {toggle = true, before} = {}) {
   const results = {};
   for (const name of names) {
