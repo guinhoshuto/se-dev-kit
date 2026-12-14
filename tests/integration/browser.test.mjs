@@ -10,6 +10,7 @@ import {loadProject} from "../../dist/config/load.js";
 import {captureHostDispatch, captureHostUpdateFields, frameEvents, openScene} from "../../dist/scenarios/runner.js";
 import {createDefaultScene} from "../../dist/scenarios/state.js";
 import {startStudioServer} from "../../dist/server/server.js";
+import {underLoad} from "../unit/load.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
 
@@ -27,7 +28,35 @@ async function within(promise, label, timeoutMs = 10_000) {
   }
 }
 
-test("the example dispatches onWidgetLoad and a synthetic message through the isolated runtime", {timeout: 120_000}, async (t) => {
+// Issue #80: the fixed 5 s this file gave Chrome to close missed on a loaded machine although the dispatch it checks
+// passed: the first gate of #69 on 2026-12-13, at load 18.9 on 8 cores, and on 2026-11-20 at 79.7. `integration` waits
+// for the machine check before it starts, not while it runs. The Studio server's start and close, the context's close
+// and the browser's close take their deadlines from here, each stretched by the load per core (`at` simulates one, as
+// tests/unit/load.test.mjs does); the test's own timeout grows with them, read when this file loads, and covers them
+// with the launch's and the scene's fixed deadlines.
+const LAUNCH_MS = 10_000;
+const OPEN_MS = 12_000;
+const dispatchDeadlines = at => ({
+  timeout: underLoad(120_000, at),
+  serverStart: underLoad(5_000, at),
+  contextClose: underLoad(5_000, at),
+  browserClose: underLoad(5_000, at),
+  serverClose: underLoad(5_000, at)
+});
+
+test("the dispatch test's start and close deadlines grow with the load and fit in its timeout: 3x at 24 on 8 cores, 25x at 200", () => {
+  const idle = dispatchDeadlines({load: 0, cores: 8});
+  for (const [load, times] of [[24, 3], [200, 25]]) {
+    const deadlines = dispatchDeadlines({load, cores: 8});
+    for (const [name, ms] of Object.entries(idle)) assert.equal(deadlines[name], ms * times, `${name} at load ${load}`);
+    const {timeout, ...waits} = deadlines;
+    const waited = Object.values(waits).reduce((sum, ms) => sum + ms, 0) + LAUNCH_MS + OPEN_MS;
+    assert.ok(waited < timeout, `the test's timeout (${timeout} ms) covers its waits (${waited} ms) at load ${load}`);
+  }
+});
+
+test("the example dispatches onWidgetLoad and a synthetic message through the isolated runtime", {timeout: dispatchDeadlines().timeout}, async (t) => {
+  const {serverStart, contextClose, browserClose, serverClose} = dispatchDeadlines();
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -43,11 +72,11 @@ test("the example dispatches onWidgetLoad and a synthetic message through the is
   let opened;
   const diagnostics = [];
   try {
-    server = await within(startStudioServer(project, {port: 0, watch: false}), "starting the Studio server", 5_000);
+    server = await within(startStudioServer(project, {port: 0, watch: false}), "starting the Studio server", serverStart);
     ({browser} = await within(
       launchStudioBrowser({browserPath: detection.executablePath}),
       "launching the detected browser",
-      10_000
+      LAUNCH_MS
     ));
     const createContext = browser.newContext.bind(browser);
     browser.newContext = async (...arguments_) => {
@@ -63,7 +92,7 @@ test("the example dispatches onWidgetLoad and a synthetic message through the is
       return context;
     };
     try {
-      opened = await within(openScene(project, server, browser, scene), "opening the example scene", 12_000);
+      opened = await within(openScene(project, server, browser, scene), "opening the example scene", OPEN_MS);
     } catch (error) {
       throw new Error(`${error.message}\nBrowser diagnostics:\n${diagnostics.join("\n") || "(none)"}`, {cause: error});
     }
@@ -117,9 +146,9 @@ test("the example dispatches onWidgetLoad and a synthetic message through the is
     assert.deepEqual(runtimeErrors, []);
     assert.deepEqual(opened.issues.errors, []);
   } finally {
-    if (opened) await within(opened.context.close(), "closing the browser context", 5_000);
-    if (browser) await within(browser.close(), "closing the browser", 5_000);
-    if (server) await within(server.close(), "closing the Studio server", 5_000);
+    if (opened) await within(opened.context.close(), "closing the browser context", contextClose);
+    if (browser) await within(browser.close(), "closing the browser", browserClose);
+    if (server) await within(server.close(), "closing the Studio server", serverClose);
   }
 });
 
