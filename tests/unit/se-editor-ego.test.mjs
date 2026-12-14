@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
-import {digest, privateJSON, editorURL, validateUploads} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {digest, privateJSON, editorURL, validateUploads, openLayer} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
 function fixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'se-ego-contract-'));
@@ -327,4 +327,279 @@ test('request() checks a field write by its mode; update and create still need r
   assert.throws(() => request({...fieldInput(), editor: undefined}), /INVALID_EDITOR_URL/);
   assert.throws(() => request({...fieldInput(), editor: FIELD_EDITOR + '?key=1'}), /INVALID_EDITOR_URL/);
   for (const mode of ['update', 'create']) assert.throws(() => request({...fieldInput(), mode}), /INVALID_REQUEST/, mode);
+});
+
+// The data mode: a layer's DATA swapped for a theme read from a widget repository at a commit on its origin.
+const DATA_FIELDS = {title: {type: 'text', value: 'Wheel'}, color: {type: 'colorpicker', value: '#ffffff'},
+  alwaysShow: {type: 'checkbox', value: true}, size: {type: 'number', value: 10}, note: {type: 'text'}};
+const THEME = {title: 'Xmas', color: '#ff0000'};
+const THEME_PATH = 'themes/christmas.json';
+function dataRepo(t, {fields = DATA_FIELDS, theme = THEME, themeText} = {}) {
+  const folder = mkdtempSync(join(tmpdir(), 'se-ego-data-'));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const git = (...args) => execFileSync('git', ['-C', folder, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args], {encoding: 'utf8'}).trim();
+  git('init', '-q'); mkdirSync(join(folder, 'themes'));
+  writeFileSync(join(folder, 'fields.json'), JSON.stringify(fields, null, 2));
+  writeFileSync(join(folder, THEME_PATH), themeText ?? JSON.stringify(theme, null, 2) + '\n');
+  git('add', '.'); git('commit', '-qm', 'fixture');
+  const to = git('rev-parse', 'HEAD'); git('update-ref', 'refs/remotes/origin/main', to);
+  return {folder, to, git, fieldsText: JSON.stringify(fields, null, 2)};
+}
+const short16 = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const parsedOr = (text) => { try { return JSON.parse(text); } catch { return null; } };
+/**
+ * An in-memory editor for the data mode. Each layer has a DATA text, the FIELDS text its Fields tab shows, and the FIELDS
+ * whose defaults Done fills into every key the DATA lacks, as the real editor does. Knobs: `late` opens that answer
+ * "did not open" while the dialog opens anyway, `never` opens that never open, `writeRefused`, `doneSets` (keys a Done
+ * after the write sets), `otherOnDone` (a Done after the write also changes another layer), `saveKeeps`, `saveChanges`.
+ */
+function dataEditor({layers, late = 0, never = false, writeRefused = false, doneSets = null, otherOnDone = null, saveKeeps = true, saveChanges = null}) {
+  const saved = Object.fromEntries(layers.map((layer) => [layer.name, {...layer, data: typeof layer.data === 'string' ? layer.data : JSON.stringify(layer.data)}]));
+  let shown = structuredClone(saved);
+  let open = null, wrote = false, lateLeft = late;
+  const counts = {saveClicks: 0, opens: 0, openCalls: 0, writes: 0, dones: 0};
+  const failOpen = (name) => ({ok: false, error: `Open Editor did not open the code editor of "${name}".`});
+  const methods = {
+    seEditorLoad: () => ({ok: true}),
+    'seEditor.ready': () => ({ok: true, hidden: false, rows: 1, missing: [], save: 1}),
+    'seEditor.layers': () => ({ok: true, layers: Object.keys(shown)}),
+    'seEditor.codeEditorOpen': () => ({ok: true, open: open !== null}),
+    'seEditor.open': (name) => {
+      counts.openCalls += 1;
+      if (open !== null) return {ok: false, error: 'A code editor is already open: close it with seEditor.done() first.'};
+      const layer = shown[name];
+      if (!layer) return {ok: false, error: `No layer is named "${name}".`};
+      if (layer.custom === false) return {ok: false, error: `"${name}" shows no Open Editor button: it may not be a custom widget.`};
+      counts.opens += 1;
+      if (never) return failOpen(name);
+      open = name;
+      if (lateLeft > 0) { lateLeft -= 1; return failOpen(name); }
+      return {ok: true};
+    },
+    'seEditor.readData': (spec) => {
+      const layer = shown[open];
+      const data = parsedOr(layer.data);
+      const json = Boolean(data) && typeof data === 'object' && !Array.isArray(data);
+      const result = {ok: true, json, keys: json ? Object.keys(data).length : null, hash: short16(layer.data)};
+      if (!spec?.theme) return result;
+      result.fieldsHash = tabHash('fields', layer.fieldsText);
+      if (!json) return result;
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const extra = Object.keys(data).filter((key) => !(key in spec.theme));
+      return {...result, themeDiffering: Object.keys(spec.theme).filter((key) => !(key in data) || !same(data[key], spec.theme[key])),
+        extra, unknown: extra.filter((key) => !(key in spec.fields)),
+        extraNotDefault: extra.filter((key) => key in spec.fields && !(spec.fields[key].has && same(data[key], spec.fields[key].value)))};
+    },
+    'seEditor.writeData': (text) => {
+      if (writeRefused) return {ok: false, error: 'The DATA did not read back as written.'};
+      shown[open].data = text; counts.writes += 1; wrote = true;
+      return {ok: true, length: text.length, hash: short16(text)};
+    },
+    'seEditor.done': () => {
+      const layer = shown[open];
+      const data = parsedOr(layer.data);
+      if (data && typeof data === 'object') {
+        const missing = Object.keys(layer.fields).filter((key) => !(key in data) && 'value' in layer.fields[key]);
+        for (const key of missing) data[key] = layer.fields[key].value;
+        if (wrote && doneSets) Object.assign(data, doneSets);
+        if (missing.length || (wrote && doneSets)) layer.data = JSON.stringify(data);
+      }
+      if (wrote && otherOnDone) shown[otherOnDone].data = JSON.stringify({...parsedOr(shown[otherOnDone].data), touched: true});
+      counts.dones += 1; open = null;
+      return {ok: true};
+    }
+  };
+  return {
+    counts,
+    saved: () => saved,
+    data: (name) => parsedOr(saved[name].data),
+    goto: async (url) => { assert.equal(url, FIELD_EDITOR); shown = structuredClone(saved); open = null; wrote = false; },
+    setInputFiles: async () => {},
+    evaluate: async (fn, argument) => {
+      if (typeof fn === 'string') return JSON.stringify({ok: true});
+      if (argument?.method) {
+        const args = argument.args ?? (argument.argument === undefined ? [] : [argument.argument]);
+        return JSON.stringify(methods[argument.method](...args));
+      }
+      const body = String(fn);
+      if (body.includes('location.origin')) return FIELD_EDITOR;
+      if (body.includes('createTreeWalker')) return {put: true, saved: false};
+      if (body.includes('__seEditorSave')) {
+        counts.saveClicks += 1;
+        if (saveKeeps) for (const name of Object.keys(shown)) saved[name] = structuredClone(shown[name]);
+        if (saveChanges) saveChanges(saved);
+        return {ok: true};
+      }
+      throw new Error('unexpected evaluate');
+    }
+  };
+}
+// The wheel layer (custom), another custom layer, and an image layer with no code editor.
+function wheelLayers(repo, {data = {title: 'Plain', color: '#ffffff', alwaysShow: true, size: 10}, fieldsText = repo.fieldsText} = {}) {
+  return [
+    {name: 'Wheel', data, fields: DATA_FIELDS, fieldsText},
+    {name: 'Other', data: {a: 1}, fields: {a: {type: 'number', value: 1}}, fieldsText: '{"a":{"type":"number","value":1}}'},
+    {name: 'Image', custom: false, data: '', fields: {}, fieldsText: '{}'}
+  ];
+}
+const dataInput = (repo, extra = {}) => ({mode: 'data', editor: FIELD_EDITOR, layer: 'Wheel', repo: repo.folder, to: repo.to, theme: THEME_PATH, reset: [], ...extra});
+const checkpointOf = (folder) => JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8'));
+const again = (page, folder, approve, action = 'apply') => runEgo({taskSpace: async () => ({page: () => page, finish: async () => {}})},
+  {action, input: join(folder, 'request.json'), folder, approve});
+
+test('data mode plans, swaps one layer\'s DATA for the theme with one Save, and no DATA value leaves the page', async (t) => {
+  const repo = dataRepo(t);
+  const page = dataEditor({layers: wheelLayers(repo), late: 1});
+  const {planned, applied, folder} = await fieldRun(t, page, dataInput(repo));
+  assert.deepEqual({...planned, plan: undefined, approval: undefined, layers: undefined}, {ok: true, state: 'planned', plan: undefined, approval: undefined, layers: undefined,
+    mode: 'data', editor: FIELD_EDITOR, layer: 'Wheel', theme: THEME_PATH, to: repo.to, themeKeys: 2, fillable: ['alwaysShow', 'size', 'note'], reset: [], dropped: [], saveCount: 1});
+  assert.deepEqual(planned.layers.map((entry) => [entry.layer, entry.keys]), [['Wheel', 4], ['Other', 1], ['Image', null]]);
+  assert.equal(applied.state, 'saved-and-reopened', JSON.stringify(applied));
+  assert.equal(page.counts.saveClicks, 1);
+  assert.deepEqual(page.data('Wheel'), {title: 'Xmas', color: '#ff0000', alwaysShow: true, size: 10}, 'the theme, and every key outside it at its default');
+  assert.deepEqual(page.data('Other'), {a: 1});
+  assert.deepEqual(applied.layers.map((entry) => [entry.layer, entry.same]), [['Wheel', true], ['Other', true], ['Image', true]]);
+  for (const text of [JSON.stringify(planned), JSON.stringify(applied), readFileSync(join(folder, 'plan.json'), 'utf8'), readFileSync(join(folder, 'checkpoint.json'), 'utf8')]) {
+    assert.ok(!text.includes('Plain') && !text.includes('Xmas'), 'no DATA or theme value in the plan, the answers or the checkpoint');
+  }
+  assert.equal(checkpointOf(folder).phase, 'verified');
+  const second = await again(page, folder, planned.approval);
+  assert.equal(second.state, 'already-applied', JSON.stringify(second));
+  assert.equal(page.counts.saveClicks, 1, 'a second apply finds the theme and does not Save');
+  assert.equal((await again(page, folder, planned.approval, 'verify')).state, 'verified-without-save');
+});
+
+test('data mode: the approval binds the plan, and the theme and FIELDS are read again at the commit', async (t) => {
+  const repo = dataRepo(t);
+  const page = dataEditor({layers: wheelLayers(repo)});
+  const {applied} = await fieldRun(t, page, dataInput(repo), {tamper: (envelope) => { envelope.data.layers[1].hash = '0'.repeat(16); }});
+  assert.equal(applied.error, 'PLAN_APPROVAL_HASH_MISMATCH');
+  const other = dataEditor({layers: wheelLayers(repo)});
+  const {planned, folder} = await fieldRun(t, other, dataInput(repo), {tamper: () => {}});
+  const envelope = JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8'));
+  envelope.data.themeHash = 'f'.repeat(64); privateJSON(join(folder, 'plan.json'), envelope);
+  const changed = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)});
+  assert.equal(changed.error, 'DATA_THEME_CHANGED');
+  assert.ok(planned.ok);
+  assert.deepEqual([page.counts.saveClicks, other.counts.saveClicks, page.counts.writes, other.counts.writes], [0, 1, 0, 1]);
+});
+
+test('data mode: the request reads a bounded JSON theme whose keys are FIELDS keys, at a commit on origin', (t) => {
+  const repo = dataRepo(t);
+  writeFileSync(join(repo.folder, THEME_PATH), JSON.stringify({title: 'Work tree only', bogus: 1}));
+  assert.equal(request(dataInput(repo)).theme, THEME_PATH, 'the work tree is never read');
+  for (const theme of ['../christmas.json', '/themes/christmas.json', 'themes/./christmas.json', 'themes//christmas.json', 'themes/christmas.txt', 5]) {
+    assert.throws(() => request(dataInput(repo, {theme})), /INVALID_DATA_REQUEST/, String(theme));
+  }
+  for (const reset of [['size', 'size'], ['title'], ['missing'], [1], 'size']) {
+    assert.throws(() => request(dataInput(repo, {reset})), /INVALID_DATA_REQUEST/, JSON.stringify(reset));
+  }
+  assert.deepEqual(request(dataInput(repo, {reset: ['size']})).reset, ['size']);
+  assert.throws(() => request(dataInput(repo, {theme: 'themes/missing.json'})), /DATA_THEME_INVALID/);
+  assert.throws(() => request(dataInput(dataRepo(t, {theme: [1]}))), /DATA_THEME_INVALID/);
+  assert.throws(() => request(dataInput(dataRepo(t, {themeText: JSON.stringify({title: 'x'.repeat(256 * 1024)})}))), /DATA_THEME_INVALID/);
+  assert.throws(() => request(dataInput(dataRepo(t, {theme: {title: 'x', bogus: 1}}))), /DATA_THEME_KEY_NOT_IN_FIELDS/);
+  assert.throws(() => request(dataInput(repo, {editor: FIELD_EDITOR + '?x=1'})), /INVALID_EDITOR_URL/);
+  repo.git('update-ref', '-d', 'refs/remotes/origin/main');
+  assert.throws(() => request(dataInput(repo)), /RELEASE_NOT_ON_FETCHED_ORIGIN/);
+});
+
+test('data mode: the plan stops on FIELDS not at the commit, a non-JSON DATA, the theme already there, or a key it would reset', async (t) => {
+  const repo = dataRepo(t);
+  const cases = [
+    [{fieldsText: JSON.stringify({...DATA_FIELDS, extra: {type: 'text'}})}, 'DATA_FIELDS_NOT_AT_COMMIT'],
+    [{data: 'not json'}, 'DATA_NOT_JSON'],
+    [{data: {title: 'Xmas', color: '#ff0000', alwaysShow: true, size: 10}}, 'DATA_ALREADY_HAS_THEME'],
+    [{data: {title: 'Plain', alwaysShow: false}}, 'DATA_OUTSIDE_KEYS_NOT_DEFAULT'],
+    [{data: {title: 'Plain', note: 'any'}}, 'DATA_OUTSIDE_KEYS_NOT_DEFAULT']
+  ];
+  for (const [layer, error] of cases) {
+    const page = dataEditor({layers: wheelLayers(repo, layer)});
+    assert.equal((await fieldRun(t, page, dataInput(repo))).planned.error, error, error);
+    assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0], error);
+  }
+  const page = dataEditor({layers: wheelLayers(repo, {data: {title: 'Plain', alwaysShow: false, junk: 1}})});
+  const {planned, applied} = await fieldRun(t, page, dataInput(repo, {reset: ['alwaysShow']}));
+  assert.deepEqual([planned.reset, planned.dropped], [['alwaysShow'], ['junk']]);
+  assert.equal(applied.state, 'saved-and-reopened', JSON.stringify(applied));
+  assert.equal(page.data('Wheel').alwaysShow, true, 'a key listed in reset goes back to its default');
+});
+
+test('data mode: a baseline or layer list that changed after the plan, or a refused write, stops with no Save', async (t) => {
+  const repo = dataRepo(t);
+  const changes = [
+    [(page) => { page.saved().Other.data = '{"a":2}'; }, 'DATA_BASELINE_CHANGED'],
+    [(page) => { page.saved().Wheel.data = '{"title":"Edited"}'; }, 'DATA_BASELINE_CHANGED'],
+    [(page) => { page.saved().Added = {...page.saved().Other}; }, 'DATA_LAYERS_CHANGED']
+  ];
+  for (const [change, error] of changes) {
+    const page = dataEditor({layers: wheelLayers(repo)});
+    assert.equal((await fieldRun(t, page, dataInput(repo), {tamper: () => change(page)})).applied.error, error);
+    assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0], error);
+  }
+  const page = dataEditor({layers: wheelLayers(repo), writeRefused: true});
+  assert.equal((await fieldRun(t, page, dataInput(repo))).applied.error, 'DATA_WRITE_REFUSED');
+  assert.equal(page.counts.saveClicks, 0);
+});
+
+test('data mode: the reopened layers are checked before Save, and a Done that changes them stops it', async (t) => {
+  const repo = dataRepo(t);
+  const cases = [
+    [{doneSets: {title: 'Other title'}}, 'DATA_PRESAVE_MISMATCH'],
+    [{doneSets: {size: 99}}, 'DATA_PRESAVE_MISMATCH'],
+    [{otherOnDone: 'Other'}, 'DATA_OTHER_LAYER_CHANGED']
+  ];
+  for (const [knobs, error] of cases) {
+    const page = dataEditor({layers: wheelLayers(repo), ...knobs});
+    const {applied, folder} = await fieldRun(t, page, dataInput(repo));
+    assert.equal(applied.error, error, JSON.stringify(knobs));
+    assert.deepEqual([page.counts.saveClicks, page.counts.writes, existsSync(join(folder, 'checkpoint.json'))], [0, 1, false], error);
+  }
+});
+
+test('data mode: a Save that is not kept, or that changes another layer, stops with no second Save', async (t) => {
+  const repo = dataRepo(t);
+  const page = dataEditor({layers: wheelLayers(repo), saveKeeps: false});
+  const {applied, folder, planned} = await fieldRun(t, page, dataInput(repo));
+  assert.equal(applied.error, 'DATA_NOT_SAVED_NO_RETRY', JSON.stringify(applied));
+  assert.equal(checkpointOf(folder).phase, 'save-intent');
+  assert.equal((await again(page, folder, planned.approval)).error, 'SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
+  assert.equal((await again(page, folder, planned.approval, 'verify')).error, 'DATA_NOT_SAVED_NO_RETRY');
+  assert.deepEqual([page.counts.saveClicks, page.counts.writes], [1, 1], 'resuming past the save intent only reads');
+  const touched = dataEditor({layers: wheelLayers(repo), saveChanges: (saved) => { saved.Other.data = '{"a":3}'; }});
+  assert.equal((await fieldRun(t, touched, dataInput(repo))).applied.error, 'DATA_OTHER_LAYER_CHANGED_NO_RETRY');
+  assert.equal(touched.counts.saveClicks, 1);
+});
+
+test('data mode: a save intent whose Save was kept resumes by reading only', async (t) => {
+  const repo = dataRepo(t);
+  const page = dataEditor({layers: wheelLayers(repo)});
+  const {folder, planned} = await fieldRun(t, page, dataInput(repo));
+  const presave = checkpointOf(folder).presave;
+  privateJSON(join(folder, 'checkpoint.json'), {phase: 'save-intent', presave});
+  const resumed = await again(page, folder, planned.approval);
+  assert.equal(resumed.state, 'already-applied', JSON.stringify(resumed));
+  assert.deepEqual([page.counts.saveClicks, checkpointOf(folder).phase], [1, 'verified']);
+  privateJSON(join(folder, 'checkpoint.json'), {phase: 'save-intent', presave: '0'.repeat(16)});
+  assert.equal((await again(page, folder, planned.approval)).error, 'SAVE_UNCERTAIN_RECONCILE_NO_RETRY', 'the hash read before Save must come back');
+  assert.equal(page.counts.saveClicks, 1);
+});
+
+test('data mode: a code editor that opens late counts as opened; only "did not open" is asked again, three times at most', async (t) => {
+  const repo = dataRepo(t);
+  const late = dataEditor({layers: wheelLayers(repo), late: 1});
+  await late.goto(FIELD_EDITOR);
+  assert.deepEqual(await openLayer(late, 'Wheel', {retryMs: 0}), {custom: true, attempts: 1});
+  assert.equal(late.counts.opens, 1, 'Open Editor is clicked once');
+  const never = dataEditor({layers: wheelLayers(repo), never: true});
+  await never.goto(FIELD_EDITOR);
+  await assert.rejects(openLayer(never, 'Wheel', {retryMs: 0}), /LAYER_MISSING_OR_AMBIGUOUS/);
+  assert.equal(never.counts.opens, 3);
+  const missing = dataEditor({layers: wheelLayers(repo)});
+  await missing.goto(FIELD_EDITOR);
+  await assert.rejects(openLayer(missing, 'Nope', {retryMs: 0}), /LAYER_MISSING_OR_AMBIGUOUS/);
+  assert.equal(missing.counts.openCalls, 1, 'a missing layer is not asked for again');
+  await assert.rejects(openLayer(missing, 'Nope', {retryMs: 0, attempts: 1}), /LAYER_MISSING_OR_AMBIGUOUS/);
+  assert.deepEqual(await openLayer(missing, 'Image', {retryMs: 0}), {custom: false, attempts: 1});
+  assert.equal(missing.counts.opens, 0);
 });

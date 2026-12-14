@@ -323,6 +323,148 @@ export async function verifyField(page, envelope, checkpoint, persist, options) 
   settleField(checkpoint, persist, reread);
   return {ok: true, state: 'verified-without-save', ...envelope.field, reread};
 }
+/**
+ * Opens a layer's code editor. A refusal that names a missing or duplicated layer stops at once. The editor's dialog can
+ * still be opening when open() gives up on it (seen on 2026-12-07): "did not open the code editor" while a code editor is
+ * open counts as opened; with none open it waits and asks again, at most `attempts` times in all, and never clicks Open
+ * Editor while a code editor is open. A layer with no Open Editor button is not a custom widget: `custom: false`.
+ */
+export async function openLayer(page, name, {retryMs = 1000, attempts = 3} = {}) {
+  const editorOpen = async () => (await call(page, 'seEditor.codeEditorOpen'))?.open === true;
+  for (let attempt = 1; ; attempt += 1) {
+    const opened = await call(page, 'seEditor.open', name);
+    if (opened?.ok) return {custom: true, attempts: attempt};
+    const error = String(opened?.error ?? '');
+    if (error.includes('shows no Open Editor button')) return {custom: false, attempts: attempt};
+    if (!error.includes('did not open the code editor')) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');
+    if (await editorOpen()) return {custom: true, attempts: attempt};
+    if (attempt >= attempts) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');
+    await sleep(retryMs);
+    if (await editorOpen()) return {custom: true, attempts: attempt};
+  }
+}
+/**
+ * Every layer's DATA as the page reports it: a hash and a key count, never a value. The data layer is read against the
+ * theme and the FIELDS defaults (`spec`), and its FIELDS tab is hashed. A layer that is not a custom widget has no DATA
+ * (`hash: null`); the data layer must be one. Each layer is opened, read and closed with Done.
+ */
+export async function dataState(page, editor, layer, spec, options) {
+  await target(page, editor);
+  await load(page);
+  await ready(page, [layer], options);
+  const listed = requireOK(await call(page, 'seEditor.layers'), 'EDITOR_NOT_READY').layers;
+  if (!Array.isArray(listed) || listed.filter((name) => name === layer).length !== 1) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');
+  const layers = [];
+  let focus = null;
+  for (const name of listed) {
+    const opened = await openLayer(page, name, options);
+    if (!opened.custom) {
+      if (name === layer) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');
+      layers.push({layer: name, hash: null, keys: null});
+      continue;
+    }
+    const read = requireOK(await call(page, 'seEditor.readData', name === layer ? spec : {}), 'DATA_UNREADABLE');
+    requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+    layers.push({layer: name, hash: read.hash, keys: read.keys});
+    if (name === layer) focus = read;
+  }
+  return {layers, target: focus};
+}
+// The data layer holds the theme: every theme key at its value, no key outside FIELDS, every other key at its default.
+const holdsTheme = (read) => read.json === true && [read.themeDiffering, read.unknown, read.extraNotDefault]
+  .every((keys) => Array.isArray(keys) && keys.length === 0);
+const sameList = (state, data) => JSON.stringify(state.layers.map((entry) => entry.layer)) === JSON.stringify(data.layers.map((entry) => entry.layer));
+// The layers other than the data layer, each with the plan's DATA hash.
+const othersSame = (state, data) => sameList(state, data)
+  && state.layers.every((entry, index) => entry.layer === data.layer || entry.hash === data.layers[index].hash);
+/** What the page compares the data layer against: the theme's keys and values, and each FIELDS key's default. */
+export const themeSpec = (source) => ({theme: source.theme, fields: source.defaults});
+/**
+ * A layer's DATA swap, read-only: the layers listed, each one's DATA hash, and the data layer against the theme. It stops
+ * when the layer's FIELDS are not the commit's, its DATA is not JSON, it already holds the theme, or a key outside the
+ * theme holds a value other than its default and the request does not list it in `reset` (the swap puts it back to its
+ * default). Keys may be named, values never.
+ */
+export async function planData(page, spec, source, options) {
+  const state = await dataState(page, spec.editor, spec.layer, themeSpec(source), options);
+  const read = state.target;
+  if (read.fieldsHash !== source.fieldsHash) throw new Error('DATA_FIELDS_NOT_AT_COMMIT');
+  if (read.json !== true) throw new Error('DATA_NOT_JSON');
+  if (holdsTheme(read)) throw new Error('DATA_ALREADY_HAS_THEME');
+  const outside = read.extraNotDefault.filter((key) => !spec.reset.includes(key));
+  if (outside.length) throw new Error('DATA_OUTSIDE_KEYS_NOT_DEFAULT');
+  const data = {layer: spec.layer, to: spec.to, theme: spec.theme, themeHash: source.themeHash, fieldsHash: source.fieldsHash,
+    reset: spec.reset, layers: state.layers};
+  const fillable = Object.keys(source.defaults).filter((key) => !Object.hasOwn(source.theme, key));
+  return {data, summary: {layer: spec.layer, theme: spec.theme, to: spec.to, themeKeys: Object.keys(source.theme).length,
+    fillable, reset: spec.reset, dropped: read.unknown, layers: state.layers}};
+}
+function settleData(checkpoint, persist, state) {
+  if (checkpoint.phase === 'save-intent') {
+    checkpoint.phase = 'verified';
+    checkpoint.reread = state.layers;
+    persist(checkpoint);
+  }
+}
+// The reopened editor after a Save: the data layer holds the theme (with the hash read before Save, once recorded) and
+// every other layer the plan's DATA.
+function proven(state, data, checkpoint) {
+  if (!holdsTheme(state.target)) return false;
+  if (typeof checkpoint.presave === 'string' && state.target.hash !== checkpoint.presave) return false;
+  return othersSame(state, data);
+}
+const layerReport = (state, data, checkpoint) => state.layers.map((entry, index) => ({...entry,
+  same: entry.layer === data.layer ? entry.hash === (checkpoint.presave ?? entry.hash) : entry.hash === data.layers[index]?.hash}));
+/**
+ * Writes the theme's text into one layer's Data tab and clicks Save once. Before writing, the layers and every DATA hash
+ * must be the plan's; after Done, the reopened layer must hold the theme and every other layer its planned DATA (a Done
+ * fills a layer's missing keys, and Save would keep that too). After Save the editor is reopened by ordinary navigation and
+ * every layer read back. A checkpoint past its plan never writes or saves again: it only reads back.
+ */
+export async function applyData(page, envelope, checkpoint, persist, source, options) {
+  const {data} = envelope;
+  const spec = themeSpec(source);
+  const before = await dataState(page, envelope.editor, data.layer, spec, options);
+  if (proven(before, data, checkpoint)) {
+    settleData(checkpoint, persist, before);
+    return {ok: true, state: 'already-applied', layer: data.layer, layers: layerReport(before, data, checkpoint)};
+  }
+  if (checkpoint.phase !== 'planned') throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
+  if (!sameList(before, data)) throw new Error('DATA_LAYERS_CHANGED');
+  if (before.layers.some((entry, index) => entry.hash !== data.layers[index].hash)) throw new Error('DATA_BASELINE_CHANGED');
+  if (before.target.fieldsHash !== data.fieldsHash) throw new Error('DATA_FIELDS_NOT_AT_COMMIT');
+  if (!(await openLayer(page, data.layer, options)).custom) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');
+  requireOK(await call(page, 'seEditor.writeData', source.themeText), 'DATA_WRITE_REFUSED');
+  requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+  const written = await dataState(page, envelope.editor, data.layer, spec, options);
+  if (!holdsTheme(written.target)) throw new Error('DATA_PRESAVE_MISMATCH');
+  if (!othersSame(written, data)) throw new Error('DATA_OTHER_LAYER_CHANGED');
+  await target(page, envelope.editor);
+  checkpoint.phase = 'save-intent';
+  checkpoint.presave = written.target.hash;
+  persist(checkpoint);
+  let receipt;
+  try { receipt = await saveButton(page); } catch { /* A lost receipt still waits for the editor's confirmation. */ }
+  if (receipt && !receipt.ok) throw new Error('SAVE_BUTTON_MISSING_OR_AMBIGUOUS');
+  const kept = await saveConfirmed(page, options);
+  // Ordinary navigation; never accept an unsaved-changes dialog or force a reload.
+  await page.goto(envelope.editor);
+  const after = await dataState(page, envelope.editor, data.layer, spec, options);
+  if (!holdsTheme(after.target) || after.target.hash !== checkpoint.presave) throw new Error('DATA_NOT_SAVED_NO_RETRY');
+  if (!othersSame(after, data)) throw new Error('DATA_OTHER_LAYER_CHANGED_NO_RETRY');
+  settleData(checkpoint, persist, after);
+  return {ok: true, state: 'saved-and-reopened', confirmation: kept, layer: data.layer, layers: layerReport(after, data, checkpoint)};
+}
+/** Read-only recovery after a DATA Save whose acknowledgement was lost: the reopened editor proves it, or it throws. */
+export async function verifyData(page, envelope, checkpoint, persist, source, options) {
+  const {data} = envelope;
+  const state = await dataState(page, envelope.editor, data.layer, themeSpec(source), options);
+  if (!sameList(state, data)) throw new Error('DATA_LAYERS_CHANGED');
+  if (!holdsTheme(state.target) || (typeof checkpoint.presave === 'string' && state.target.hash !== checkpoint.presave)) throw new Error('DATA_NOT_SAVED_NO_RETRY');
+  if (!othersSame(state, data)) throw new Error('DATA_OTHER_LAYER_CHANGED_NO_RETRY');
+  settleData(checkpoint, persist, state);
+  return {ok: true, state: 'verified-without-save', layer: data.layer, layers: layerReport(state, data, checkpoint)};
+}
 export const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export function privateJSON(path, value, exclusive = false) {
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n', {mode: 0o600, flag: exclusive ? 'wx' : 'w'});

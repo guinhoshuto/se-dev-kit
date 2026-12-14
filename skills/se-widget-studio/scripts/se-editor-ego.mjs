@@ -3,11 +3,11 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {readFileSync, mkdirSync, realpathSync, rmdirSync} from 'node:fs';
-import {resolve, join} from 'node:path';
+import {resolve, join, posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {plan} from './se-editor-plan.mjs';
+import {plan, tabHash} from './se-editor-plan.mjs';
 import {defaultWidget} from './se-editor-default.mjs';
-import {applyTransaction, planField, applyField, verifyField, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, confirmed, reconcile, target} from './se-editor-transaction.mjs';
+import {applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, confirmed, reconcile, target} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
 const sha = (repo, rev) => git(repo, 'rev-parse', '--verify', rev + '^{commit}');
@@ -25,8 +25,58 @@ function fieldRequest(value) {
   try { editor = editorURL(value.editor); } catch { throw new Error('INVALID_EDITOR_URL'); }
   return {mode: 'field', editor, layer: value.layer, label: value.label, value: value.value};
 }
+// A theme is read from the widget repository at the commit, never from its work tree, and bounded.
+const THEME_BYTES = 256 * 1024;
+const show = (repo, commit, path) => execFileSync('git', ['-C', repo, 'show', `${commit}:${path}`], {stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * THEME_BYTES});
+const plainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+function themePath(value) {
+  if (typeof value !== 'string' || !value.endsWith('.json') || value.startsWith('/') || value.includes('\\') || value.includes('\0')
+    || posix.normalize(value) !== value || value.split('/').some((part) => ['', '.', '..'].includes(part))) throw new Error('INVALID_DATA_REQUEST');
+  return value;
+}
+/**
+ * The theme and the FIELDS of a DATA swap, read at the commit: the theme's exact text (what the Data tab receives), its
+ * keys and values, each FIELDS key's default, and the hashes the approval binds (the FIELDS one normalised as the page's
+ * scan hashes its Fields tab). Every theme key must be a FIELDS key, and every `reset` key a FIELDS key outside the theme.
+ */
+export function dataSource(repo, commit, theme, reset = []) {
+  let themeBytes, fieldsBytes;
+  try { themeBytes = show(repo, commit, themePath(theme)); } catch { throw new Error('DATA_THEME_INVALID'); }
+  try { fieldsBytes = show(repo, commit, 'fields.json'); } catch { throw new Error('DATA_FIELDS_INVALID'); }
+  if (themeBytes.length > THEME_BYTES) throw new Error('DATA_THEME_INVALID');
+  const themeText = themeBytes.toString('utf8');
+  const fieldsText = fieldsBytes.toString('utf8');
+  let parsed, fields;
+  try { parsed = JSON.parse(themeText); } catch { throw new Error('DATA_THEME_INVALID'); }
+  try { fields = JSON.parse(fieldsText); } catch { throw new Error('DATA_FIELDS_INVALID'); }
+  if (!plainObject(parsed)) throw new Error('DATA_THEME_INVALID');
+  if (!plainObject(fields)) throw new Error('DATA_FIELDS_INVALID');
+  if (Object.keys(parsed).some((key) => !Object.hasOwn(fields, key))) throw new Error('DATA_THEME_KEY_NOT_IN_FIELDS');
+  if (reset.some((key) => !Object.hasOwn(fields, key) || Object.hasOwn(parsed, key))) throw new Error('INVALID_DATA_REQUEST');
+  const defaults = Object.fromEntries(Object.entries(fields).map(([key, entry]) => [key,
+    plainObject(entry) && Object.hasOwn(entry, 'value') ? {has: true, value: entry.value} : {has: false}]));
+  return {themeText, theme: parsed, defaults, themeHash: createHash('sha256').update(themeBytes).digest('hex'), fieldsHash: tabHash('fields', fieldsText)};
+}
+/**
+ * A layer's DATA swap names the editor, one layer, the widget repository, a commit on its fetched origin, the theme's
+ * path in it, and the FIELDS keys outside the theme whose value the owner accepts to see go back to its default.
+ */
+function dataRequest(value) {
+  const reset = value.reset ?? [];
+  if (typeof value.layer !== 'string' || !value.layer.trim() || typeof value.repo !== 'string' || typeof value.to !== 'string'
+    || !Array.isArray(reset) || reset.some((key) => typeof key !== 'string' || !key) || new Set(reset).size !== reset.length) throw new Error('INVALID_DATA_REQUEST');
+  const theme = themePath(value.theme);
+  let editor;
+  try { editor = editorURL(value.editor); } catch { throw new Error('INVALID_EDITOR_URL'); }
+  let repo, to;
+  try { repo = realpathSync(value.repo); to = sha(repo, value.to); } catch { throw new Error('INVALID_DATA_REQUEST'); }
+  release(repo, to);
+  dataSource(repo, to, theme, reset);
+  return {mode: 'data', editor, layer: value.layer, repo, to, theme, reset: [...reset]};
+}
 export function request(value) {
   if (value?.mode === 'field') return fieldRequest(value);
+  if (value?.mode === 'data') return dataRequest(value);
   if (!['update', 'create'].includes(value.mode) || !value.repo || !value.to || !value.product) throw new Error('INVALID_REQUEST');
   if (!Array.isArray(value.layers) || !value.layers.length || value.layers.some((v) => typeof v !== 'string' || !v.trim())
     || new Set(value.layers).size !== value.layers.length) throw new Error('INVALID_LAYER_NAMES');
@@ -113,6 +163,9 @@ export async function runEgo(runtime, config) {
       release(spec.repo, spec.to);
       if (spec.mode === 'create' && createHash('sha256').update(readFileSync(spec.zip)).digest('hex') !== spec.zipHash) throw new Error('ZIP_CHANGED');
     }
+    // A DATA swap rereads its theme and FIELDS at the commit, and the approval binds their hashes.
+    const source = spec.mode === 'data' ? dataSource(spec.repo, spec.to, spec.theme, spec.reset) : null;
+    if (envelope && source && (source.themeHash !== envelope.data?.themeHash || source.fieldsHash !== envelope.data?.fieldsHash)) throw new Error('DATA_THEME_CHANGED');
     task = await runtime.taskSpace('SE publish ' + digest({folder}).slice(0, 16));
     const page = task.page('p1');
     const checkpoint = checkpointAt(checkpointFile);
@@ -125,6 +178,15 @@ export async function runEgo(runtime, config) {
       privateJSON(envelopeFile, envelope, true);
       await task.finish({keep: []});
       return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), mode: 'field', editor: spec.editor, ...field, saveCount: 1};
+    }
+    if (config.action === 'plan' && spec.mode === 'data') {
+      stage = 'PLAN_DATA';
+      await page.goto(spec.editor);
+      const {data, summary} = await planData(page, spec, source);
+      envelope = {version: 1, request: spec, editor: spec.editor, data};
+      privateJSON(envelopeFile, envelope, true);
+      await task.finish({keep: []});
+      return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), mode: 'data', editor: spec.editor, ...summary, saveCount: 1};
     }
     if (config.action === 'plan') {
       stage = 'PLAN_SOURCE';
@@ -211,6 +273,12 @@ export async function runEgo(runtime, config) {
     await page.goto(envelope.editor);
     if (spec.mode === 'field') {
       const done = config.action === 'verify' ? await verifyField(page, envelope, checkpoint, persist) : await applyField(page, envelope, checkpoint, persist);
+      await task.finish({keep: []});
+      return done;
+    }
+    if (spec.mode === 'data') {
+      stage = config.action === 'verify' ? 'VERIFY_DATA' : 'APPLY_DATA';
+      const done = config.action === 'verify' ? await verifyData(page, envelope, checkpoint, persist, source) : await applyData(page, envelope, checkpoint, persist, source);
       await task.finish({keep: []});
       return done;
     }

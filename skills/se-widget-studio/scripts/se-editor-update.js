@@ -2,7 +2,8 @@
  * The writing half of the page script that moves a sold widget's overlay to a new commit in the real StreamElements
  * overlay editor (references/se-editor-update.md). Load it with or after `se-editor-read.js`, in the same tab, and only once
  * the owner approved the update: it selects layers, opens the code editor and its HTML, CSS, JS, and Fields tabs,
- * writes code, and clicks Done. It never clicks Save and never opens or writes the Data tab.
+ * writes code, and clicks Done. Nothing here clicks Save. Only readData and writeData, which the Ego `data` mode calls,
+ * touch the Data tab; no other call opens or writes it.
  *
  *   seEditor.attach()                  // a file input, for the browser tool's file upload of the plan's `upload` paths
  *   await seEditor.files()             // the uploaded files, checked against the plan
@@ -25,7 +26,7 @@
   const api = globalThis.seEditor;
   const out = (result) => JSON.stringify(result);
   if (!api || api.version !== 1 || !api.core) return out({ok: false, error: 'Load se-editor-read.js in this tab first.'});
-  const {TABS, plan, short, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows, FIELD_LABEL} = api.core;
+  const {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows, FIELD_LABEL} = api.core;
   // Each tab's name in the code editor (the name of its li.md-nav-item, the text of its React tab button), and the Monaco language of its model.
   const NAV = {html: 'html', css: 'css', js: 'js', fields: 'fields'};
   const LANGUAGE = {html: 'html', css: 'css', js: 'javascript', fields: 'json'};
@@ -481,6 +482,79 @@
     return {...result, clicked: true, restored};
   };
 
+  // A layer's DATA (its fields' values) and its FIELDS, for the Ego `data` mode only: the Data and Fields tabs both hold
+  // JSON in Monaco, so a tab's editor is never picked by language, nor among the dialog's visible editors (on 2026-12-07
+  // that read the wrong one): it is the one editor inside the panel the selected tab names by `aria-controls`.
+  const panelTabs = {data: ['data', 'fielddata'], fields: ['fields']};
+  const tabEditor = async (kind) => {
+    const box = dialog();
+    if (!box) return {ok: false, error: 'No code editor is open.'};
+    if (!(await waitFor(() => typeof monaco !== 'undefined' && monaco.editor, 10000))) return {ok: false, error: 'The code editor has no Monaco.'};
+    const names = panelTabs[kind];
+    const tabs = [...box.querySelectorAll('[role="tab"]')].filter((el) => names.includes(el.textContent.trim().toLowerCase()))
+      .concat(names.flatMap((name) => [...box.querySelectorAll(`.md-nav-item[name="${name}"]`)]));
+    const found = [...new Set(tabs.map((el) => el.closest('.md-nav-item') || el))];
+    if (found.length !== 1) return {ok: false, error: `The code editor has ${found.length} ${kind} tabs.`};
+    const tab = found[0];
+    const button = tab.matches('[role="tab"]') ? tab : tab.querySelector('[role="tab"]') || tab;
+    press(tab);
+    const selected = () => button.getAttribute('aria-selected') === 'true' || tab.classList.contains('md-active');
+    if (!(await waitFor(selected, 3000))) return {ok: false, error: `The ${kind} tab was not selected.`};
+    await sleep(400);
+    const id = button.getAttribute('aria-controls') || tab.getAttribute('aria-controls');
+    const panel = id ? document.getElementById(id) : null;
+    if (!panel || !box.contains(panel) || panel.hidden) return {ok: false, error: `The ${kind} tab names no shown panel in the code editor.`};
+    const editors = monaco.editor.getEditors().filter((editor) => panel.contains(editor.getContainerDomNode()));
+    if (editors.length !== 1) return {ok: false, error: `The ${kind} panel holds ${editors.length} editors.`};
+    return {ok: true, model: editors[0].getModel()};
+  };
+  const short16 = async (text) => (await sha256(text)).slice(0, 16);
+  const plainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  // Only key names, counts, flags and hashes come back: no value of the DATA leaves the page. With a theme, the keys
+  // whose value differs from it, the DATA keys outside it (`extra`), those not in FIELDS (`unknown`), and those in FIELDS
+  // whose value is not its default (`extraNotDefault`; a FIELDS entry with no default never holds it). Keys are compared
+  // parsed, never as raw text: after Done the editor fills every key the text lacks with its FIELDS default.
+  const compareData = (data, theme, fields) => {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const themeDiffering = Object.keys(theme).filter((key) => !Object.hasOwn(data, key) || !same(data[key], theme[key]));
+    const extra = Object.keys(data).filter((key) => !Object.hasOwn(theme, key));
+    const unknown = extra.filter((key) => !Object.hasOwn(fields, key));
+    const extraNotDefault = extra.filter((key) => Object.hasOwn(fields, key) && !(fields[key].has && same(data[key], fields[key].value)));
+    return {themeDiffering, extra, unknown, extraNotDefault};
+  };
+  const readData = async (spec) => {
+    const stop = hidden();
+    if (stop) return stop;
+    const found = await tabEditor('data');
+    if (!found.ok) return found;
+    const text = found.model.getValue();
+    let data = null;
+    try { data = JSON.parse(text); } catch { data = null; }
+    const json = plainObject(data);
+    const result = {ok: true, json, keys: json ? Object.keys(data).length : null, hash: await short16(text)};
+    if (!plainObject(spec?.theme)) return result;
+    const fields = await tabEditor('fields');
+    if (!fields.ok) return fields;
+    result.fieldsHash = await tabHash('fields', fields.model.getValue());
+    return json ? {...result, ...compareData(data, spec.theme, plainObject(spec.fields) ? spec.fields : {})} : result;
+  };
+  // Sets the Data tab's text and reads it back; anything else puts the old text back. Nothing clicks Done or Save.
+  const writeData = async (text) => {
+    const stop = hidden();
+    if (stop) return stop;
+    if (typeof text !== 'string') return {ok: false, error: 'Pass the DATA text.'};
+    const found = await tabEditor('data');
+    if (!found.ok) return found;
+    const before = found.model.getValue();
+    found.model.setValue(text);
+    await sleep(300);
+    if (found.model.getValue() !== text) {
+      found.model.setValue(before);
+      return {ok: false, error: 'The DATA did not read back as written: the old text was put back.', restored: found.model.getValue() === before};
+    }
+    return {ok: true, length: text.length, hash: await short16(text)};
+  };
+
   api.attach = () => out(attach());
   api.measureInGroup = async (text) => out(await measureInGroup(text));
   api.files = async () => out(await files());
@@ -494,5 +568,8 @@
   const masked = (result) => out(result).replace(/\/overlay\/[0-9a-f]{24}\/[^\s"\\]+/gi, '/overlay/<id>/<key>');
   api.readField = async (label, layer) => masked(await readField(label, layer));
   api.setField = async (label, value, layer) => masked(await setField(label, value, layer));
-  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'showLayers()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)']});
+  api.codeEditorOpen = () => out({ok: true, open: Boolean(dialog())});
+  api.readData = async (spec) => out(await readData(spec));
+  api.writeData = async (text) => out(await writeData(text));
+  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'showLayers()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)', 'codeEditorOpen()', 'await readData(spec)', 'await writeData(text)']});
 })();
