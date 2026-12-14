@@ -1009,7 +1009,8 @@ test('Ego field mode writes one field through the page scripts, saves once, and 
   const again = await applyField(page, {editor: EDITOR, field}, checkpoint, () => assert.fail('no second Save'));
   assert.equal(again.state, 'already-applied');
   assert.equal((await session.state()).saveClicks, 1);
-  assert.deepEqual(errors, []);
+  // Chromium reports a sandboxed frame's navigator.serviceWorker read as a page error; it is not the field flow's.
+  assert.deepEqual(errors.filter((message) => !message.includes("'serviceWorker' property")), []);
 });
 
 test('Ego transaction refuses changed baseline, ambiguous layer and uncertain Save without writing', {timeout: 60_000}, async (t) => {
