@@ -5,7 +5,14 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 
-import {createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {
+  CLEANUP_TIMEOUT_MS,
+  LAUNCH_RETRIES,
+  LAUNCH_TIMEOUT_MS,
+  createIsolatedContext,
+  detectBrowser,
+  launchStudioBrowser
+} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
 import {captureHostDispatch, captureHostUpdateFields, frameEvents, openScene} from "../../dist/scenarios/runner.js";
 import {createDefaultScene} from "../../dist/scenarios/state.js";
@@ -34,10 +41,16 @@ async function within(promise, label, timeoutMs = 10_000) {
 // and the browser's close take their deadlines from here, each stretched by the load per core (`at` simulates one, as
 // tests/unit/load.test.mjs does); the test's own timeout grows with them, read when this file loads, and covers them
 // with the launch's and the scene's fixed deadlines.
-const LAUNCH_MS = 10_000;
+//
+// Issue #83: the launch's deadline was a fixed 10 s, shorter than the launcher's own 30 s and its one retry, so a slow
+// launch on a loaded machine failed with this file's message, which neither the launcher's retry nor the runner's
+// re-run recognizes (2026-11-13, c078d0d, load 5.2). It now outlasts both attempts with their grace and cleanup waits
+// (the 5_000 is the launcher's unexported LAUNCH_GRACE_MS), plus room for the kill and the folder removal, so the
+// launcher's BROWSER_LAUNCH_TIMEOUT decides; like the launcher's, it is not stretched by the load.
+const LAUNCH_MS = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS) + 10_000;
 const OPEN_MS = 12_000;
 const dispatchDeadlines = at => ({
-  timeout: underLoad(120_000, at),
+  timeout: underLoad(120_000 + LAUNCH_MS, at),
   serverStart: underLoad(5_000, at),
   contextClose: underLoad(5_000, at),
   browserClose: underLoad(5_000, at),
@@ -53,6 +66,12 @@ test("the dispatch test's start and close deadlines grow with the load and fit i
     const waited = Object.values(waits).reduce((sum, ms) => sum + ms, 0) + LAUNCH_MS + OPEN_MS;
     assert.ok(waited < timeout, `the test's timeout (${timeout} ms) covers its waits (${waited} ms) at load ${load}`);
   }
+});
+
+test("the dispatch test's launch deadline outlasts the launcher's own deadline and its retry, so a slow launch fails as BROWSER_LAUNCH_TIMEOUT", () => {
+  // The 5_000 is the launcher's grace (LAUNCH_GRACE_MS), which src/capture/browser.ts does not export.
+  const launcher = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS);
+  assert.ok(LAUNCH_MS > launcher, `the launch deadline (${LAUNCH_MS} ms) outlasts the launcher's attempts (${launcher} ms)`);
 });
 
 test("the example dispatches onWidgetLoad and a synthetic message through the isolated runtime", {timeout: dispatchDeadlines().timeout}, async (t) => {
