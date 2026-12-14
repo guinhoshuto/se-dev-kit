@@ -39,7 +39,7 @@ npm run serve    # http://127.0.0.1:4310
 
 Outside Vercel the Studio drops the hosted deployment's quotas (daily budgets, ten-minute jobs, 15-second videos, four video variants, 900 frames per job); a job instead waits for the machine-wide render slot and then for the machine check, and keeps the render disk guard (`lib/limits.ts`). The hosted deployment is paused since 2026-10-01.
 
-A local job runs inside the server process, whichever session submitted it, so stop the server only once `node skills/se-widget-studio/scripts/studio-client.mjs active` prints `"activeJobs":0`. A job that a stopped server took along fails, and frees its project, the next time the restarted Studio reads it ([Jobs](docs/API.md#jobs-and-artifact-download)).
+A local job runs inside the server process, whichever session submitted it, so stop a server you started only with `node skills/se-widget-studio/scripts/studio-client.mjs stop --pid-file <file>`, the file where you recorded its PID: it refuses while `GET /api/v1/active-jobs` counts a job, or cannot count them, and otherwise sends SIGTERM to that process and its children. A job that a stopped server took along fails, and frees its project, the next time the restarted Studio reads it ([Jobs](docs/API.md#jobs-and-artifact-download)).
 
 The repository uses `playwright-core`. Normal startup, tests, and rendering never download Chromium, FFmpeg, codecs, or fonts. Install or select these tools deliberately; `SE_WIDGET_STUDIO_BROWSER`, `STUDIO_FFMPEG_PATH`, and `STUDIO_FFPROBE_PATH` can point to existing local executables.
 

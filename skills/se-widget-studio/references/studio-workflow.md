@@ -12,13 +12,21 @@ The local Studio is the Studio web app, served by the checkout on loopback, with
 curl -s http://127.0.0.1:4310/api/v1/version
 ```
 
-- No answer: start it. In `$STUDIO_DIR`, on `main`, with Node 24 first in `PATH` (`/opt/homebrew/opt/node@24/bin` on the Studio's Mac), run `npm run build` when `.next/` is missing or older than the checkout's last commit, then `npm run serve` in the background, its output to `$STUDIO_DIR/.cache/studio-server.log`. Wait until the version route answers. You started it: stop that process (its PID, never a pattern) when the task ends, and only once no job runs in it:
+- No answer: start it. In `$STUDIO_DIR`, on `main`, with Node 24 first in `PATH` (`/opt/homebrew/opt/node@24/bin` on the Studio's Mac), run `npm run build` when `.next/` is missing or older than the checkout's last commit, then `npm run serve` in the background, its output to `$STUDIO_DIR/.cache/studio-server.log`, and record its PID in a file of your own, `PID_FILE`, in your task's folder (for example `<task-folder>/studio-server.pid`; never a name other sessions share):
 
   ```sh
-  node "$SKILL_DIR/scripts/studio-client.mjs" active    # {"origin":"http://127.0.0.1:4310","running":true,"activeJobs":0}
+  cd "$STUDIO_DIR"
+  PATH=/opt/homebrew/opt/node@24/bin:$PATH nohup npm run serve >> .cache/studio-server.log 2>&1 &
+  echo $! > "$PID_FILE"
   ```
 
-  Every session uses the server on the port, not only the one that started it, and a local job runs inside the server process: stopping it with a job of any project active kills that job. With `activeJobs` above 0, or an error, leave it running and say so in your answer. The count needs no capability and names no project or job.
+  Wait until the version route answers. You started it: when the task ends, stop it with `stop`, never with `kill`, `pkill`, or by its port:
+
+  ```sh
+  node "$SKILL_DIR/scripts/studio-client.mjs" stop --pid-file "$PID_FILE"    # {"origin":"http://127.0.0.1:4310","running":false,"stopped":[<pid>,…]}
+  ```
+
+  Every session uses the server on the port, not only the one that started it, and a local job runs inside the server process: stopping it with a job of any project active kills that job. So `stop` first checks that what listens on the port is the recorded process or one of its children, then asks the Studio how many jobs of every project are active (`GET /api/v1/active-jobs`, which `studio-client.mjs active` prints); with a count above 0 it names it and exits with 1, and so it does when the count cannot be read or the server is not the one you recorded, sending no signal. Then leave the Studio running and say so in your answer. Otherwise it sends SIGTERM to the recorded process and its children and waits, up to 30 s, until the version route no longer answers; when the Studio still answers after that, it fails without sending anything else: tell the user. The count needs no capability and names no project or job.
 - An answer whose `commit` is not `git -C "$STUDIO_DIR" rev-parse HEAD`, or whose `dirty` is true: another session's server is running an older or uncommitted build. Do not stop it; tell the user, and work with it only if the change you need is already in that build.
 - `npm run build` writes about 330 MB to `.next/`. It and the server's jobs follow the machine rules: check free disk first, and render one job at a time.
 

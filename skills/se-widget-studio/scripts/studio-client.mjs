@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import {createHash} from 'node:crypto';
-import {spawn} from 'node:child_process';
-import {realpathSync} from 'node:fs';
+import {execFile, spawn} from 'node:child_process';
+import {existsSync, realpathSync} from 'node:fs';
 import {lstat, mkdir, readdir, readFile, realpath, writeFile} from 'node:fs/promises';
 import {homedir, platform} from 'node:os';
 import {basename, dirname, extname, isAbsolute, join, posix, relative, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {promisify} from 'node:util';
 
 // The local Studio that `npm run serve` starts in the Studio checkout. The hosted deployment is paused.
 export const DEFAULT_ORIGIN = 'http://127.0.0.1:4310';
@@ -762,15 +763,14 @@ async function downloadJob(flags) {
 
 /**
  * How many jobs of every project the Studio runs or holds. A local job runs inside the server process, so a session
- * stops the local Studio it started only at 0. A Studio that is not running reports itself as such, never as an error
- * that asks to start it.
+ * stops the local Studio it started only at 0, and only through `stop`, which asks this count itself. A Studio that is
+ * not running reports itself as such, never as an error that asks to start it.
  */
-async function activeJobs(flags) {
-  const origin = normalizeOrigin(flags['--origin'] ?? process.env.SE_WIDGET_STUDIO_URL ?? DEFAULT_ORIGIN);
+async function countActiveJobs(origin) {
   let response;
   try {response = await fetch(new URL('/api/v1/active-jobs', origin), {redirect: 'manual', signal: AbortSignal.timeout(60_000)});} catch (error) {
     const code = error?.cause?.code ?? error?.code;
-    if (isLoopback(origin) && code === 'ECONNREFUSED') return console.log(JSON.stringify({origin, running: false, activeJobs: 0}));
+    if (isLoopback(origin) && code === 'ECONNREFUSED') return {running: false, activeJobs: 0};
     throw error;
   }
   const bytes = await boundedBody(response, JSON_LIMIT);
@@ -779,7 +779,117 @@ async function activeJobs(flags) {
   let data;
   try {data = JSON.parse(bytes.toString('utf8'));} catch {fail(`The Studio at ${origin} returned an invalid active job count.`);}
   check(data?.schemaVersion === 1 && Number.isSafeInteger(data.activeJobs) && data.activeJobs >= 0, `The Studio at ${origin} returned an invalid active job count.`);
-  console.log(JSON.stringify({origin, running: true, activeJobs: data.activeJobs}));
+  return {running: true, activeJobs: data.activeJobs};
+}
+
+async function activeJobs(flags) {
+  const origin = normalizeOrigin(flags['--origin'] ?? process.env.SE_WIDGET_STUDIO_URL ?? DEFAULT_ORIGIN);
+  console.log(JSON.stringify({origin, ...(await countActiveJobs(origin))}));
+}
+
+const runFile = promisify(execFile);
+const LSOF = ['/usr/sbin/lsof', '/usr/bin/lsof'].find(path => existsSync(path)) ?? 'lsof';
+
+/** Each running process's parent, from `ps`. */
+async function processParents() {
+  const {stdout} = await runFile('ps', ['-A', '-o', 'pid=,ppid='], {timeout: 30_000, maxBuffer: 16 * 1024 * 1024});
+  const parents = new Map();
+  for (const line of stdout.split('\n')) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (Number.isSafeInteger(pid) && pid > 0 && Number.isSafeInteger(ppid)) parents.set(pid, ppid);
+  }
+  return parents;
+}
+
+/** A process and every descendant of it, the process first. */
+function processTree(parents, root) {
+  const tree = [root];
+  for (let index = 0; index < tree.length; index++) {
+    for (const [pid, ppid] of parents) if (ppid === tree[index] && !tree.includes(pid)) tree.push(pid);
+  }
+  return tree;
+}
+
+/** The processes that listen for TCP connections on the origin's port, from `lsof`, which exits with 1 for none. */
+async function listeningPids(origin) {
+  const url = new URL(origin);
+  const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+  let stdout;
+  try {({stdout} = await runFile(LSOF, ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp'], {timeout: 30_000}));} catch (error) {
+    if (error?.code === 1 && !error.stdout) return [];
+    throw error;
+  }
+  return [...new Set(stdout.split('\n').filter(line => /^p\d+$/.test(line)).map(line => Number(line.slice(1))))];
+}
+
+/** Whether a process exists, also one of another user, which refuses the signal. */
+function processRuns(pid) {
+  try {process.kill(pid, 0); return true;} catch (error) {return error?.code === 'EPERM';}
+}
+
+/**
+ * How long `stop` waits for the Studio it signalled to stop answering and for its processes to end: 30 s, or
+ * SE_WIDGET_STUDIO_STOP_MS (a whole number from 100 to 30000) for the tests.
+ */
+function stopWaitMs() {
+  const given = Number(process.env.SE_WIDGET_STUDIO_STOP_MS);
+  return Number.isSafeInteger(given) && given >= 100 && given <= 30_000 ? given : 30_000;
+}
+
+/**
+ * Stops the local Studio this session started, whose `npm run serve` PID it recorded in --pid-file, only while that
+ * Studio runs no job of any session: on 2026-11-30 a session ran `active` and `kill -TERM` in one shell command,
+ * `active` counted one job, and another session's render died with the server (#67). Before any signal it refuses,
+ * exiting with 1, when the recorded process does not run; when what listens at the origin is not that process or one
+ * of its descendants (a PID file left by a server that already stopped, or a Studio another session started); and
+ * when GET /api/v1/active-jobs does not answer 0, naming the count, or cannot be read. The count comes last, just
+ * before the signal. Then SIGTERM goes to the recorded process and every descendant, listed before the first signal
+ * (a child whose parent ends moves to launchd), and `stop` waits until /api/v1/version no longer answers and those
+ * processes ended. It never sends SIGKILL.
+ */
+async function stopStudio(flags) {
+  const origin = normalizeOrigin(flags['--origin'] ?? process.env.SE_WIDGET_STUDIO_URL ?? DEFAULT_ORIGIN);
+  check(isLoopback(origin), `Stop stops only a local Studio, and ${origin} is not a loopback origin. Nothing was stopped.`);
+  const pidFile = resolve(required(flags, '--pid-file'));
+  const untouched = `Nothing was stopped: leave the Studio at ${origin} running and say so in your answer.`;
+  let text;
+  try {text = await readFile(pidFile, 'utf8');} catch (error) {fail(`Cannot read the PID file ${pidFile} (${error?.code ?? 'unreadable'}). ${untouched}`);}
+  const pid = /^\s*[1-9]\d{0,9}\s*$/.test(text) ? Number(text.trim()) : 0;
+  check(pid > 1 && pid <= 2 ** 31 - 1, `The PID file ${pidFile} does not hold one process ID. ${untouched}`);
+  const parents = await processParents();
+  check(parents.has(pid), `The process recorded in ${pidFile} (pid ${pid}) is not running: the Studio you started has stopped, and one at ${origin} is another session's. ${untouched}`);
+  const tree = processTree(parents, pid);
+  check(!tree.includes(process.pid), `The process recorded in ${pidFile} (pid ${pid}) is an ancestor of this command, not the Studio: record the PID that $! gives right after starting npm run serve in the background. ${untouched}`);
+  let listeners;
+  try {listeners = await listeningPids(origin);} catch (error) {fail(`Cannot tell which process listens at ${origin} (lsof: ${error?.code ?? (error instanceof Error ? error.message : error)}). ${untouched}`);}
+  check(listeners.length > 0, `No process listens at ${origin}, while the process recorded in ${pidFile} (pid ${pid}) runs: it serves no Studio there, or it has not started listening yet. Nothing was stopped.`);
+  const strangers = listeners.filter(listener => !tree.includes(listener));
+  check(strangers.length === 0, `What listens at ${origin} (pid ${strangers.join(', ')}) is not the process recorded in ${pidFile} (pid ${pid}) or one of its children: another session started this Studio. ${untouched}`);
+  let count;
+  try {count = await countActiveJobs(origin);} catch (error) {
+    fail(`Stop needs the Studio's active job count, which could not be read: ${connectionError(error) ?? (error instanceof Error ? error.message : String(error))} ${untouched}`);
+  }
+  check(count.running, `The Studio at ${origin} stopped answering before its active jobs could be counted. Nothing was stopped.`);
+  const jobs = count.activeJobs;
+  check(jobs === 0, `The Studio at ${origin} runs ${jobs} active job${jobs === 1 ? '' : 's'} of this or another session, and stopping it now would stop ${jobs === 1 ? 'that job' : 'them'} too. ${untouched}`);
+  const signalled = [];
+  for (const member of tree) {
+    try {process.kill(member, 'SIGTERM'); signalled.push(member);} catch (error) {
+      if (error?.code !== 'ESRCH') fail(`SIGTERM to pid ${member} failed (${error?.code}); it went to pid ${signalled.join(', ') || 'none'}. Tell the user.`);
+    }
+  }
+  const waitMs = stopWaitMs(); const deadline = Date.now() + waitMs;
+  for (;;) {
+    const answers = await studioListens(origin, {timeoutMs: 2_000});
+    const running = signalled.filter(processRuns);
+    if (!answers && running.length === 0) break;
+    if (Date.now() >= deadline) {
+      const left = [answers && `the Studio at ${origin} still answers`, running.length > 0 && `pid ${running.join(', ')} still run${running.length === 1 ? 's' : ''}`].filter(Boolean).join(', and ');
+      fail(`SIGTERM went to pid ${signalled.join(', ')}, and after ${waitMs / 1000} s ${left}. Nothing else was sent: tell the user.`);
+    }
+    await sleep(200);
+  }
+  console.log(JSON.stringify({origin, running: false, stopped: signalled}));
 }
 
 function help() {
@@ -797,6 +907,7 @@ Usage:
   studio-client.mjs run --access <private-json> --kind <test|render> --selection <id|all|scene:id|video:id> --output-dir <new-dir>
   studio-client.mjs download --job <id> --access <private-json> --output-dir <new-dir>
   studio-client.mjs active [--origin <url>]
+  studio-client.mjs stop --pid-file <file> [--origin <url>]
 
 The default origin is ${DEFAULT_ORIGIN}, the local Studio that \`npm run serve\` starts in the Studio checkout.
 Set SE_WIDGET_STUDIO_URL or pass --origin to select another Studio.
@@ -819,7 +930,11 @@ Run asks again after a poll that loses the Studio, up to 5 in a row; after that 
 as a Studio that is not running. Download fetches the artifacts of a job that ended into a new directory, with the
 same checks and job.json as run, and refuses a job that has not ended.
 Active prints how many jobs of every project the Studio runs, without a capability. A local job runs inside the server
-process: stop a local Studio you started only when it prints "activeJobs":0.`);
+process, whichever session submitted it.
+Stop stops a local Studio you started, whose \`npm run serve\` PID you recorded in --pid-file, never kill: it refuses,
+exiting with 1 and sending no signal, while the Studio runs a job of any session (naming the count), when the count
+cannot be read, and when what listens at the origin is not that process or one of its children. Otherwise it sends
+SIGTERM to that process and its children and waits up to 30 s until the Studio no longer answers.`);
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -835,6 +950,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (command === 'run') return runJob(parseFlags(args, new Set(['--access', '--kind', '--selection', '--output-dir'])));
   if (command === 'download') return downloadJob(parseFlags(args, new Set(['--job', '--access', '--output-dir'])));
   if (command === 'active') return activeJobs(parseFlags(args, new Set(['--origin'])));
+  if (command === 'stop') return stopStudio(parseFlags(args, new Set(['--pid-file', '--origin'])));
   fail(`Unknown command ${command}. Run with --help.`);
 }
 

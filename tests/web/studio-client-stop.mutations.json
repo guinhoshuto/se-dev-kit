@@ -1,0 +1,74 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "try {count = await countActiveJobs(origin);} catch (error) {",
+      "to": "try {count = {running: true, activeJobs: 0};} catch (error) {",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop refuses (while the Studio runs one active job|when the Studio's active job count cannot be read)"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "check(jobs === 0, ",
+      "to": "check(true, ",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop refuses while the Studio runs one active job"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "for (const member of tree) {",
+      "to": "for (const member of [pid]) {",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop sends SIGTERM to the recorded process and its children"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "check(strangers.length === 0, ",
+      "to": "check(true, ",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop refuses a PID file"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "check(parents.has(pid), ",
+      "to": "check(true, ",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop refuses a PID file"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "check(!tree.includes(process.pid), ",
+      "to": "check(true, ",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop refuses a PID file"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (!answers && running.length === 0) break;",
+      "to": "break;",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop fails, sending nothing more"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "  if (command === 'stop') return stopStudio(",
+      "to": "  if (false) return stopStudio(",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop sends SIGTERM"
+    },
+    {
+      "file": "skills/se-widget-studio/SKILL.md",
+      "from": "and only with `studio-client.mjs stop --pid-file <file>`, the file where you recorded its PID when you started it, never with `kill`",
+      "to": "and only once `studio-client.mjs active` prints `\"activeJobs\":0`",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^the skill stops the local Studio"
+    },
+    {
+      "file": "skills/se-widget-studio/references/studio-workflow.md",
+      "from": "  echo $! > \"$PID_FILE\"\n",
+      "to": "",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^the skill stops the local Studio"
+    }
+  ]
+}
