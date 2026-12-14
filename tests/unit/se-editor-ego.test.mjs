@@ -477,9 +477,14 @@ test('data mode: the approval binds the plan, and the theme and FIELDS are read 
   const other = dataEditor({layers: wheelLayers(repo)});
   const {planned, folder} = await fieldRun(t, other, dataInput(repo), {tamper: () => {}});
   const envelope = JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8'));
+  const themeHash = envelope.data.themeHash;
   envelope.data.themeHash = 'f'.repeat(64); privateJSON(join(folder, 'plan.json'), envelope);
   const changed = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)});
   assert.equal(changed.error, 'DATA_THEME_CHANGED');
+  // The theme as planned, the FIELDS hash not the commit's: the same stop, before the UI opens.
+  envelope.data.themeHash = themeHash; envelope.data.fieldsHash = 'f'.repeat(64); privateJSON(join(folder, 'plan.json'), envelope);
+  const fields = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)});
+  assert.equal(fields.error, 'DATA_THEME_CHANGED', 'the FIELDS at the commit are hashed again');
   assert.ok(planned.ok);
   assert.deepEqual([page.counts.saveClicks, other.counts.saveClicks, page.counts.writes, other.counts.writes], [0, 1, 0, 1]);
 });
@@ -525,6 +530,12 @@ test('data mode: the plan stops on FIELDS not at the commit, a non-JSON DATA, th
   assert.deepEqual([planned.reset, planned.dropped], [['alwaysShow'], ['junk']]);
   assert.equal(applied.state, 'saved-and-reopened', JSON.stringify(applied));
   assert.equal(page.data('Wheel').alwaysShow, true, 'a key listed in reset goes back to its default');
+  // Every theme key at its value and the rest at its default, but one key outside FIELDS: not the theme yet.
+  const unknown = dataEditor({layers: wheelLayers(repo, {data: {title: 'Xmas', color: '#ff0000', alwaysShow: true, size: 10, junk: 1}})});
+  const swapped = await fieldRun(t, unknown, dataInput(repo));
+  assert.deepEqual(swapped.planned.dropped, ['junk'], JSON.stringify(swapped.planned));
+  assert.equal(swapped.applied.state, 'saved-and-reopened', JSON.stringify(swapped.applied));
+  assert.deepEqual(unknown.data('Wheel'), {title: 'Xmas', color: '#ff0000', alwaysShow: true, size: 10}, 'the key outside FIELDS is gone');
 });
 
 test('data mode: a baseline or layer list that changed after the plan, or a refused write, stops with no Save', async (t) => {
@@ -587,6 +598,40 @@ test('data mode: a save intent whose Save was kept resumes by reading only', asy
   privateJSON(join(folder, 'checkpoint.json'), {phase: 'save-intent', presave: '0'.repeat(16)});
   assert.equal((await again(page, folder, planned.approval)).error, 'SAVE_UNCERTAIN_RECONCILE_NO_RETRY', 'the hash read before Save must come back');
   assert.equal(page.counts.saveClicks, 1);
+});
+
+test('data mode: verify stops on a layer without the theme, a DATA not the one read before Save, another layer or the layer list changed', async (t) => {
+  const repo = dataRepo(t);
+  // A Save that was not kept, and a save intent with no hash read before Save: the layer's own DATA must hold the theme.
+  const lost = dataEditor({layers: wheelLayers(repo), saveKeeps: false});
+  const unsaved = await fieldRun(t, lost, dataInput(repo));
+  privateJSON(join(unsaved.folder, 'checkpoint.json'), {phase: 'save-intent'});
+  assert.equal((await again(lost, unsaved.folder, unsaved.planned.approval, 'verify')).error, 'DATA_NOT_SAVED_NO_RETRY', 'a layer without the theme');
+  const page = dataEditor({layers: wheelLayers(repo)});
+  const {folder, planned} = await fieldRun(t, page, dataInput(repo));
+  const presave = checkpointOf(folder).presave;
+  privateJSON(join(folder, 'checkpoint.json'), {phase: 'save-intent', presave: '0'.repeat(16)});
+  assert.equal((await again(page, folder, planned.approval, 'verify')).error, 'DATA_NOT_SAVED_NO_RETRY', 'the theme, but not the DATA read before Save');
+  privateJSON(join(folder, 'checkpoint.json'), {phase: 'save-intent', presave});
+  page.saved().Other.data = '{"a":2}';
+  assert.equal((await again(page, folder, planned.approval, 'verify')).error, 'DATA_OTHER_LAYER_CHANGED_NO_RETRY');
+  page.saved().Other.data = '{"a":1}';
+  page.saved().Added = {...page.saved().Other};
+  assert.equal((await again(page, folder, planned.approval, 'verify')).error, 'DATA_LAYERS_CHANGED');
+  assert.equal(checkpointOf(folder).phase, 'save-intent', 'a verify that stops settles nothing');
+  assert.deepEqual([lost.counts.saveClicks, lost.counts.writes, page.counts.saveClicks, page.counts.writes], [1, 1, 1, 1], 'verify never writes or saves');
+});
+
+test('data mode: resume-note stops with DATA_HAS_NO_NOTE, as a field write stops with FIELD_HAS_NO_NOTE', (t) => {
+  const publish = fileURLToPath(new URL('../../skills/se-widget-studio/scripts/se-editor-publish.mjs', import.meta.url));
+  for (const [mode, error] of [['data', 'DATA_HAS_NO_NOTE'], ['field', 'FIELD_HAS_NO_NOTE']]) {
+    const folder = mkdtempSync(join(tmpdir(), 'se-ego-noteless-'));
+    t.after(() => rmSync(folder, {recursive: true, force: true}));
+    privateJSON(join(folder, 'plan.json'), {version: 1, request: {mode}});
+    const run = spawnSync(process.execPath, [publish, 'resume-note', '--out', folder, '--approve', 'a'.repeat(64)], {encoding: 'utf8'});
+    assert.deepEqual([run.status, JSON.parse(run.stdout)], [1, {ok: false, state: 'stopped', error}], run.stderr);
+    assert.ok(!existsSync(join(folder, 'publication.lock')), 'the lock is released');
+  }
 });
 
 test('data mode: a code editor that opens late counts as opened; only "did not open" is asked again, three times at most', async (t) => {

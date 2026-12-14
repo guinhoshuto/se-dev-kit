@@ -314,6 +314,83 @@
       "to": "...{}",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^data mode: the plan stops on FIELDS not at the commit"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  checkpoint.phase = 'save-intent';\n  checkpoint.presave = written.target.hash;\n",
+      "to": "  checkpoint.presave = written.target.hash;\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: a Save that is not kept"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": " || source.fieldsHash !== envelope.data?.fieldsHash",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the approval binds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!sameList(state, data)) throw new Error('DATA_LAYERS_CHANGED');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: verify stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!holdsTheme(state.target) || (typeof",
+      "to": "false || (typeof",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: verify stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "state.target.hash !== checkpoint.presave)) throw",
+      "to": "false)) throw",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: verify stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!othersSame(state, data)) throw new Error('DATA_OTHER_LAYER_CHANGED_NO_RETRY');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: verify stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "[read.themeDiffering, read.unknown, read.extraNotDefault]",
+      "to": "[read.themeDiffering, read.extraNotDefault]",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  if (holdsTheme(read)) throw new Error('DATA_ALREADY_HAS_THEME');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "  release(repo, to);\n  dataSource(repo, to, theme, reset);\n",
+      "to": "  dataSource(repo, to, theme, reset);\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: the request"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "    if (mode === 'data') throw new Error('DATA_HAS_NO_NOTE');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: resume-note"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "    if (mode === 'field') throw new Error('FIELD_HAS_NO_NOTE');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^data mode: resume-note"
     }
   ]
 }
