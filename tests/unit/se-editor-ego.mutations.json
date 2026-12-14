@@ -48,6 +48,111 @@
       "to": "true",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^only a line with this run"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "current !== field.old",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: an old value"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!holds(reread, field, checkpoint)",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a reopened editor"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "checkpoint.phase !== 'planned'",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a reopened editor"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "entry?.status === 'whole' && !measured.panel?.overflow",
+      "to": "true",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a missing, ambiguous or cut label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (old === spec.value) throw",
+      "to": "if (false) throw",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a field that already holds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (holds(current, field, checkpoint)) {",
+      "to": "if (false) {",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode plans, then writes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (plan) requireOK(await call(page, 'seEditor.use', plan)",
+      "to": "requireOK(await call(page, 'seEditor.use', plan)",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode plans, then writes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "value?.mode === 'field'",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^request\\(\\) checks a field write"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  const measured = await fieldLabel(page, field.label);\n",
+      "to": "  const measured = null;\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a label cut between the plan and the apply"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!written?.ok || typeof written.value !== 'string'",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a value the input refuses"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "(typeof checkpoint.shown === 'string' && read === checkpoint.shown)",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a value the field shows in its own form"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!holds(reread, envelope.field, checkpoint)",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: verify reads the field back"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "config.action === 'verify' ? await verifyField",
+      "to": "false ? await verifyField",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: verify reads the field back"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (receipt && !receipt.ok) throw new Error('SAVE_BUTTON_MISSING_OR_AMBIGUOUS');\n  const saved",
+      "to": "const saved",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a missing Save button"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (typeof read.value !== 'string') throw new Error('FIELD_MISSING_OR_AMBIGUOUS');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a missing Save button"
     }
   ]
 }

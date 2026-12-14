@@ -7,14 +7,26 @@ import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {plan} from './se-editor-plan.mjs';
 import {defaultWidget} from './se-editor-default.mjs';
-import {applyTransaction, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, confirmed, reconcile, target} from './se-editor-transaction.mjs';
+import {applyTransaction, planField, applyField, verifyField, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, confirmed, reconcile, target} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
 const sha = (repo, rev) => git(repo, 'rev-parse', '--verify', rev + '^{commit}');
 function release(repo, commit) {
   if (!git(repo, 'branch', '-r', '--contains', commit).split('\n').some((line) => line.trim().startsWith('origin/'))) throw new Error('RELEASE_NOT_ON_FETCHED_ORIGIN');
 }
+/**
+ * A field write names the editor, one layer, one field's visible label, and the literal new value (a string, which may be
+ * empty). It reads no repository, product note, or code plan: only those five keys are kept, and the approval binds them.
+ */
+function fieldRequest(value) {
+  if (typeof value.layer !== 'string' || !value.layer.trim() || typeof value.label !== 'string' || !value.label.trim()
+    || typeof value.value !== 'string') throw new Error('INVALID_FIELD_REQUEST');
+  let editor;
+  try { editor = editorURL(value.editor); } catch { throw new Error('INVALID_EDITOR_URL'); }
+  return {mode: 'field', editor, layer: value.layer, label: value.label, value: value.value};
+}
 export function request(value) {
+  if (value?.mode === 'field') return fieldRequest(value);
   if (!['update', 'create'].includes(value.mode) || !value.repo || !value.to || !value.product) throw new Error('INVALID_REQUEST');
   if (!Array.isArray(value.layers) || !value.layers.length || value.layers.some((v) => typeof v !== 'string' || !v.trim())
     || new Set(value.layers).size !== value.layers.length) throw new Error('INVALID_LAYER_NAMES');
@@ -96,7 +108,7 @@ export async function runEgo(runtime, config) {
     if (envelope && digest(envelope) !== config.approve) throw new Error('PLAN_APPROVAL_HASH_MISMATCH');
     const spec = envelope ? envelope.request : request({...input, ...(config.dir ? {dir: config.dir} : {})});
     if (envelope && config.dir && config.dir !== spec.dir) throw new Error('PLAN_DIRECTORY_MISMATCH');
-    if (envelope) {
+    if (envelope && spec.mode !== 'field') {
       if (sha(spec.repo, spec.to) !== spec.to) throw new Error('COMMIT_CHANGED');
       release(spec.repo, spec.to);
       if (spec.mode === 'create' && createHash('sha256').update(readFileSync(spec.zip)).digest('hex') !== spec.zipHash) throw new Error('ZIP_CHANGED');
@@ -105,6 +117,15 @@ export async function runEgo(runtime, config) {
     const page = task.page('p1');
     const checkpoint = checkpointAt(checkpointFile);
     const persist = (value) => privateJSON(checkpointFile, value);
+    if (config.action === 'plan' && spec.mode === 'field') {
+      stage = 'PLAN_FIELD';
+      await page.goto(spec.editor);
+      const {field} = await planField(page, spec);
+      envelope = {version: 1, request: spec, editor: spec.editor, field};
+      privateJSON(envelopeFile, envelope, true);
+      await task.finish({keep: []});
+      return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), mode: 'field', editor: spec.editor, ...field, saveCount: 1};
+    }
     if (config.action === 'plan') {
       stage = 'PLAN_SOURCE';
       let source = spec.repo, from = spec.from;
@@ -188,6 +209,11 @@ export async function runEgo(runtime, config) {
       }
     }
     await page.goto(envelope.editor);
+    if (spec.mode === 'field') {
+      const done = config.action === 'verify' ? await verifyField(page, envelope, checkpoint, persist) : await applyField(page, envelope, checkpoint, persist);
+      await task.finish({keep: []});
+      return done;
+    }
     if (config.action === 'verify') {
       // A Save whose acknowledgement was lost is reconciled here: the four hashes per layer read back exactly move a
       // save-intent checkpoint to verified, with those hashes, and nothing clicks Save.
