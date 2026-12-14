@@ -1,0 +1,34 @@
+{
+  "mutations": [
+    {
+      "file": "AGENTS.md",
+      "from": " When the change touches a file that a `tests/**/*.mutations.json` names, the session writes the spec in the live checkout's `.cache/issue-<N>/SPEC.md` and hands the change, its tests and its mutations to the `implementador` subagent, which the vault's harness counts as a build step; the session itself reviews the result and runs the gate: on 2026-12-13 a session that changed `se-editor-transaction.mjs`, its tests and its plans in the main conversation reached about 304k tokens of context on a small issue (#82).",
+      "to": "",
+      "test": "tests/unit/agents-implementador.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "to the `implementador` subagent",
+      "to": "to the `general-purpose` subagent",
+      "test": "tests/unit/agents-implementador.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "in the live checkout's `.cache/issue-<N>/SPEC.md` and hands",
+      "to": "in the scratchpad and hands",
+      "test": "tests/unit/agents-implementador.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "; the session itself reviews the result and runs the gate:",
+      "to": ":",
+      "test": "tests/unit/agents-implementador.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "When the change touches a file that a `tests/**/*.mutations.json` names, the session writes",
+      "to": "When the change is large, the session writes",
+      "test": "tests/unit/agents-implementador.test.mjs"
+    }
+  ]
+}
