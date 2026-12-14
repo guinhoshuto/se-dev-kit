@@ -1,0 +1,39 @@
+{
+  "mutations": [
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "browserClose: underLoad(5_000, at)",
+      "to": "browserClose: 5_000",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^the dispatch test's start and close deadlines grow with the load"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "contextClose: underLoad(5_000, at)",
+      "to": "contextClose: 5_000",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^the dispatch test's start and close deadlines grow with the load"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "serverStart: underLoad(5_000, at)",
+      "to": "serverStart: 5_000",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^the dispatch test's start and close deadlines grow with the load"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "serverClose: underLoad(5_000, at)",
+      "to": "serverClose: 5_000",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^the dispatch test's start and close deadlines grow with the load"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "timeout: underLoad(120_000, at)",
+      "to": "timeout: 120_000",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^the dispatch test's start and close deadlines grow with the load"
+    }
+  ]
+}
