@@ -204,7 +204,7 @@ Preparation validates every reference against the deployed `sample-media/manifes
 
 ## Active jobs
 
-`GET /api/v1/active-jobs` needs no capability and returns `{schemaVersion: 1, activeJobs}`: how many jobs of every project hold a lease, that is, are queued or running within their budget, not counting a local job whose server process is gone. It names no project or job, changes nothing, and is never cached; a deployment that predates it answers 404. A local job runs inside the server process, so a session that started the local Studio stops it only at `0` (`studio-client.mjs active`).
+`GET /api/v1/active-jobs` needs no capability and returns `{schemaVersion: 1, activeJobs}`: how many jobs of every project hold a lease, that is, are queued or running within their budget, not counting a local job whose server process is gone. It names no project or job, changes nothing, and is never cached; a deployment that predates it answers 404. A local job runs inside the server process, so a session that started the local Studio stops it only at `0`, through `studio-client.mjs stop`, which asks this count itself (`studio-client.mjs active` prints it).
 
 ## Interactive preview
 
