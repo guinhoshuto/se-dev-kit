@@ -73,7 +73,10 @@ export function completeNote({folder, approve, writer, snapshots, verifyBrowser 
 function main() {
   const [action, ...args] = process.argv.slice(2);
   const option = (key) => args.includes(key) ? args[args.indexOf(key) + 1] : undefined;
-  if (!['plan', 'apply', 'resume-note'].includes(action) || !option('--out') || (action === 'plan' ? !option('--input') || !option('--vault') || !option('--scope') : !option('--approve'))) throw new Error('USAGE_PLAN_INPUT_VAULT_SCOPE_OUT_OR_APPLY_APPROVE_WRITER');
+  // A field write (mode "field") touches no product note: its plan needs no --vault or --scope, and nothing it does
+  // reads or writes the vault.
+  const field = action === 'plan' && option('--input') && readJSON(resolve(option('--input'))).mode === 'field';
+  if (!['plan', 'apply', 'resume-note'].includes(action) || !option('--out') || (action === 'plan' ? !option('--input') || (!field && (!option('--vault') || !option('--scope'))) : !option('--approve'))) throw new Error('USAGE_PLAN_INPUT_VAULT_SCOPE_OUT_OR_APPLY_APPROVE_WRITER');
   const folder = resolve(option('--out')); mkdirSync(folder, {recursive: true, mode: 0o700});
   const lock = join(folder, 'publication.lock');
   try { mkdirSync(lock); } catch { throw new Error('PUBLICATION_LOCKED_RECONCILE'); }
@@ -81,6 +84,10 @@ function main() {
     if (action === 'plan') {
       if (existsSync(join(folder, 'plan.json')) || existsSync(join(folder, 'note-plan.json'))) throw new Error('PLAN_FOLDER_ALREADY_USED');
       const input = readJSON(resolve(option('--input')));
+      if (field) {
+        privateJSON(join(folder, 'request.json'), input, true);
+        return browser('plan', folder);
+      }
       if (option('--dir')) input.dir = option('--dir');
       const ready = prepare({input, vault: resolve(option('--vault')), scope: option('--scope'), draft: option('--proposal') ? readJSON(resolve(option('--proposal'))) : undefined});
       if (ready.ok) return ready;
@@ -91,6 +98,8 @@ function main() {
     }
     if (action === 'apply') {
       const publication = readJSON(join(folder, 'plan.json'));
+      // The approval of a field write is checked by the Ego process itself, against the same plan.json.
+      if (publication.request?.mode === 'field') return browser('apply', folder, option('--approve'));
       if (digest(publication) !== option('--approve')) throw new Error('NOTE_APPROVAL_MISMATCH');
       const note = readJSON(join(folder, 'note-plan.json'));
       if (publication.request.noteBinding?.proposalHash !== digest(note)) throw new Error('NOTE_APPROVAL_MISMATCH');
@@ -98,6 +107,7 @@ function main() {
       const result = browser('apply', folder, option('--approve'));
       if (!result.ok || readJSON(join(folder, 'plan.json')).request.mode !== 'create') return result;
     }
+    if (readJSON(join(folder, 'plan.json')).request?.mode === 'field') throw new Error('FIELD_HAS_NO_NOTE');
     return completeNote({folder, approve: option('--approve'), writer: option('--writer'), snapshots: option('--snapshots'), resume: action === 'resume-note'});
   } finally { rmdirSync(lock); }
 }

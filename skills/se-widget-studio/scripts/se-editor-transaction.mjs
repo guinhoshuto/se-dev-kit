@@ -21,11 +21,12 @@ export function validateUploads(plan) {
     if (!path || tabHash(tab, readFileSync(path, 'utf8')) !== plan.tabs[tab].new) throw new Error('UPLOAD_HASH_MISMATCH');
   }
 }
+/** Loads the page scripts; with a code plan, hands it to them (a field write has none). */
 export async function load(page, plan) {
   requireOK(JSON.parse(await page.evaluate(readFileSync(here + 'se-editor-load.js', 'utf8'))), 'LOAD_REFUSED');
   await page.setInputFiles('#se-editor-load', [here + 'se-editor-read.js', here + 'se-editor-update.js']);
   requireOK(await call(page, 'seEditorLoad'), 'SCRIPT_LOAD_REFUSED');
-  requireOK(await call(page, 'seEditor.use', plan), 'PLAN_REFUSED');
+  if (plan) requireOK(await call(page, 'seEditor.use', plan), 'PLAN_REFUSED');
 }
 export async function call(page, method, argument) {
   return JSON.parse(await page.evaluate(async ({method, argument}) => {
@@ -33,6 +34,14 @@ export async function call(page, method, argument) {
     const owner = parts.length === 1 ? globalThis : globalThis[parts[0]];
     return owner[parts.at(-1)](argument);
   }, {method, argument}));
+}
+/** Like call(), for a method that takes several arguments, as readField(label, layer) and setField(label, value, layer) do. */
+export async function callWith(page, method, args) {
+  return JSON.parse(await page.evaluate(async ({method, args}) => {
+    const parts = method.split('.');
+    const owner = parts.length === 1 ? globalThis : globalThis[parts[0]];
+    return owner[parts.at(-1)](...args);
+  }, {method, args}));
 }
 export async function target(page, url) {
   const seen = await page.evaluate(() => location.origin + location.pathname);
@@ -83,6 +92,15 @@ export async function ready(page, names, {readyMs = 30_000, intervalMs = 200} = 
  * opened by its control and closed again. After Save nothing is toggled (a group's state is saved with the overlay):
  * a label in a closed group passes only when `before` measured the same layer's label whole.
  */
+// A label in a closed group, measured with its group opened by its control and closed again: whole, or it throws.
+async function measuredInGroup(page, text) {
+  const shown = await call(page, 'seEditor.measureInGroup', text);
+  if (!shown?.clicked) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
+  if (shown.restored !== true) throw new Error('GROUP_NOT_RESTORED');
+  if (!shown.status || shown.status.startsWith('closed group')) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
+  if (!shown.ok || shown.status !== 'whole') throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+  return {text, status: shown.status, width: shown.width, room: shown.room, group: 'restored'};
+}
 export async function labels(page, names, {toggle = true, before} = {}) {
   const results = {};
   for (const name of names) {
@@ -100,12 +118,7 @@ export async function labels(page, names, {toggle = true, before} = {}) {
         entries.push({...entry, measuredBeforeSave: true});
         continue;
       }
-      const shown = await call(page, 'seEditor.measureInGroup', entry.text);
-      if (!shown?.clicked) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
-      if (shown.restored !== true) throw new Error('GROUP_NOT_RESTORED');
-      if (!shown.status || shown.status.startsWith('closed group')) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
-      if (!shown.ok || shown.status !== 'whole') throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
-      entries.push({text: entry.text, status: shown.status, width: shown.width, room: shown.room, group: 'restored'});
+      entries.push(await measuredInGroup(page, entry.text));
     }
     results[name] = {...measured, ok: true, labels: entries};
   }
@@ -224,6 +237,91 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
   // Read-only after Save: toggling a group now would leave an unsaved change in the editor.
   const savedLabels = await labels(page, envelope.layers, {toggle: false, before: measured});
   return {ok: true, state: 'saved-and-reopened', confirmation, hashes: after.scans, matched, labels: measured, savedLabels};
+}
+/**
+ * One field's value, read in the reopened editor: the page scripts loaded with no code plan, the editor ready with the
+ * field's layer listed, and readField, which reads only the input of the one field with that label in that layer and
+ * refuses a missing layer, a missing label, or a label two fields share. No other input is read.
+ */
+async function fieldValue(page, layer, label, options) {
+  await load(page);
+  await ready(page, [layer], options);
+  const read = requireOK(await callWith(page, 'seEditor.readField', [label, layer]), 'FIELD_MISSING_OR_AMBIGUOUS');
+  if (typeof read.value !== 'string') throw new Error('FIELD_MISSING_OR_AMBIGUOUS');
+  return read.value;
+}
+/**
+ * The field's label measured shown whole in the selected layer's panel, which readField left open. A label in a closed
+ * group is measured with its group opened and closed again, as labels() does before Save. Missing, cut, ambiguous, or
+ * a panel that overflows stops the field write.
+ */
+export async function fieldLabel(page, label) {
+  const measured = await call(page, 'seEditor.labels', [label]);
+  const entry = measured?.labels?.[0];
+  if (entry?.status === 'whole' && !measured.panel?.overflow) return entry;
+  if (!String(entry?.status).startsWith('closed group') || measured.panel?.overflow) throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+  return measuredInGroup(page, label);
+}
+/** The field's plan, read-only: its current value and its label shown whole. A field that already holds the value stops it. */
+export async function planField(page, spec, options) {
+  await target(page, spec.editor);
+  const old = await fieldValue(page, spec.layer, spec.label, options);
+  const label = await fieldLabel(page, spec.label);
+  if (old === spec.value) throw new Error('FIELD_ALREADY_HAS_VALUE');
+  return {field: {layer: spec.layer, label: spec.label, old, value: spec.value}, measured: label};
+}
+// The value the field shows once written: the value asked for, or the form setField reported it kept (a number field
+// shows 1500 as "1,500"), recorded with the save intent.
+const holds = (read, field, checkpoint) => read === field.value || (typeof checkpoint.shown === 'string' && read === checkpoint.shown);
+function settleField(checkpoint, persist, reread) {
+  if (checkpoint.phase === 'save-intent') {
+    checkpoint.phase = 'verified';
+    checkpoint.reread = reread;
+    persist(checkpoint);
+  }
+}
+/**
+ * Writes the approved field and clicks Save once. The field must still hold the approved old value; a field that already
+ * holds the new one is reported applied with no Save, and a checkpoint past its save intent never clicks Save again.
+ * After Save the editor is reopened by ordinary navigation and the field read back.
+ */
+export async function applyField(page, envelope, checkpoint, persist, options) {
+  const {field} = envelope;
+  await target(page, envelope.editor);
+  const current = await fieldValue(page, field.layer, field.label, options);
+  if (holds(current, field, checkpoint)) {
+    settleField(checkpoint, persist, current);
+    return {ok: true, state: 'already-applied', ...field, reread: current};
+  }
+  // Past its plan (a save intent, a verified Save), a field is never written or saved again: only read back.
+  if (checkpoint.phase !== 'planned') throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
+  if (current !== field.old) throw new Error('FIELD_OLD_VALUE_MISMATCH');
+  const measured = await fieldLabel(page, field.label);
+  const written = await callWith(page, 'seEditor.setField', [field.label, field.value, field.layer]);
+  if (!written?.ok || typeof written.value !== 'string') throw new Error('FIELD_WRITE_REFUSED');
+  await target(page, envelope.editor);
+  checkpoint.phase = 'save-intent';
+  checkpoint.shown = written.value;
+  persist(checkpoint);
+  let receipt;
+  try { receipt = await saveButton(page); } catch { /* A lost receipt still waits for the editor's confirmation. */ }
+  if (receipt && !receipt.ok) throw new Error('SAVE_BUTTON_MISSING_OR_AMBIGUOUS');
+  const saved = await saveConfirmed(page, options);
+  // Ordinary navigation; never accept an unsaved-changes dialog or force a reload.
+  await page.goto(envelope.editor);
+  await target(page, envelope.editor);
+  const reread = await fieldValue(page, field.layer, field.label, options);
+  if (!holds(reread, field, checkpoint)) throw new Error('FIELD_NOT_SAVED_NO_RETRY');
+  settleField(checkpoint, persist, reread);
+  return {ok: true, state: 'saved-and-reopened', confirmation: saved, ...field, reread, measured};
+}
+/** Read-only recovery after a field Save whose acknowledgement was lost: the reopened field holds the new value, or it throws. */
+export async function verifyField(page, envelope, checkpoint, persist, options) {
+  await target(page, envelope.editor);
+  const reread = await fieldValue(page, envelope.field.layer, envelope.field.label, options);
+  if (!holds(reread, envelope.field, checkpoint)) throw new Error('FIELD_NOT_SAVED_NO_RETRY');
+  settleField(checkpoint, persist, reread);
+  return {ok: true, state: 'verified-without-save', ...envelope.field, reread};
 }
 export const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export function privateJSON(path, value, exclusive = false) {

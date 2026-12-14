@@ -41,6 +41,19 @@ Use `mode: "create"` with `product`, `repo`, `to`, delivery `zip` (absolute path
 
 Plan extracts and commits the versioned default Custom widget through `se-editor-default.mjs`, then uses `se-editor-plan.mjs`. The zip's SHA-256 is fixed in the private plan. Apply refuses an existing exact canonical name, clicks New overlay and Start, and writes the new editor ID to `checkpoint.json` before configuring it. Configuration uses exact unique visible controls; UI drift stops instead of guessing. It adds the default widget, sets and checks name/geometry, updates code using the same transaction, then verifies name, geometry and all four tabs after reopening. Do not confuse a matching filename or SHA with proof that a zip contains that commit: verify the release zip through the existing delivery workflow before authorization.
 
+## Field
+
+Write one value in one widget field of a real overlay (an example value on the test overlay, or a field of an overlay the owner named) under the same plan, approval and apply calls, with no Claude in Chrome extension. `request.json` holds `mode: "field"`, the canonical `editor` URL, `layer` (exact name), `label` (the field's whole visible label) and `value` (a string; empty is a value too). Only those five keys are kept: no repository, commit or product note is read, so `--vault`, `--scope`, `--dir` and `--writer` are not needed.
+
+```sh
+node <skill>/scripts/se-editor-publish.mjs plan --input <task>/request.json --out <task>/field
+node <skill>/scripts/se-editor-publish.mjs apply --out <task>/field --approve <approval printed by plan>
+```
+
+Plan loads the page scripts with no code plan, waits for the editor with the layer listed, reads that one field with `readField` (no other input, the OBS link least of all) and measures its label as an update does, a closed group included. It answers `{approval, mode: "field", editor, layer, label, old, value, saveCount: 1}`; the approval binds layer, label, old and new value. Show them in the Save approval box and keep `old`: the owner gets it back if the example goes.
+
+Apply reads the field again (already the new value: `already-applied`, no Save), measures the label, writes with `setField`, records `save-intent` with the value as shown (`1,500` for 1500), clicks Save once, waits for its confirmation, reopens the editor normally and reads the field back: `{state: "saved-and-reopened", layer, label, old, value, reread}`, checkpoint `verified`. `verify` only reads it back; `resume-note` refuses a field write (`FIELD_HAS_NO_NOTE`).
+
 ## Failures and resumption
 
 The command returns compact JSON with `state`, `stage` and a safe error code; no raw browser errors or field contents are printed. Failed operations leave their task pages for diagnosis, preserving unrelated tabs. Inspect the named task's pages and private checkpoint. Successful operations close only pages owned by that task. Do not rerun plan into an existing publication folder.
@@ -51,6 +64,9 @@ The command returns compact JSON with `state`, `stage` and a safe error code; no
 - `GROUP_NOT_RESTORED`: a field group opened for measurement did not close again; no Save. The editor holds that unsaved change: close the group by hand (or leave the editor without saving) before anything else.
 - `SAVE_NOT_CONFIRMED_NO_RETRY`: Save was clicked once, and within 30 s neither did the overlay's PUT answer 200 nor did "Saved!" show. The task's editor page is left as it was, with no navigation (one could abort a save still on its way), and the checkpoint contains `save-intent`. Never click Save again: inspect the task's page (the editor's own message, its network log), then reconcile as below; hashes that still read the old commit mean the save did not persist.
 - `SAVE_UNCERTAIN_RECONCILE_NO_RETRY`, `PERSISTENCE_INCONCLUSIVE_NO_RETRY`: the checkpoint contains `save-intent`. Save may have been accepted with its confirmation shown late. Reapplying or the read-only `verify` reconciles: once every tab of every layer reads back exactly the new commit's hash, the checkpoint becomes `verified` and records the four hashes per layer. Neither ever clicks Save a second time; while the hashes do not match, verify the remote editor before any new operation.
+- `INVALID_FIELD_REQUEST`, `FIELD_MISSING_OR_AMBIGUOUS`, `FIELD_ALREADY_HAS_VALUE`: a field write with no layer, label or string value; a layer or label missing or shared (or a field that is not one text or number input); or a field already holding the value. Nothing was written.
+- `FIELD_OLD_VALUE_MISMATCH`, `FIELD_WRITE_REFUSED`: the field no longer holds the approved old value, or showed another value than the one written; no Save. Leave the editor without saving and plan again.
+- `FIELD_NOT_SAVED_NO_RETRY`: Save was clicked once, but the reopened field lacks the new value; the checkpoint holds `save-intent`. Never Save again: a later apply only reads the field back.
 - `CREATE_ID_UNCERTAIN_RECONCILE`: Start may have created an overlay. Find and reconcile its ID before doing anything else; never create again blindly.
 - `CREATE_CONFIGURATION_UNCERTAIN_RECONCILE`: the ID is known, but configuration may be partial. Inspect that overlay, never add another widget automatically. A known ID in a later checkpoint resumes that overlay.
 - `EGO_OR_UI_INCONCLUSIVE`: inspect the task in Ego (including dialogs/control ownership). Do not dismiss an unsaved-changes dialog, switch profiles or force navigation.

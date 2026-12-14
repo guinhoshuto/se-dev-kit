@@ -82,6 +82,8 @@ Ask once, in one AskUserQuestion box: name the product note the link comes from,
 
 ## Write one field's value
 
+To save one field's value in a real overlay, use the Ego [field mode](se-editor-ego.md#field): one plan, the owner's Save approval, one apply that writes, saves once and reads the field back, with no Claude in Chrome extension. The page-script steps below are the diagnostic path, and the path with the extension, when the field mode stops or for a value that is not saved.
+
 For example values in a customer build tested on an overlay, or any other value in a widget's fields, with no plan and no new commit. Use the test overlay, or the overlay the owner named: a product's overlay is touched only when the owner asks for it by name. Open its editor in one tab, in front, and [load](#load-a-page-script) `se-editor-read.js` and `se-editor-update.js` together, skipping `seEditor.use()`.
 
 ```js

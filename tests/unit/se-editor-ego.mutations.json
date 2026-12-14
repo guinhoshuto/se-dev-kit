@@ -48,6 +48,62 @@
       "to": "true",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^only a line with this run"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "current !== field.old",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: an old value"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!holds(reread, field, checkpoint)",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a reopened editor"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "checkpoint.phase !== 'planned'",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a reopened editor"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "entry?.status === 'whole' && !measured.panel?.overflow",
+      "to": "true",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a missing, ambiguous or cut label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (old === spec.value) throw",
+      "to": "if (false) throw",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode: a field that already holds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (holds(current, field, checkpoint)) {",
+      "to": "if (false) {",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode plans, then writes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (plan) requireOK(await call(page, 'seEditor.use', plan)",
+      "to": "requireOK(await call(page, 'seEditor.use', plan)",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^field mode plans, then writes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "value?.mode === 'field'",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^request\\(\\) checks a field write"
     }
   ]
 }

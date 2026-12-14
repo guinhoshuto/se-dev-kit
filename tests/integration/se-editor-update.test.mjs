@@ -986,6 +986,32 @@ test('Ego transaction saves once, reopens all four tabs, preserves DATA, and rep
   assert.equal((await session.state()).decoyReads, 0);
 });
 
+import {planField, applyField} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+test('Ego field mode writes one field through the page scripts, saves once, and reads it back after reopening', {timeout: 60_000}, async (t) => {
+  // The default UI: the reload after Save drops any ?ui= (README, «Known pitfalls»).
+  const session = await fixture(t, [widget('minimal', FORM, {items: 'a, b', speed: 3})]);
+  if (!session) return;
+  const errors = [];
+  session.page.on('pageerror', (error) => errors.push(error.message));
+  const page = adapter(session.page);
+  const {field} = await planField(page, {mode: 'field', editor: EDITOR, layer: 'minimal', label: ITEMS, value: 'x, y'});
+  assert.deepEqual(field, {layer: 'minimal', label: ITEMS, old: 'a, b', value: 'x, y'});
+  assert.equal((await session.state()).saveClicks, 0, 'the plan writes nothing');
+  const checkpoint = {phase: 'planned'};
+  const phases = [];
+  const result = await applyField(page, {editor: EDITOR, field}, checkpoint, (value) => phases.push(value.phase));
+  assert.equal(result.state, 'saved-and-reopened', JSON.stringify(errors));
+  assert.equal(result.reread, 'x, y');
+  assert.deepEqual(phases, ['save-intent', 'verified']);
+  const state = await session.state();
+  assert.deepEqual({saveClicks: state.saveClicks, decoyReads: state.decoyReads}, {saveClicks: 1, decoyReads: 0});
+  assert.deepEqual(state.widgets[0].fieldData, {items: 'x, y', speed: 3}, 'only the asked field changed');
+  const again = await applyField(page, {editor: EDITOR, field}, checkpoint, () => assert.fail('no second Save'));
+  assert.equal(again.state, 'already-applied');
+  assert.equal((await session.state()).saveClicks, 1);
+  assert.deepEqual(errors, []);
+});
+
 test('Ego transaction refuses changed baseline, ambiguous layer and uncertain Save without writing', {timeout: 60_000}, async (t) => {
   const session = await fixture(t, [widget('minimal')]);
   if (!session) return;

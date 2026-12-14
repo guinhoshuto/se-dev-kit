@@ -121,3 +121,153 @@ test('only a line with this run\'s mark is the answer, on either stream', () => 
   assert.equal(egoAnswer({stdout: `${mark}{"state":"planned"}`, stderr: `${mark} + JSON.stringify(`}, mark), null);
   assert.equal(egoAnswer({stdout: null, stderr: null, error: new Error('spawnSync ego-browser ENOENT')}, mark), null);
 });
+
+// The field mode, against an in-memory editor: each layer's fields by label, what Save keeps, and what a reopened editor
+// shows. A label listed twice in a layer is ambiguous; `status` gives a label's measurement (whole unless said).
+const FIELD_EDITOR = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
+function fieldEditor({fields, status = {}, saveKeeps = true}) {
+  const saved = structuredClone(fields);
+  let shown = structuredClone(saved);
+  const counts = {saveClicks: 0, reads: [], writes: 0, uses: 0};
+  const lookup = (label, layer) => {
+    const entries = (shown[layer] || []).filter((entry) => entry.label === label);
+    return entries.length === 1 ? {ok: true, entry: entries[0]} : {ok: false, error: `${entries.length} fields`};
+  };
+  const methods = {
+    seEditorLoad: () => ({ok: true}),
+    'seEditor.use': () => { counts.uses += 1; return {ok: true}; },
+    'seEditor.ready': () => ({ok: true, hidden: false, rows: 1, missing: [], save: 1}),
+    'seEditor.readField': (label, layer) => {
+      counts.reads.push(label);
+      const found = lookup(label, layer);
+      return found.ok ? {ok: true, layer, label, value: found.entry.value} : found;
+    },
+    'seEditor.setField': (label, value, layer) => {
+      const found = lookup(label, layer);
+      if (!found.ok) return found;
+      const old = found.entry.value;
+      found.entry.value = String(value); counts.writes += 1;
+      return {ok: true, layer, label, old, value: found.entry.value};
+    },
+    'seEditor.labels': ([label]) => ({ok: true, panel: {overflow: false}, labels: [{text: label, status: status[label] || 'whole'}]}),
+    'seEditor.measureInGroup': (label) => ({ok: true, clicked: true, restored: true, status: 'whole', text: label})
+  };
+  const page = {
+    counts,
+    saved: () => saved,
+    goto: async (url) => { assert.equal(url, FIELD_EDITOR); shown = structuredClone(saved); },
+    setInputFiles: async () => {},
+    evaluate: async (fn, argument) => {
+      if (typeof fn === 'string') return JSON.stringify({ok: true});
+      if (argument?.method) {
+        const args = argument.args ?? (argument.argument === undefined ? [] : [argument.argument]);
+        return JSON.stringify(methods[argument.method](...args));
+      }
+      const body = String(fn);
+      if (body.includes('location.origin')) return FIELD_EDITOR;
+      if (body.includes('createTreeWalker')) return {put: true, saved: true};
+      if (body.includes('__seEditorSave')) {
+        counts.saveClicks += 1;
+        if (saveKeeps) Object.assign(saved, structuredClone(shown));
+        return {ok: true};
+      }
+      throw new Error('unexpected evaluate');
+    }
+  };
+  return page;
+}
+async function fieldRun(t, page, input, {tamper} = {}) {
+  const folder = mkdtempSync(join(tmpdir(), 'se-ego-field-'));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  privateJSON(join(folder, 'request.json'), input);
+  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const config = {action: 'plan', input: join(folder, 'request.json'), folder};
+  const planned = await runEgo(runtime, config);
+  if (!planned.ok) return {planned, folder};
+  if (tamper) {
+    const envelope = JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8'));
+    tamper(envelope); privateJSON(join(folder, 'plan.json'), envelope);
+  }
+  const applied = await runEgo(runtime, {...config, action: 'apply', approve: planned.approval});
+  return {planned, applied, folder};
+}
+const fieldInput = (value = 'x, y', label = 'Items') => ({mode: 'field', editor: FIELD_EDITOR, layer: 'Custom widget', label, value});
+const oneLayer = (entries) => ({'Custom widget': entries});
+
+test('field mode plans, then writes one field with one Save, and the reopened editor reads the new value', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}, {label: 'Notes', value: 'kept'}])});
+  const {planned, applied, folder} = await fieldRun(t, page, fieldInput());
+  assert.deepEqual({...planned, plan: undefined, approval: undefined}, {ok: true, state: 'planned', plan: undefined, approval: undefined, mode: 'field', editor: FIELD_EDITOR, layer: 'Custom widget', label: 'Items', old: 'a, b', value: 'x, y', saveCount: 1});
+  assert.equal(applied.state, 'saved-and-reopened', JSON.stringify(applied));
+  assert.equal(applied.reread, 'x, y');
+  assert.equal(page.counts.saveClicks, 1);
+  assert.equal(page.counts.uses, 0, 'no code plan is handed to the page scripts');
+  assert.deepEqual([...new Set(page.counts.reads)], ['Items'], 'no other field is read');
+  assert.deepEqual(page.saved()['Custom widget'].map((entry) => entry.value), ['x, y', 'kept']);
+  assert.equal(JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')).phase, 'verified');
+  const again = await runEgo({taskSpace: async () => ({page: () => page, finish: async () => {}})}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: planned.approval});
+  assert.equal(again.state, 'already-applied');
+  assert.equal(page.counts.saveClicks, 1, 'a second apply finds the value and does not Save');
+});
+
+test('field mode: the approval binds the layer, the label, the old value and the new value', async (t) => {
+  for (const key of ['layer', 'label', 'old', 'value']) {
+    const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}])});
+    const {applied} = await fieldRun(t, page, fieldInput(), {tamper: (envelope) => { envelope.field[key] += '!'; }});
+    assert.equal(applied.error, 'PLAN_APPROVAL_HASH_MISMATCH', key);
+    assert.equal(page.counts.saveClicks, 0, key);
+  }
+});
+
+test('field mode: an old value that changed since the plan stops before Save', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}])});
+  const {applied} = await fieldRun(t, page, fieldInput(), {tamper: () => { page.saved()['Custom widget'][0].value = 'edited'; }});
+  assert.equal(applied.error, 'FIELD_OLD_VALUE_MISMATCH', JSON.stringify(applied));
+  assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0]);
+});
+
+test('field mode: a missing, ambiguous or cut label stops with no write and no Save', async (t) => {
+  const cases = [
+    [fieldEditor({fields: oneLayer([{label: 'Other', value: 'a'}])}), 'FIELD_MISSING_OR_AMBIGUOUS'],
+    [fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}, {label: 'Items', value: 'b'}])}), 'FIELD_MISSING_OR_AMBIGUOUS'],
+    [fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}]), status: {Items: 'cut'}}), 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW'],
+    [fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}]), status: {Items: 'not found'}}), 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW']
+  ];
+  for (const [page, error] of cases) {
+    const {planned} = await fieldRun(t, page, fieldInput());
+    assert.equal(planned.error, error);
+    assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0]);
+  }
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}]), status: {Items: 'closed group, fits'}});
+  assert.equal((await fieldRun(t, page, fieldInput())).applied.state, 'saved-and-reopened', 'a label in a closed group is measured in it');
+});
+
+test('field mode: a field that already holds the value has nothing to approve', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'x, y'}])});
+  assert.equal((await fieldRun(t, page, fieldInput())).planned.error, 'FIELD_ALREADY_HAS_VALUE');
+  const empty = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}])});
+  assert.equal((await fieldRun(t, empty, fieldInput(''))).applied.reread, '', 'an empty value is written like any other');
+});
+
+test('field mode: a reopened editor without the new value stops, with no second Save', async (t) => {
+  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), saveKeeps: false});
+  const {applied, folder, planned} = await fieldRun(t, page, fieldInput());
+  assert.equal(applied.error, 'FIELD_NOT_SAVED_NO_RETRY', JSON.stringify(applied));
+  assert.equal(page.counts.saveClicks, 1);
+  const again = await runEgo({taskSpace: async () => ({page: () => page, finish: async () => {}})}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: planned.approval});
+  assert.equal(again.error, 'SAVE_UNCERTAIN_RECONCILE_NO_RETRY', 'a save-intent checkpoint never clicks Save again');
+  assert.equal(page.counts.saveClicks, 1);
+});
+
+test('request() checks a field write by its mode; update and create still need repo, to and product', () => {
+  const ok = request({...fieldInput(), repo: '/elsewhere', extra: 1});
+  assert.deepEqual(ok, {mode: 'field', editor: FIELD_EDITOR, layer: 'Custom widget', label: 'Items', value: 'x, y'});
+  for (const key of ['layer', 'label']) {
+    assert.throws(() => request({...fieldInput(), [key]: ' '}), /INVALID_FIELD_REQUEST/, key);
+    assert.throws(() => request({...fieldInput(), [key]: undefined}), /INVALID_FIELD_REQUEST/, key);
+  }
+  assert.throws(() => request({...fieldInput(), value: 5}), /INVALID_FIELD_REQUEST/);
+  assert.throws(() => request({...fieldInput(), editor: undefined}), /INVALID_EDITOR_URL/);
+  assert.throws(() => request({...fieldInput(), editor: FIELD_EDITOR + '?key=1'}), /INVALID_EDITOR_URL/);
+  for (const mode of ['update', 'create']) assert.throws(() => request({...fieldInput(), mode}), /INVALID_REQUEST/, mode);
+});
