@@ -47,6 +47,15 @@
 // warns once, in the output and by a macOS notification (RENDER_SLOT_NOTIFY: a program given the title
 // and the text, or off).
 //
+// `node render-slot.ts run --light-disk -- <cmd> [args]` (2026-12-09, BGC-50) keeps the queue and the whole machine
+// check, but asks the check with `--disco-min 0.7` (LIGHT_DISK_MIN_GIB), the harness's floor for light work, in place
+// of the 3 GiB a render needs: memory, the game and renders outside the slot count as before, and the disk only below
+// 0.7 GiB. It is for a heavy step that writes nothing big, like a repo's full test suite; a render never takes it. It
+// combines with --repo, in either order before the `--`; any other option there, or a --repo without its value, is a
+// usage error (2), before the queue. Why: on 2026-12-07 the full `npm test` of the background-creator, which writes
+// nothing big, waited about 4 h in the queue on the 3 GiB floor, 562 times "below the floor of 3.0 GiB", and gave up;
+// run directly with 2.9 GiB free, it passed in about 2 min, 2165 of 2165.
+//
 // `node render-slot.ts hold --rotulo <label> --max <minutes>` (HAR-109, 2026-10-09) holds the slot for a
 // heavy task that is not one shell command: an E2E driven step by step through an MCP (Chrome, the SE
 // Widget Studio), which could only wait for the machine and let another session start a render in the
@@ -244,6 +253,11 @@ export type SlotOptions = {
   batonMs?: number;
   /** false (`vez`): at its turn, with the slot free, it leaves the queue without taking the slot. */
   take?: boolean;
+  /**
+   * With take false (`vez`, HAR-726): at its turn its ticket stays in the queue, written then if it had none, and its
+   * caller takes it out once the baton is in or the turn given back.
+   */
+  keepTicket?: boolean;
   /**
    * `hold --ceder --na-hora` (HAR-336): while it holds the slot, a live product ticket in the queue makes it let go at
    * once, instead of at the end of the round of mutation it covers. Never with `run`: that step is cut short by nobody.
@@ -1064,9 +1078,11 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
       let waitingFor: string;
       let wayOut: string;
       if (next === undefined && !leavesIt) {
-        // `vez`: its turn, with the slot free; the finally below takes the ticket out, and nothing is taken.
+        // `vez`: its turn, with the slot free; the finally below takes the ticket out, unless kept, and nothing is taken.
         if (!take && !exists(dir)) {
           recordSlotEvent(dir, {evento: 'vez', pid: process.pid, rotulo: options.command, repo, bilhete: ticket, espera_s: Math.round((Date.now() - arrival) / 1000)});
+          // HAR-726: a turn with no ticket in the queue, until the baton is in, is a free slot to one that cedes.
+          if (options.keepTicket === true) { joinQueue(); ticket = null; }
           return {inherited: false, release: () => {}};
         }
         if (take && makeSlotDir(dir)) {
@@ -1211,11 +1227,19 @@ const recordCommandGroup = (dir: string, pgid: number) => {
 const machineCheckScript = () => path.join(os.homedir(), 'obsidian', 'AI', 'scripts', 'maquina_livre.py');
 
 /**
+ * The disk floor, in GiB, `run --light-disk` asks the machine check for (BGC-50), in place of its default of 3 GiB,
+ * which renders keep: the harness's floor for light work, the same as ESPERA in cadeia_planos.py, the wait of
+ * fila_noite.py, DISCO_MIN_GIB in mutar_copia.py and the `--disco-min 0.7` of the Workflows' line on a disk below 3 GiB.
+ */
+export const LIGHT_DISK_MIN_GIB = 0.7;
+
+/**
  * Asks the machine check, with the slot in hand, about what the slot does not cover (HAR-32). `busy` is
  * its reason on the answer 3, and null on any other: 0 (free), 4 (not sure) or a check that is missing,
- * fails or times out, which `note` names, so a broken check never keeps a render from running.
+ * fails or times out, which `note` names, so a broken check never keeps a render from running. With `lightDisk`
+ * (BGC-50) it asks for the disk floor of light work, LIGHT_DISK_MIN_GIB, instead of the check's own 3 GiB.
  */
-const checkMachine = async (dir: string, timeoutMs: number): Promise<{busy: string | null; note: string | null}> => {
+const checkMachine = async (dir: string, timeoutMs: number, lightDisk = false): Promise<{busy: string | null; note: string | null}> => {
   const own = process.env.RENDER_SLOT_CHECK ?? '';
   if (own === 'off') return {busy: null, note: null};
   const script = machineCheckScript();
@@ -1229,9 +1253,10 @@ const checkMachine = async (dir: string, timeoutMs: number): Promise<{busy: stri
   // on a machine with 8 GiB free and kept the job giving the slot back for 4 h. The check reads this machine, never
   // the job's Python.
   for (const name of CHECK_ENV_DROPPED) delete env[name];
+  const diskFloor = lightDisk ? ['--disco-min', String(LIGHT_DISK_MIN_GIB)] : [];
   const answer = await new Promise<{status: number | null; out: string; failure: string | null}>((resolve) => {
     let out = '';
-    const check = spawn(program, [...first, '--json', '--fora-da-trava', '--familia', String(process.pid)], {env, stdio: ['ignore', 'pipe', 'ignore']});
+    const check = spawn(program, [...first, '--json', '--fora-da-trava', '--familia', String(process.pid), ...diskFloor], {env, stdio: ['ignore', 'pipe', 'ignore']});
     // Not spawn's own timeout: its timer outlives a check that never started, and kept `run` alive 60 s after its command.
     const timer = setTimeout(() => check.kill('SIGKILL'), timeoutMs);
     const done = (status: number | null, failure: string | null) => { clearTimeout(timer); resolve({status, out, failure}); };
@@ -1248,8 +1273,11 @@ const checkMachine = async (dir: string, timeoutMs: number): Promise<{busy: stri
   return {busy: null, note: `The machine check failed (${answer.failure ?? `exit ${answer.status}`}): running without it.`};
 };
 
-/** What only `run` takes (HAR-32): how long it leaves the slot to the next when the machine is busy, and how long the check may take; and the worktree it guards (--repo). */
-export type RunOptions = {backoffMs?: number; checkTimeoutMs?: number; repo?: string};
+/**
+ * What only `run` takes (HAR-32): how long it leaves the slot to the next when the machine is busy, and how long the check may take; the
+ * worktree it guards (--repo); and whether the check asks for the disk floor of light work (--light-disk, BGC-50), never for a render.
+ */
+export type RunOptions = {backoffMs?: number; checkTimeoutMs?: number; repo?: string; lightDisk?: boolean};
 
 /** The worktree `run --repo` guards: its HEAD and, for each path `git status --porcelain` lists, the sha256 of its content ("" when gone). */
 export type WorktreeState = {head: string; dirty: Record<string, string>};
@@ -1307,7 +1335,7 @@ export const worktreeChanges = (before: WorktreeState, after: WorktreeState): st
  * RENDER_SLOT_BUSY at once. A slot it inherits is not checked: its parent took it.
  */
 const takeSlotToRun = async (options: SlotOptions & RunOptions): Promise<SlotHandle> => {
-  const {backoffMs = BUSY_BACKOFF_MS, checkTimeoutMs = CHECK_TIMEOUT_MS, ...slotOptions} = options;
+  const {backoffMs = BUSY_BACKOFF_MS, checkTimeoutMs = CHECK_TIMEOUT_MS, lightDisk = false, ...slotOptions} = options;
   const log = slotOptions.log ?? ((message: string) => console.log(message));
   const since = slotOptions.since ?? Date.now();
   const waitLimitMs = slotOptions.waitLimitMs ?? WAIT_LIMIT_MS;
@@ -1335,7 +1363,7 @@ const takeSlotToRun = async (options: SlotOptions & RunOptions): Promise<SlotHan
       throw new RenderSlotError(error.code, `${error.detail} It had given the slot back ${gaveBack}× since ${new Date(since).toISOString()}, the machine busy outside it: ${said}.`, error.hint);
     }
     if (slot.inherited) return slot;
-    const {busy, note} = await checkMachine(slotOptions.dir ?? slotDir(), checkTimeoutMs);
+    const {busy, note} = await checkMachine(slotOptions.dir ?? slotDir(), checkTimeoutMs, lightDisk);
     if (note !== null) log(note);
     if (busy === null) return slot;
     slot.release();
@@ -1552,22 +1580,25 @@ export const waitForTurn = async (label: string, maxMinutes = HOLD_MAX_MINUTES, 
   const limitMs = slotOptions.waitLimitMs ?? maxMinutes * 60_000;
   const command = `${VEZ_PREFIX}${label}`;
   try {
-    await acquireRenderSlot({command, log: (message) => console.error(message), ...slotOptions, since, waitLimitMs: Math.max(0, limitMs - (now - since)), cede: false, take: false});
+    await acquireRenderSlot({command, log: (message) => console.error(message), ...slotOptions, since, waitLimitMs: Math.max(0, limitMs - (now - since)), cede: false, take: false, keepTicket: true});
   } catch (error) {
     return gaveUp(error);
   }
   const queue = queueDir(slotOptions.dir ?? slotDir());
   const handBaton = () => writeTicket(queue, BATON_FILE, `${JSON.stringify({protocol: PROTOCOL, pid: process.pid, label, at: Date.now()})}\n`);
+  // The ticket the wait kept in the queue (HAR-726): it was there before this line, and goes out after the baton.
+  const name = ticketName(Math.floor(since), process.pid);
+  const ticketBody = `${JSON.stringify({protocol: PROTOCOL, pid: process.pid, repo: slotOptions.repo ?? defaultRepo(), command, fila: FILA})}\n`;
+  // Under its family's hold the wait kept no ticket: it goes in here, before the line, as for every other turn.
+  touchTicket(queue, name, ticketBody);
   console.log(`Your turn in the render slot queue (pid ${process.pid}, "${command}", there since ${new Date(since).toISOString()}): take the slot now.`);
   if (!confirm) {
     handBaton();
+    removeQuietly(path.join(queue, name));
     return 0;
   }
   // --conferir: the turn stays its own while its caller decides, under the same ticket, beating as in the wait; it
   // takes nothing and frees nothing meanwhile.
-  const name = ticketName(Math.floor(since), process.pid);
-  const ticketBody = `${JSON.stringify({protocol: PROTOCOL, pid: process.pid, repo: slotOptions.repo ?? defaultRepo(), command, fila: FILA})}\n`;
-  writeTicket(queue, name, ticketBody);
   const beat = setInterval(() => touchTicket(queue, name, ticketBody), Math.min(slotOptions.pollMs ?? POLL_MS, TICKET_FRESH_MS / 4));
   let answer: string | null | undefined;
   try {
@@ -1847,6 +1878,27 @@ const optionValue = (args: string[], name: string) => {
   return at >= 0 ? args[at + 1] : undefined;
 };
 
+const USAGE = 'Usage: node render-slot.ts run [--repo <dir>] [--light-disk] -- <command> [args] | hold --rotulo <label> --max <minutes> [--ceder [--na-hora]] | vez --rotulo <label> [--since <ms>] [--max <minutes>] [--conferir] | vez --historico [--horas <n>] [--json] | release --rotulo <label> | status [--json] | move --pid <pid> --up|--down';
+
+/**
+ * The options of `run` between the verb and its `--` (BGC-50): --repo <dir> and --light-disk, in any order. Null on
+ * any other option, a second --repo or one without its value, or no `--`: a usage error, before the queue.
+ */
+export const parseRunArgs = (args: string[]): {command: string[]; options: RunOptions} | null => {
+  const options: RunOptions = {};
+  for (let at = 0; at < args.length; at += 1) {
+    const arg = args[at];
+    const value = args[at + 1];
+    if (arg === '--') return {command: args.slice(at + 1), options};
+    if (arg === '--light-disk') options.lightDisk = true;
+    else if (arg === '--repo' && options.repo === undefined && value !== undefined && value !== '--') {
+      options.repo = value;
+      at += 1;
+    } else return null; // an unknown option, a second --repo or one without its value
+  }
+  return null;
+};
+
 const isMain = () => {
   try {
     return process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
@@ -1858,10 +1910,12 @@ const isMain = () => {
 if (isMain()) {
   const [verb, separator, ...command] = process.argv.slice(2);
   const args = process.argv.slice(3);
-  if (verb === 'run' && separator === '--') {
-    process.exitCode = await runCommand(command);
-  } else if (verb === 'run' && separator === '--repo' && command[0] !== undefined && command[1] === '--') {
-    process.exitCode = await runCommand(command.slice(2), {repo: command[0]});
+  const run = verb === 'run' ? parseRunArgs(args) : null;
+  if (verb === 'run' && run !== null) {
+    process.exitCode = await runCommand(run.command, run.options);
+  } else if (verb === 'run') {
+    console.error(USAGE);
+    process.exitCode = EXIT_USAGE;
   } else if (verb === 'hold') {
     const max = optionValue(args, '--max');
     process.exitCode = await holdSlot(optionValue(args, '--rotulo') ?? '', max === undefined ? NaN : Number(max), {cede: args.includes('--ceder'), atOnce: args.includes('--ceder') && args.includes('--na-hora')});
@@ -1891,7 +1945,7 @@ if (isMain()) {
   } else if (verb === 'status' && separator === '--json' && command.length === 0) {
     console.log(JSON.stringify(slotStatusJson()));
   } else {
-    console.error('Usage: node render-slot.ts run [--repo <dir>] -- <command> [args] | hold --rotulo <label> --max <minutes> [--ceder [--na-hora]] | vez --rotulo <label> [--since <ms>] [--max <minutes>] [--conferir] | vez --historico [--horas <n>] [--json] | release --rotulo <label> | status [--json] | move --pid <pid> --up|--down');
+    console.error(USAGE);
     process.exitCode = EXIT_USAGE;
   }
 }
