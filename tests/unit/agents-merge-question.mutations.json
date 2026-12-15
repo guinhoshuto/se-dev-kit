@@ -1,0 +1,40 @@
+{
+  "mutations": [
+    {
+      "file": "AGENTS.md",
+      "from": ", and never cites the push: the push is not an option of that question, because its permission box asks the owner already, and a question that also offers it asks twice (#84). With the yes:",
+      "to": ". With the yes:",
+      "test": "tests/unit/agents-merge-question.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "and never cites the push: the push is not an option of that question, because",
+      "to": "and offers the push too: the push is an option of that question, because",
+      "test": "tests/unit/agents-merge-question.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "and the push last, in a command of its own, by the merge's sha",
+      "to": "and the push last, by the merge's sha",
+      "test": "tests/unit/agents-merge-question.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "and a question that also offers it asks twice (#84)",
+      "to": "and a question that also offers it is fine (#84)",
+      "test": "tests/unit/agents-merge-question.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "its permission box being the owner's yes",
+      "to": "the question being the owner's yes",
+      "test": "tests/unit/agents-merge-question.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "`gh issue comment <N> --body-file .cache/issue-<N>/comment.md`; the merge in the live checkout (`git merge --no-ff`), then its build as the section above says; and the push last",
+      "to": "`gh issue comment <N> --body-file .cache/issue-<N>/comment.md`; the push last, then the merge in the live checkout (`git merge --no-ff`), then its build as the section above says; and the push",
+      "test": "tests/unit/agents-merge-question.test.mjs"
+    }
+  ]
+}
