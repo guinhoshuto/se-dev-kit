@@ -46,9 +46,9 @@ async function exists(path) {
   }
 }
 
-async function runCli(args) {
+async function runCli(args, nodeArgs = []) {
   try {
-    const {stdout, stderr} = await execFileAsync(process.execPath, [cliPath, ...args], {maxBuffer: 64 * 1024 * 1024});
+    const {stdout, stderr} = await execFileAsync(process.execPath, [...nodeArgs, cliPath, ...args], {maxBuffer: 64 * 1024 * 1024});
     return {code: 0, stdout, stderr};
   } catch (error) {
     return {code: error.code, stdout: error.stdout, stderr: error.stderr};
@@ -232,7 +232,6 @@ test("the CLI refuses a render above the disk budget and --allow-low-disk lets i
     viewport: {width: 430, height: 640},
     output: {width: 16384, height: 16384, format: "png"}
   }));
-  // 600 frames of 16384x16384 px estimate about 176 TiB, beyond any real volume.
   await writeFile(join(root, "recipes", "huge-video.json"), JSON.stringify({
     schemaVersion: 1,
     id: "huge-video",
@@ -240,18 +239,27 @@ test("the CLI refuses a render above the disk budget and --allow-low-disk lets i
     scenes: ["huge"],
     outputs: {screenshots: false, video: {...smallVideo, durationMs: 600_000, fps: 1}}
   }));
+  // Report 1 GiB free inside these CLI processes, independently of the machine running the test.
+  const lowDiskPreload = `data:text/javascript,${encodeURIComponent(`
+    import fs from "node:fs/promises";
+    import {syncBuiltinESMExports} from "node:module";
+    fs.statfs = async () => ({bavail: 262_144, bsize: 4096});
+    syncBuiltinESMExports();
+  `)}`;
+  const runLowDiskCli = (args) => runCli(args, ["--import", lowDiskPreload]);
+  // A passing guard reaches the missing executable without launching Chrome.
+  const flags = ["--browser-path", join(root, "missing-chrome"), "--json", "--allow-unsupported-node"];
   const outputRoot = join(root, "out");
-  // These runs check the disk guard, not the Node.js policy (tests/unit/node-support.test.mjs).
-  const base = ["render", root, "--recipe", "huge-video", "--output", outputRoot, "--json", "--allow-unsupported-node"];
+  const base = ["render", root, "--recipe", "huge-video", "--output", outputRoot, ...flags];
 
-  const refused = await runCli(base);
+  const refused = await runLowDiskCli(base);
   assert.equal(refused.code, 2);
   const refusal = JSON.parse(refused.stderr);
   assert.equal(refusal.code, "OUTPUT_DISK_LOW", refused.stderr);
   assert.match(refusal.hint, /--allow-low-disk/);
   assert.equal(await exists(outputRoot), false);
 
-  const allowed = await runCli([...base, "--allow-low-disk", "--browser-path", join(root, "missing-chrome")]);
+  const allowed = await runLowDiskCli([...base, "--allow-low-disk"]);
   assert.equal(JSON.parse(allowed.stderr).code, "BROWSER_NOT_FOUND", allowed.stderr);
 
   const recordHelp = await runCli(["record", "--help"]);
@@ -261,11 +269,11 @@ test("the CLI refuses a render above the disk budget and --allow-low-disk lets i
   assert.match((await runCli(["render", "--help"])).stdout, /--keep-frames/);
 
   const recordOutput = join(root, "record-out");
-  const recordBase = ["record", root, "--scene", "huge", "--output", recordOutput, "--json", "--allow-unsupported-node"];
-  const recordRefused = await runCli(recordBase);
+  const recordBase = ["record", root, "--scene", "huge", "--output", recordOutput, ...flags];
+  const recordRefused = await runLowDiskCli(recordBase);
   assert.equal(JSON.parse(recordRefused.stderr).code, "OUTPUT_DISK_LOW", recordRefused.stderr);
   assert.equal(await exists(recordOutput), false);
-  const recordAllowed = await runCli([...recordBase, "--allow-low-disk", "--browser-path", join(root, "missing-chrome")]);
+  const recordAllowed = await runLowDiskCli([...recordBase, "--allow-low-disk"]);
   assert.equal(JSON.parse(recordAllowed.stderr).code, "BROWSER_NOT_FOUND", recordAllowed.stderr);
 });
 
