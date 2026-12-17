@@ -401,9 +401,14 @@ export async function assertTimelineFrozen(page: Page, realWaitMs = TIMELINE_CHE
  * `finish`/`animationend` fire once, as chained code expects; finishing it again past its end changes nothing.
  */
 export async function sampleFrameAnimations(page: Page, timelineMs: number): Promise<void> {
-  await Promise.all(
+  await sampleAndFindNextEnd(page, timelineMs);
+}
+
+async function sampleAndFindNextEnd(page: Page, timelineMs: number): Promise<number> {
+  const ends = await Promise.all(
     page.frames().map((frame) =>
       frame.evaluate((sampleTime) => {
+        let nextEnd = Infinity;
         const frameWindow = window as typeof window & {__SWS_ANIMATION_STARTS__?: WeakMap<Animation, number>};
         const starts = frameWindow.__SWS_ANIMATION_STARTS__ ?? new WeakMap<Animation, number>();
         frameWindow.__SWS_ANIMATION_STARTS__ = starts;
@@ -418,11 +423,37 @@ export async function sampleFrameAnimations(page: Page, timelineMs: number): Pro
           } else {
             animation.pause();
             animation.currentTime = local;
+            if (animation.playbackRate > 0) nextEnd = Math.min(nextEnd, startedAt + end);
           }
         }
+        return nextEnd;
       }, timelineMs)
     )
   );
+  return Math.min(...ends);
+}
+
+/**
+ * Keep the single clock jump per step: timers fire once, and animations they start belong
+ * to the destination. Visit intermediate animation ends before that jump. A second sample
+ * at each end picks up the animations started by finished promise continuations.
+ */
+async function advanceScenarioStep(page: Page, fromMs: number, deltaMs: number): Promise<number> {
+  const target = fromMs + deltaMs;
+  let time = fromMs;
+  let nextEnd = await sampleAndFindNextEnd(page, time);
+  for (let count = 0; nextEnd < target; count++) {
+    // Fractional durations can round startedAt + end back to the current sample.
+    // Ensure progress, then throttle runaway sub-frame chains to 60 Hz after 64 ends.
+    const minimum = count < 64 ? Math.max(1, time) * Number.EPSILON : 16;
+    time = Math.max(nextEnd, time + minimum);
+    if (time >= target) break;
+    await sampleFrameAnimations(page, time);
+    nextEnd = await sampleAndFindNextEnd(page, time);
+  }
+  await page.clock.fastForward(deltaMs);
+  await sampleFrameAnimations(page, target);
+  return target;
 }
 
 export interface OpenSceneOptions {
@@ -603,19 +634,19 @@ async function runOneScenario(
       for (const warning of (await settleAndCheckFonts(scene)).warnings) fontWarnings.add(warning);
     };
     await settleFonts();
-    await replayFixture(opened.page, opened.resolved.fixture);
+    let time = await replayFixture(opened.page, opened.resolved.fixture);
     for (const step of scenario.steps) {
       switch (step.action) {
         case "dispatch":
           await captureHostDispatch(opened.page, step.listener, step.event);
-          await opened.page.clock.fastForward(1);
+          time = await advanceScenarioStep(opened.page, time, 1);
           break;
         case "updateFields":
-          await opened.updateFields(step.fieldData);
-          await opened.page.clock.fastForward(1);
+          time += (await opened.updateFields(step.fieldData)).virtualMs;
+          time = await advanceScenarioStep(opened.page, time, 1);
           break;
         case "wait":
-          await opened.page.clock.fastForward(step.ms);
+          time = await advanceScenarioStep(opened.page, time, step.ms);
           break;
         case "assert":
           await settleFonts();

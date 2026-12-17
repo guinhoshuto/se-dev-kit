@@ -2,6 +2,13 @@
   "mutations": [
     {
       "file": "src/scenarios/runner.ts",
+      "from": "time = await advanceScenarioStep(opened.page, time, step.ms);",
+      "to": "await opened.page.clock.fastForward(step.ms); time += step.ms;",
+      "test": "tests/integration/animation-timeline.test.mjs",
+      "name": "scenario dispatch and wait"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
       "from": "await session.send(\"Animation.setPlaybackRate\", {playbackRate: 0});",
       "to": "await session.send(\"Animation.setPlaybackRate\", {playbackRate: 1});",
       "test": "tests/integration/animation-timeline.test.mjs",
