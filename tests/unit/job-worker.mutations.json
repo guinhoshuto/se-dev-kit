@@ -1,0 +1,10 @@
+{
+  "mutations": [
+    {
+      "file": "scripts/job-worker.mjs",
+      "from": "if (job.kind === 'test') process.exit();",
+      "to": "// Wait for every pipe to close naturally.",
+      "test": "tests/integration/job-worker.test.mjs"
+    }
+  ]
+}

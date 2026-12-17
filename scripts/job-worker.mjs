@@ -136,3 +136,9 @@ try {
 // The host decides on whether this file exists, so it appears whole or not at all.
 await writeFile(`${resultPath}.tmp`, JSON.stringify(result));
 await rename(`${resultPath}.tmp`, resultPath);
+
+// A Chrome helper can keep Playwright's stderr pipe referenced even after the bounded
+// browser cleanup. The host waits for exit before reading the result. Only once the test
+// pass is published, run the synchronous exit hooks (including the local slot release).
+// A failed check is reported by result.ok and its report, just as on a natural exit.
+if (job.kind === 'test') process.exit();
