@@ -1,0 +1,11 @@
+{
+  "mutations": [
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "scale: \"css\",",
+      "to": "scale: \"device\",",
+      "test": "tests/integration/capture.test.mjs",
+      "name": "capture uses CSS pixels at deviceScaleFactor 2"
+    }
+  ]
+}

@@ -108,19 +108,21 @@ A scene composes field state and external presentation state:
   "fieldData": {"showTimestamp": true},
   "background": {"id": "ink", "color": "#090b10"},
   "viewport": {"width": 430, "height": 640, "deviceScaleFactor": 1},
-  "output": {"width": 2000, "height": 2000, "format": "png"},
-  "camera": {"id": "centered", "scale": 2.1, "x": 0, "y": 0, "origin": "center center"},
+  "output": {"width": 430, "height": 640, "format": "png"},
+  "camera": {"id": "centered", "scale": 1, "x": 0, "y": 0, "origin": "center center"},
   "captureAtMs": 800
 }
 ```
 
-- `viewport` controls responsive widget layout.
+- `viewport` controls responsive widget layout. During capture, `deviceScaleFactor` sets `window.devicePixelRatio` inside the widget, so a widget that reads it can draw differently. Studio captures in CSS pixels. The example produces a 430 × 640 PNG even at factor 2. With a `crop`, its width and height determine the PNG dimensions instead.
 - `output` controls the external export canvas.
 - `background.image` accepts an allowlisted widget asset, a data URL, or a built-in sample such as `"sws-sample:backdrops/plants.jpg"`. Pair a sample with its manifest `color` so the stage has a matching fallback.
 - Media values in `fieldData` (themes, fixtures, scenes, scenario `updateFields`, and event payloads) may be built-in samples such as `"sws-sample:gallery/streamer-1-blur.jpg"`, or arrays of them for `image-input` fields with `multiple: true`. See [`sample-media/`](../sample-media/README.md); `validate` reports unknown references as `SAMPLE_MEDIA_UNKNOWN`, and names the date of a retired one. It, and the skill client's `import --config` and `catalog --config` on stderr, warn with `FIXTURE_NETWORK_URL` when a whole string value in `channel`, a theme, a fixture, a scene, a scenario, or a recipe is an `http://` or `https://` URL other than a Google Fonts one (`fonts.googleapis.com`, `fonts.gstatic.com`), because the local CLI's runtime network is blocked and a widget that loads it fails the video render (a Studio import captures a public HTTPS URL in a media field, see [API.md](API.md)); FIELDS defaults and links inside a longer text are not checked.
 - A widget's own media file is named by its path relative to the widget root, such as `"studio/media/gallery/01.jpg"`, alone or in an array. List it in `widget.assets` when it lives outside `assets/`, `fonts/`, and `media/`. The widget receives the file's absolute URL, as it would receive an uploaded file's URL in StreamElements, so this works in widgets that resolve media with `new URL(value, location.href)`, and the hosted Studio resolves the same value. The older `"/__sws/widget/studio/media/gallery/01.jpg"` spelling still works locally, but hosted import refuses it.
-- `camera` scales and positions the iframe without changing widget typography.
+- `camera` scales and positions the iframe without changing the widget’s font size. Above scale 1, the browser can enlarge already rasterized text and soften its edges. For sharp close-ups, keep scale 1 and increase the widget’s own size field.
 - `crop` is an optional final clip in output CSS pixels.
+
+In local Chrome captures, Jelly chat text softened at camera scale 3. Device factors 1, 2 and 3 produced byte-identical PNGs in that scene. A simple DOM widget behaved differently. Its 16 px Arial text at scale 2 matched 32 px at scale 1 pixel for pixel after a one-pixel vertical alignment. Check the exported text at actual size.
 
 The interactive Studio and Gallery show the complete output canvas so camera framing remains editable. `crop` is applied to exported screenshots, frames, thumbnails, and videos; inspect a dry run or rendered artifact for the final clipped bounds.
 
