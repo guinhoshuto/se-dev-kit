@@ -11,7 +11,8 @@ How to make store-listing media (cover images, field images, demo and tutorial v
 ## Framing
 
 - **Shadows.** Leave inside the viewport a margin at least as large as the element's offset plus its shadow's offset and blur (for a stacked card: the stack offset + `shadowY` + blur). A shadow that reaches the viewport edge is clipped in every output.
-- **Transparent cutouts.** Render at camera scale 2 with an output of twice the viewport, so the viewport edge is the canvas edge. Check that the four edges are fully transparent (alpha 0): any opaque edge pixel means the cutout is clipped. The backdrop version reuses the same viewport and `fieldData`.
+- **Sharp text.** A camera `scale` above 1 enlarges the widget's 1x raster and softens its text, and the viewport's `deviceScaleFactor` changes nothing (1, 2 and 3 gave byte-identical PNGs, 2026-12-16). For a sharp close-up, capture at camera scale 1 with the widget's largest font size, then scale up only as needed.
+- **Transparent cutouts.** Render at camera scale 1 with an output the size of the viewport, so the viewport edge is the canvas edge; a larger cutout comes from the widget's own size fields, not the camera. Check that the four edges are fully transparent (alpha 0): any opaque edge pixel means the cutout is clipped. The backdrop version reuses the same viewport and `fieldData`.
 - **Cover stage.** A capture for a 16:9 cover stage is rendered 16:9; do not letterbox a square capture into it.
 - **Fonts.** Look for the fallback font in every theme: a Google Font that did not load shows as the browser default, and the manifest's `fonts.issues` says why.
 
