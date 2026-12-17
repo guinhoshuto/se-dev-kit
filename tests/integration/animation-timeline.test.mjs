@@ -12,7 +12,7 @@ import test from "node:test";
 
 import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
-import {assertTimelineFrozen, captureHostDispatch, openScene, sampleFrameAnimations} from "../../dist/scenarios/runner.js";
+import {assertTimelineFrozen, captureHostDispatch, openScene, runScenarios, sampleFrameAnimations} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
 
 const realSleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
@@ -209,4 +209,34 @@ test("an animation sampled at or past its end is finished once: its chain runs, 
 
   for (const ms of [300, 400]) assert.equal(await sampleAt(ms), undefined, `the sample at ${ms} ms does not throw`);
   assert.deepEqual(await state(), {idle: true, finishes: 1, ends: 1, loop: "paused@400", back: "paused@400", backFinished: false}, "twice past the end");
+});
+
+test("scenario dispatch and wait finish chained Web Animations within one wait", async (t) => {
+  const {executablePath} = await detectBrowser();
+  if (!executablePath) return t.skip("No compatible local Chromium executable is installed.");
+  const project = await widget(t, {
+    html: '<div id="block" hidden>Alert</div>',
+    js: `window.addEventListener("onEventReceived", async () => {
+      const block = document.getElementById("block");
+      block.hidden = false;
+      await block.animate({opacity: [0, 1]}, 80).finished;
+      await block.animate({opacity: [1, 0]}, 120).finished;
+      block.hidden = true;
+    });`
+  });
+  project.scenarios.push({id: "alert", filePath: "", value: {schemaVersion: 1, id: "alert", name: "Alert", scene: "still", steps: [
+    {action: "dispatch", listener: "message", event: {data: {text: "go"}}},
+    {action: "assert", selector: "#block", visible: true},
+    // Dispatch already advanced 1 ms. Both fades must finish at exactly 200 ms.
+    {action: "wait", ms: 199},
+    {action: "assert", selector: "#block", visible: false},
+    // A wait ending 1 ms before the entrance finishes must leave the exit its full 120 ms.
+    {action: "dispatch", listener: "message", event: {data: {text: "again"}}},
+    {action: "wait", ms: 78},
+    {action: "assert", selector: "#block", visible: true},
+    {action: "wait", ms: 121},
+    {action: "assert", selector: "#block", visible: false}
+  ]}});
+  const {results} = await runScenarios(project, {browserPath: executablePath});
+  assert.equal(results[0].status, "passed", JSON.stringify(results[0].errors));
 });
