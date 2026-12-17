@@ -74,6 +74,27 @@ function pngDimensions(buffer) {
   return {width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20)};
 }
 
+test("capture uses CSS pixels at deviceScaleFactor 2", async (t) => {
+  const {executablePath} = await detectBrowser();
+  if (!executablePath) return t.skip("No compatible local Chromium executable is installed.");
+  const outputRoot = await mkdtemp(join(tmpdir(), "sws-css-pixels-"));
+  t.after(() => rm(outputRoot, {recursive: true, force: true}));
+  const project = await loadProject({inputDirectory: exampleRoot});
+  const scene = {
+    schemaVersion: 1,
+    id: "css-pixels",
+    name: "CSS pixels",
+    viewport: {width: 430, height: 640, deviceScaleFactor: 2},
+    output: {width: 600, height: 720, format: "png"}
+  };
+  project.scenes.push({id: scene.id, filePath: "", value: scene});
+  const recipe = {schemaVersion: 1, id: scene.id, name: scene.name, scenes: [scene.id], outputs: {screenshots: true}};
+  const result = await renderRecipe(project, recipe, {outputRoot, browserPath: executablePath});
+  const manifest = JSON.parse(await readFile(result.manifestPath, "utf8"));
+  const png = await readFile(join(outputRoot, manifest.artifacts[0].files.screenshot.file));
+  assert.deepEqual(pngDimensions(png), {width: 600, height: 720});
+});
+
 test("capture writes deterministic images, thumbnail, contact sheet, and provenance without deleting unrelated files", {timeout: 120_000}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
