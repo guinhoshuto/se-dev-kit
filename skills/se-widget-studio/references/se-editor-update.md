@@ -11,7 +11,7 @@ The overlay behind a sold widget's StreamElements link, the product's overlay th
 | `se-editor-read.js` | in the editor tab, before the approval and after the reload | reads only: the layer names, each canvas widget's JS and CSS against the plan, the labels in the field panel |
 | `se-editor-update.js` | in the editor tab, after the approval | for each layer: opens its code editor and the HTML, CSS, JS, and Fields tabs, writes, clicks Done; and [one field's value](#write-one-fields-value), by its label |
 
-Every call evaluates to a JSON string. The scripts read no input's value (one of them is the overlay's link for OBS, with its key), but for `readField` and `setField`, which read only a field's own input; they never click Save, and never open the Data tab, but for `readData` and `writeData`, which only the Ego [data mode](se-editor-ego.md#data) calls to replace a layer's DATA (a theme) and which return only key names, key counts and hashes.
+Every call evaluates to a JSON string. The scripts read no input's value (one of them is the overlay's link for OBS, with its key), but for `readField` and `setField`, which read only a field's own input; they never click Save. Only the Ego [data mode](se-editor-ego.md#data) and [export mode](se-editor-ego.md#export) open the Data tab. The former calls `readData` and `writeData` to replace a theme and returns only key names, key counts and hashes. The latter uses `exportLayer` to download all five tabs privately. Never call it manually.
 
 A new product's overlay is [created](#create-a-product-overlay) with the same page scripts, its old code being the default Custom widget's.
 

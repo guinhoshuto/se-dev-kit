@@ -1,0 +1,18 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "return browser('export', resolve(option('--out'))",
+      "to": "return browser('plan', resolve(option('--out'))",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: export"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "layers.push({name, directory, sha256});",
+      "to": "layers.push({name, directory, sha256, tabs});",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: export"
+    }
+  ]
+}
