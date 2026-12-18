@@ -2,6 +2,10 @@
 
 What the Studio does not do yet, or does differently from StreamElements, and what to do instead. Each item names the evidence. Read this before planning marketing media; remove an item when its fix ships.
 
+## Projects
+
+- **Workspace size.** The hosted Studio limits each workspace to 100 projects. A local Studio has no project cap (`lib/projects.ts`, `createProject`).
+
 ## Capture
 
 - **Capture size and text sharpness.** Studio captures in CSS pixels. The PNG takes its dimensions from `crop` or, if absent, `output`. Changing `viewport.deviceScaleFactor` from 1 to 2 changed `window.devicePixelRatio` inside a test widget while both PNGs stayed 400 × 200 (local Chrome, 2026-12-17). A widget may draw differently in response. Camera scales above 1 can magnify rasterized text. Jelly chat looked soft at scale 3 and device factors 1, 2 and 3 gave byte-identical PNGs (2026-12-16). A plain DOM label stayed sharp (2026-12-17). Its 16 px Arial text at scale 2 matched 32 px at scale 1 pixel for pixel after a one-pixel vertical alignment. For large, crisp text, use camera scale 1 and raise the widget’s own size field.

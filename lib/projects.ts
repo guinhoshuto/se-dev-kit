@@ -84,7 +84,7 @@ async function makeRevision(store:ObjectStore,id:string,snapshot:WidgetSnapshot,
 export async function createProject(store:ObjectStore,input:unknown,options:RevisionOptions={}):Promise<{project:ProjectRecord;revision:Revision;token:string;etag:string}> {
   const snapshot=parseSnapshot(input);
   await dailyBudget(store,'projects');
-  await mutateJson(store,'usage/projects.json',{count:0},v=>{if(v.count>=100)throw new HttpError(429,'The personal workspace is limited to 100 projects.');return {count:v.count+1};});
+  await mutateJson(store,'usage/projects.json',{count:0},v=>{if(hostedLimits()&&v.count>=100)throw new HttpError(429,'The personal workspace is limited to 100 projects.');return {count:v.count+1};});
   const id=randomUUID(),token=randomBytes(32).toString('base64url');const now=new Date().toISOString();
   const revision=await makeRevision(store,id,snapshot,options);
   const project:ProjectRecord={id,name:snapshot.name,revisionId:revision.id,accessHash:hash(token),createdAt:now,updatedAt:now};

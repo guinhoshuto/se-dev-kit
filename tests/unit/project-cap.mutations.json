@@ -1,0 +1,18 @@
+{
+  "mutations": [
+    {
+      "file": "lib/projects.ts",
+      "from": "if(hostedLimits()&&v.count>=100)",
+      "to": "if(v.count>=100)",
+      "test": "tests/web/limits.test.ts",
+      "name": "^a local Studio creates the 101st project"
+    },
+    {
+      "file": "lib/projects.ts",
+      "from": "if(hostedLimits()&&v.count>=100)",
+      "to": "if(hostedLimits()&&v.count>100)",
+      "test": "tests/web/limits.test.ts",
+      "name": "^a hosted Studio accepts the 100th project and rejects the 101st"
+    }
+  ]
+}
