@@ -104,11 +104,23 @@ export function request(value) {
   return result;
 }
 async function exact(page, text) {
-  requireOK(await page.evaluate((text) => {
-    const found = [...document.querySelectorAll('button, [role="menuitem"], a')].filter((el) => el.getClientRects().length && el.textContent.trim() === text);
-    if (found.length !== 1 || found[0].disabled) return {ok: false};
-    found[0].click(); return {ok: true};
-  }, text), 'UI_CONTROL_MISSING_OR_AMBIGUOUS');
+  const end = Date.now() + 5000;
+  do {
+    const state = await page.evaluate(text => {
+      const found = [...document.querySelectorAll('button, [role="menuitem"], a, [data-editor-action="Position, size and style toggle expand state"]')]
+        .filter(el => el.getClientRects().length && (el.textContent.trim() === text ||
+          (text === 'Custom widget' && el.matches('[role="menuitem"]') &&
+            el.textContent.trim() === 'Custom widgetBuild custom widgets using HTML, CSS and JavaScript')));
+      if (!found.length) return 'wait';
+      if (found.length !== 1 || found[0].disabled) return 'stop';
+      if (text !== 'Position, size and style' || found[0].getAttribute('aria-expanded') !== 'true') found[0].click();
+      return 'ok';
+    }, text);
+    if (state === 'ok') return;
+    if (state === 'stop') break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  } while (Date.now() < end);
+  throw new Error('UI_CONTROL_MISSING_OR_AMBIGUOUS');
 }
 async function destination(page, spec) {
   requireOK(await page.evaluate(({selector, text}) => {
@@ -118,6 +130,8 @@ async function destination(page, spec) {
 }
 async function geometry(page, spec, write) {
   await exact(page, 'Position, size and style');
+  await page.waitForFunction(() => [...document.querySelectorAll('label')].some(el =>
+    el.getClientRects().length && el.textContent.trim() === 'Width'), undefined, {timeout: 5000});
   const result = await page.evaluate(({spec, write}) => {
     const values = {};
     for (const label of ['Width', 'Height', 'Left', 'Top']) {
@@ -127,6 +141,7 @@ async function geometry(page, spec, write) {
       if (!(input instanceof HTMLInputElement) || input.type === 'password') return {ok: false};
       const key = label.toLowerCase();
       if (write) {
+        input.focus();
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(spec[key]));
         input.dispatchEvent(new Event('input', {bubbles: true})); input.dispatchEvent(new Event('change', {bubbles: true})); input.blur();
       }
@@ -136,18 +151,26 @@ async function geometry(page, spec, write) {
   }, {spec, write});
   return requireOK(result, 'GEOMETRY_UNCONFIRMED');
 }
-async function nameOverlay(page, name, write) {
-  requireOK(await page.evaluate(({name, write}) => {
-    const inputs = document.querySelectorAll('input[aria-label="Overlay name"]');
-    if (inputs.length !== 1) return {ok: false};
-    const input = inputs[0];
+async function nameOverlay(page, name, write, editor) {
+  const selector = 'input[aria-label="Overlay name"]';
+  const visible = ({selector, expected}) => {
+    const inputs = document.querySelectorAll(selector);
+    return inputs.length === 1 && inputs[0].getClientRects().length > 0 && !inputs[0].disabled &&
+      !inputs[0].readOnly && inputs[0].type === 'text' && inputs[0].value === expected;
+  };
+  try {
+    await page.waitForFunction(visible, {selector, expected: write ? 'Unnamed overlay' : name}, {timeout: 15000});
+    await target(page, editor);
     if (write) {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, name);
-      input.dispatchEvent(new Event('input', {bubbles: true}));
-      input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); input.blur();
+      await page.fill(selector, name);
+      await page.press(selector, 'Enter');
+      await page.waitForFunction(visible, {selector, expected: name}, {timeout: 5000});
+      await target(page, editor);
     }
-    return {ok: input.value === name};
-  }, {name, write}), 'OVERLAY_NAME_UNCONFIRMED');
+  } catch (error) {
+    if (error.message === 'TARGET_CHANGED_OR_LOGIN') throw error;
+    throw new Error('OVERLAY_NAME_UNCONFIRMED');
+  }
 }
 const exportFiles = {html: 'index.html', css: 'style.css', js: 'script.js', fields: 'fields.json', data: 'data.json'};
 async function exportWidgets(page, editor, folder) {
@@ -310,14 +333,14 @@ export async function runEgo(runtime, config) {
         if (checkpoint.phase === 'created') {
           if (config.action === 'verify') throw new Error('PUBLICATION_NOT_VERIFIED');
           checkpoint.phase = 'configure-intent'; persist(checkpoint);
-          await nameOverlay(created, spec.name, true);
+          await nameOverlay(created, spec.name, true, checkpoint.editor);
           for (const text of ['Add Widget', 'Static / Custom', 'Custom widget']) await exact(created, text);
           await geometry(created, spec.geometry, true);
           checkpoint.phase = 'configured'; persist(checkpoint);
         }
         const operation = {...envelope, editor: checkpoint.editor};
         await target(created, checkpoint.editor);
-        await nameOverlay(created, spec.name, false);
+        await nameOverlay(created, spec.name, false, checkpoint.editor);
         if (!checkpoint.baseline) { checkpoint.baseline = await observe(created, envelope.code, spec.layers); persist(checkpoint); }
         operation.baseline = checkpoint.baseline;
         let result;
@@ -327,7 +350,7 @@ export async function runEgo(runtime, config) {
           if (!confirmed(observed.scans, envelope.code, spec.layers)) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
           result = {ok: true, state: 'verified-without-save', hashes: observed.scans};
         } else result = await applyTransaction(created, operation, checkpoint, persist);
-        await nameOverlay(created, spec.name, false);
+        await nameOverlay(created, spec.name, false, checkpoint.editor);
         await geometry(created, spec.geometry, false);
         await target(created, checkpoint.editor);
         const receipt = {version: 1, kind: 'se-editor-publication', planDigest: digest(envelope), product: spec.product,

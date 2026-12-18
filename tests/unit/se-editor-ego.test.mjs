@@ -819,3 +819,33 @@ test('publish: export needs no vault or approval, keeps DATA private and refuses
   assert.equal(readFileSync(join(out, 'layer-1', 'data.json'), 'utf8'), '{"private":true}');
   assert.equal(run().printed.error, 'NEW_EXPORT_FOLDER_REQUIRED');
 });
+
+test('created editor waits for hydration, confirms the name and adds the described Custom widget only once', async t => {
+  const {folder, spec} = fixture(t), input = join(folder, 'request.json'), file = join(folder, 'checkpoint.json');
+  const envelope = {request: request(spec), code: {}, layers: spec.layers}, editor = spec.defaultPage;
+  privateJSON(input, spec); privateJSON(join(folder, 'plan.json'), envelope); privateJSON(file, {phase: 'created', editor});
+  const actions = [], field = {value: 'Unnamed overlay', type: 'text', getClientRects: () => [1]};
+  const titles = ['Add Widget', 'Static / Custom', 'Custom widgetBuild custom widgets using HTML, CSS and JavaScript'];
+  let hydrated = false;
+  const document = {querySelectorAll: sel => sel.startsWith('input') ? (hydrated ? [field] : []) : [{
+    getClientRects: () => [1], matches: () => true, textContent: titles[actions.length - 2] || 'Position, size and style',
+    click: () => actions.push('click'), getAttribute: () => 'true'
+  }]};
+  const page = {
+    goto: async url => assert.equal(url, editor),
+    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, location: new URL(editor), arg}),
+    waitForFunction: async (fn, arg) => {
+      if (!arg) throw new Error('FIXTURE_GEOMETRY_BOUNDARY');
+      if (!hydrated) { assert.equal(await page.evaluate(fn, arg), false); hydrated = true; }
+      assert.equal(await page.evaluate(fn, arg), true);
+    },
+    fill: async (sel, value) => { actions.push(value); },
+    press: async (sel, key) => { actions.push(key); field.value = actions[0]; }
+  };
+  const apply = () => runEgo({taskSpace: async () => ({page: () => page})}, {action: 'apply', folder, input, approve: digest(envelope)});
+  assert.equal((await apply()).error, 'FIXTURE_GEOMETRY_BOUNDARY');
+  assert.deepEqual(actions, [spec.name, 'Enter', 'click', 'click', 'click']);
+  assert.equal(checkpointAt(file).phase, 'configure-intent');
+  assert.equal((await apply()).error, 'CREATE_CONFIGURATION_UNCERTAIN_RECONCILE');
+  assert.equal(actions.length, 5);
+});
