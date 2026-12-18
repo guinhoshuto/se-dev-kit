@@ -1,6 +1,16 @@
 # Ego publication
 
-Publish through the real StreamElements UI with Ego, never an unofficial mutation API. Read the installed `ego-browser skill` and check the machine before the first browser operation. Use Node 24. Inputs, uploads, plan, checkpoint, `result.json` and evidence belong in the task's `.cache/` directory; keep them private and out of git. Nothing reads authentication inputs or OBS links. Update and create never read DATA; only the [Data](#data) mode reads a layer's DATA, and only key names, key counts and hashes leave the page, never a value. Page-script source, widget source and a theme's text travel from local files to the page without entering agent context.
+Publish through the real StreamElements UI with Ego, never an unofficial mutation API. Read the installed `ego-browser skill` and check the machine before the first browser operation. Use Node 24. Inputs, uploads, plan, checkpoint, `result.json` and evidence belong in the task's `.cache/` directory; keep them private and out of git. Nothing reads authentication inputs or OBS links. Update and create never read DATA. In [Data](#data) mode only key names, key counts and hashes leave the page. [Export](#export) transfers raw tabs directly to private local files. Page-script source, widget source and a theme's text travel from local files to the page without entering agent context.
+
+## Export
+
+For “download this widget from the StreamElements editor”, write `{"mode":"export","editor":"https://streamelements.com/overlay/<24 hex ID>/editor"}` to a private request file. Use a new output directory under an existing task folder.
+
+```sh
+node <skill>/scripts/se-editor-publish.mjs export --input <task>/request.json --out <task>/export
+```
+
+This reads every custom widget layer in list order, including duplicate names. It opens each tab through its active panel and clicks Done without editing or saving. No plan, approval, vault or apply step is involved. Each `layer-1`, `layer-2`, … holds `index.html`, `style.css`, `script.js`, `fields.json` and `data.json` exactly as shown by Monaco. The result and `result.json` list the layer names, directories and SHA-256 of each file. Keep the files out of agent context and git. If any layer lacks a readable code editor or a tab is ambiguous, treat the whole output as incomplete. Never Save the inspection tab. Retry with a fresh output directory.
 
 ## Update
 

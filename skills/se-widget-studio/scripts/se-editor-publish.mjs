@@ -20,8 +20,8 @@ export function preflightNote(note, publication, checkpoint = {}) {
   const expected = checkpoint.editor || publication.request.editor;
   if (current.link && current.link !== expected?.replace(/\/$/, '')) throw new Error('NOTE_EDITOR_APPEARED_RECONCILE');
 }
-function browser(action, folder, approve) {
-  const args = [ego, action, '--input', join(folder, 'request.json'), '--out', folder];
+function browser(action, folder, approve, input = join(folder, 'request.json')) {
+  const args = [ego, action, '--input', input, '--out', folder];
   if (approve) args.push('--approve', approve);
   const run = spawnSync(process.execPath, args, {encoding: 'utf8', maxBuffer: 1024 * 1024});
   let result;
@@ -73,6 +73,10 @@ export function completeNote({folder, approve, writer, snapshots, verifyBrowser 
 function main() {
   const [action, ...args] = process.argv.slice(2);
   const option = (key) => args.includes(key) ? args[args.indexOf(key) + 1] : undefined;
+  if (action === 'export') {
+    if (!option('--input') || !option('--out')) throw new Error('USAGE_EXPORT_INPUT_OUT');
+    return browser('export', resolve(option('--out')), undefined, resolve(option('--input')));
+  }
   // A field write (mode "field") or a layer's DATA swap (mode "data") touches no product note: its plan needs no --vault
   // or --scope, and nothing it does reads or writes the vault.
   const NOTELESS = ['field', 'data'];

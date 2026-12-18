@@ -1475,3 +1475,38 @@ test('Ego data mode stops before any Save on a key off its default, two editors 
   assert.deepEqual({saveClicks: state.saveClicks, decoyReads: state.decoyReads}, {saveClicks: 0, decoyReads: 0});
   assert.deepEqual(state.widgets.map(({fieldData}) => fieldData), [{speed: 3}, before]);
 });
+
+import {createHash} from 'node:crypto';
+
+test('Ego export reads five exact tabs per layer without Save, writes or unrelated input reads', async (t) => {
+  const widgets = [
+    widget('../same', OLD, {speed: 3, text: 'private fixture 💚'}),
+    widget('../same', {...NEW, css: '/* café */\r\n' + NEW.css}, {speed: 9})
+  ];
+  const session = await fixture(t, widgets, {ui: 'collapsible', options: {expanded: 'Settings'}});
+  if (!session) return;
+  const page = adapter(session.page);
+  page.goto = (url) => session.page.goto(url + '?ui=collapsible');
+  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const folder = join(root, 'export');
+  await mkdir(folder);
+  const input = join(folder, 'request.json');
+  privateJSON(input, {mode: 'export', editor: EDITOR});
+  const result = await runEgo(runtime, {action: 'export', input, folder});
+  assert.equal(result.ok, true);
+  const layers = widgets.map(({name, html, css, js, fields, fieldData}, i) => {
+    const directory = 'layer-' + (i + 1);
+    // The fixture's Monaco tabs reformat FIELDS and show compact DATA.
+    const files = {'index.html': html, 'style.css': css, 'script.js': js,
+      'fields.json': JSON.stringify(JSON.parse(fields), null, 2), 'data.json': JSON.stringify(fieldData)};
+    const sha256 = {};
+    for (const [file, expected] of Object.entries(files)) {
+      assert.deepEqual(readFileSync(join(folder, directory, file)), Buffer.from(expected));
+      sha256[file] = createHash('sha256').update(expected).digest('hex');
+    }
+    return {name, directory, sha256};
+  });
+  assert.deepEqual(result, {ok: true, mode: 'export', state: 'exported', saveCount: 0, layers});
+  const {saveClicks, writes, decoyReads} = await session.state();
+  assert.deepEqual({saveClicks, writes, decoyReads}, {saveClicks: 0, writes: 0, decoyReads: 0});
+});

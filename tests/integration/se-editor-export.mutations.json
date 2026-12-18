@@ -1,0 +1,32 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "tabs[key] = found.model.getValue();",
+      "to": "tabs[key] = found.model.getValue().trim();",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego export"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "await selectRow(rows[index])",
+      "to": "await selectRow(rows[0])",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego export"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "return {ok: true, tabs};",
+      "to": "document.querySelector(\"#overlay-url\").value; return {ok: true, tabs};",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego export"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "const tabs = {};\n    for (const key of [...TABS, 'data'])",
+      "to": "document.querySelector(\"#save\").click(); const tabs = {};\n    for (const key of [...TABS, 'data'])",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego export"
+    }
+  ]
+}

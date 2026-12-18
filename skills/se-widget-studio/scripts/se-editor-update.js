@@ -2,8 +2,8 @@
  * The writing half of the page script that moves a sold widget's overlay to a new commit in the real StreamElements
  * overlay editor (references/se-editor-update.md). Load it with or after `se-editor-read.js`, in the same tab, and only once
  * the owner approved the update: it selects layers, opens the code editor and its HTML, CSS, JS, and Fields tabs,
- * writes code, and clicks Done. Nothing here clicks Save. Only readData and writeData, which the Ego `data` mode calls,
- * touch the Data tab; no other call opens or writes it.
+ * writes code, and clicks Done. Nothing here clicks Save. Only the Ego data and export modes open
+ * the Data tab. Only writeData writes it. exportLayer returns private source to the local exporter only.
  *
  *   seEditor.attach()                  // a file input, for the browser tool's file upload of the plan's `upload` paths
  *   await seEditor.files()             // the uploaded files, checked against the plan
@@ -338,7 +338,10 @@
     if (matching.length !== 1) {
       return {ok: false, error: matching.length ? `${matching.length} layers are named "${name}": rename one or tell them apart first.` : `No layer is named "${name}".`};
     }
-    const [row] = matching;
+    return selectRow(matching[0]);
+  };
+  const selectRow = async (row) => {
+    const {name} = row;
     const isSelected = () => {
       const selected = layerRows().filter((other) => other.marked());
       return selected.length === 1 && selected[0].item === row.item;
@@ -482,7 +485,7 @@
     return {...result, clicked: true, restored};
   };
 
-  // A layer's DATA (its fields' values) and its FIELDS, for the Ego `data` mode only: the Data and Fields tabs both hold
+  // Tab lookup for Ego data and export: the Data and Fields tabs both hold
   // JSON in Monaco, so a tab's editor is never picked by language, nor among the dialog's visible editors (on 2026-12-07
   // that read the wrong one): it is the one editor inside the panel the selected tab names by `aria-controls`.
   const panelTabs = {data: ['data', 'fielddata'], fields: ['fields']};
@@ -490,7 +493,7 @@
     const box = dialog();
     if (!box) return {ok: false, error: 'No code editor is open.'};
     if (!(await waitFor(() => typeof monaco !== 'undefined' && monaco.editor, 10000))) return {ok: false, error: 'The code editor has no Monaco.'};
-    const names = panelTabs[kind];
+    const names = panelTabs[kind] || [NAV[kind]];
     const tabs = [...box.querySelectorAll('[role="tab"]')].filter((el) => names.includes(el.textContent.trim().toLowerCase()))
       .concat(names.flatMap((name) => [...box.querySelectorAll(`.md-nav-item[name="${name}" i]`)]));
     const found = [...new Set(tabs.map((el) => el.closest('.md-nav-item') || el))];
@@ -507,6 +510,24 @@
     const editors = monaco.editor.getEditors().filter((editor) => panel.contains(editor.getContainerDomNode()));
     if (editors.length !== 1) return {ok: false, error: `The ${kind} panel holds ${editors.length} editors.`};
     return {ok: true, model: editors[0].getModel()};
+  };
+  // Use the position in a checked list, since several layers may have the same name.
+  const exportLayer = async ({index, names}) => {
+    if (hidden() || dialog()) return {ok: false};
+    const rows = await listedLayers();
+    if (!rows[index] || rows.length !== names.length || rows.some((row, i) => row.name !== names[i])) return {ok: false};
+    const selected = await selectRow(rows[index]);
+    if (!selected.ok) return selected;
+    press(openEditorButton());
+    if (!(await waitFor(dialog, 3000))) return {ok: false};
+    const tabs = {};
+    for (const key of [...TABS, 'data']) {
+      const found = await tabEditor(key);
+      if (!found.ok || !found.model) return {ok: false};
+      tabs[key] = found.model.getValue();
+    }
+    if (!(await done()).ok) return {ok: false};
+    return {ok: true, tabs};
   };
   const short16 = async (text) => (await sha256(text)).slice(0, 16);
   const plainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -569,6 +590,7 @@
   api.readField = async (label, layer) => masked(await readField(label, layer));
   api.setField = async (label, value, layer) => masked(await setField(label, value, layer));
   api.codeEditorOpen = () => out({ok: true, open: Boolean(dialog())});
+  api.exportLayer = async (spec) => out(await exportLayer(spec));
   api.readData = async (spec) => out(await readData(spec));
   api.writeData = async (text) => out(await writeData(text));
   return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'showLayers()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)', 'codeEditorOpen()', 'await readData(spec)', 'await writeData(text)']});

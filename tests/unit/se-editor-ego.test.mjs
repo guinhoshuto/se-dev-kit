@@ -138,6 +138,8 @@ function fieldEditor({fields, status = {}, saveKeeps = true, shows = (value) => 
   };
   const methods = {
     seEditorLoad: () => ({ok: true}),
+    'seEditor.layers': () => ({ok: true, layers: Object.keys(shown)}),
+    'seEditor.exportLayer': () => ({ok: true, tabs: {html: '', css: '', js: '', fields: '{}', data: '{"private":true}'}}),
     'seEditor.use': () => { counts.uses += 1; return {ok: true}; },
     'seEditor.ready': () => ({ok: true, hidden: false, rows: 1, missing: [], save: 1}),
     'seEditor.readField': (label, layer) => {
@@ -748,4 +750,18 @@ test('publish: an update plan without --vault or --scope still stops with the us
     assert.deepEqual([run.status, run.printed], [1, usage], extra.join(' '));
     assert.ok(!existsSync(out), 'nothing is created before the usage check');
   }
+});
+
+test('publish: export needs no vault or approval, keeps DATA private and refuses an existing destination', (t) => {
+  const {folder, publish} = fieldEgo(t);
+  const input = join(folder, 'request.json');
+  privateJSON(input, {mode: 'export', editor: FIELD_EDITOR});
+  const out = join(folder, 'export');
+  const run = () => publish('export', '--input', input, '--out', out);
+  const {status, printed} = run();
+  assert.deepEqual([status, printed.state, printed.saveCount], [0, 'exported', 0]);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'result.json'), 'utf8')), printed);
+  assert.doesNotMatch(JSON.stringify(printed), /private/);
+  assert.equal(readFileSync(join(out, 'layer-1', 'data.json'), 'utf8'), '{"private":true}');
+  assert.equal(run().printed.error, 'NEW_EXPORT_FOLDER_REQUIRED');
 });

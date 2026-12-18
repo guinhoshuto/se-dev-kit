@@ -2,12 +2,12 @@
 /** Short entry point. Data stays in local JSON files; Ego receives paths, never widget text in agent context. */
 import {createHash, randomBytes} from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {readFileSync, mkdirSync, realpathSync, rmdirSync} from 'node:fs';
+import {readFileSync, writeFileSync, mkdirSync, realpathSync, rmdirSync} from 'node:fs';
 import {resolve, join, posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {plan, tabHash} from './se-editor-plan.mjs';
 import {defaultWidget} from './se-editor-default.mjs';
-import {applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, confirmed, reconcile, target} from './se-editor-transaction.mjs';
+import {call, load, ready, applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, confirmed, reconcile, target} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
 const sha = (repo, rev) => git(repo, 'rev-parse', '--verify', rev + '^{commit}');
@@ -75,6 +75,7 @@ function dataRequest(value) {
   return {mode: 'data', editor, layer: value.layer, repo, to, theme, reset: [...reset]};
 }
 export function request(value) {
+  if (value?.mode === 'export') return {mode: 'export', editor: editorURL(value.editor)};
   if (value?.mode === 'field') return fieldRequest(value);
   if (value?.mode === 'data') return dataRequest(value);
   if (!['update', 'create'].includes(value.mode) || !value.repo || !value.to || !value.product) throw new Error('INVALID_REQUEST');
@@ -146,12 +147,49 @@ async function nameOverlay(page, name, write) {
     return {ok: input.value === name};
   }, {name, write}), 'OVERLAY_NAME_UNCONFIRMED');
 }
+const exportFiles = {html: 'index.html', css: 'style.css', js: 'script.js', fields: 'fields.json', data: 'data.json'};
+async function exportWidgets(page, editor, folder) {
+  await page.goto(editor);
+  await target(page, editor);
+  await load(page);
+  if ((await ready(page, [])).closed) {
+    requireOK(await call(page, 'seEditor.showLayers'), 'LAYERS_CLOSED');
+    await ready(page, []);
+  }
+  const {layers: names} = requireOK(await call(page, 'seEditor.layers'), 'NO_LAYERS');
+  const layers = [];
+  for (const [index, name] of names.entries()) {
+    await target(page, editor);
+    const {tabs} = requireOK(await call(page, 'seEditor.exportLayer', {index, names}), 'EXPORT_LAYER_FAILED');
+    const directory = 'layer-' + (index + 1);
+    const path = join(folder, directory);
+    mkdirSync(path, {mode: 0o700});
+    const sha256 = {};
+    for (const [tab, file] of Object.entries(exportFiles)) {
+      const bytes = Buffer.from(tabs[tab], 'utf8');
+      writeFileSync(join(path, file), bytes, {mode: 0o600, flag: 'wx'});
+      sha256[file] = createHash('sha256').update(bytes).digest('hex');
+    }
+    layers.push({name, directory, sha256});
+  }
+  return {ok: true, mode: 'export', state: 'exported', saveCount: 0, layers};
+}
+
 export async function runEgo(runtime, config) {
   let stage = 'START';
   let task;
   try {
     const input = readJSON(config.input);
     const folder = resolve(config.folder);
+    if (config.action === 'export' || input.mode === 'export') {
+      stage = 'EXPORT';
+      if (config.action !== 'export' || input.mode !== 'export') throw new Error('EXPORT_ACTION_REQUIRED');
+      const {editor} = request(input);
+      task = await runtime.taskSpace('SE export ' + digest({folder}).slice(0, 16));
+      const result = await exportWidgets(task.page('p1'), editor, folder);
+      await task.finish({keep: []});
+      return result;
+    }
     const envelopeFile = join(folder, 'plan.json');
     const checkpointFile = join(folder, 'checkpoint.json');
     let envelope = config.action !== 'plan' ? readJSON(envelopeFile) : null;
@@ -293,6 +331,7 @@ export async function runEgo(runtime, config) {
     await task.finish({keep: []});
     return result;
   } catch (error) {
+    if (stage === 'EXPORT') return {ok: false, state: 'stopped', stage, error: 'EXPORT_INCOMPLETE', taskSpaceId: task?.spaceId};
     // Keep the task's pages for diagnosis, never close someone else's tabs or dismiss a dialog.
     return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', ...(Array.isArray(error.keys) ? {keys: error.keys} : {}), resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
   }
@@ -323,12 +362,16 @@ function entryPoint() {
 if (entryPoint()) {
   const [action, ...args] = process.argv.slice(2);
   const option = (key) => args[args.indexOf(key) + 1];
-  if (!['plan', 'apply', 'verify'].includes(action) || !args.includes('--input') || !args.includes('--out') || (action !== 'plan' && !args.includes('--approve'))) {
-    console.log('Usage: node se-editor-ego.mjs plan|apply|verify --input <request.json> --out <task-folder> [--dir <customer-build>] [--approve <plan-sha256>]');
+  if (!['plan', 'apply', 'verify', 'export'].includes(action) || !args.includes('--input') || !args.includes('--out') || (['apply', 'verify'].includes(action) && !args.includes('--approve'))) {
+    console.log('Usage: node se-editor-ego.mjs plan|apply|verify|export --input <request.json> --out <task-folder> [--dir <customer-build>] [--approve <plan-sha256>]');
     process.exit(2);
   }
   const config = {action, input: resolve(option('--input')), folder: resolve(option('--out')), dir: args.includes('--dir') ? option('--dir') : null, approve: args.includes('--approve') ? option('--approve') : null};
   if (action === 'plan') mkdirSync(config.folder, {recursive: true, mode: 0o700});
+  if (action === 'export') {
+    try { mkdirSync(config.folder, {mode: 0o700}); }
+    catch { console.log(JSON.stringify({ok: false, error: 'NEW_EXPORT_FOLDER_REQUIRED'})); process.exit(1); }
+  }
   const mark = answerMark();
   const script = `const m = await import(${JSON.stringify(modulePath)}); console.log(${JSON.stringify(mark)} + JSON.stringify(await m.runEgo({taskSpace}, ${JSON.stringify(config)})));`;
   let result;
@@ -338,7 +381,7 @@ if (entryPoint()) {
   finally { rmdirSync(lock); }
   // Do not forward Ego diagnostics: URLs, console messages or field content must not enter agent context.
   const answer = egoAnswer(result, mark);
-  if (answer) privateJSON(join(config.folder, 'result.json'), answer);
+  if (answer) privateJSON(join(config.folder, 'result.json'), answer, action === 'export');
   console.log(JSON.stringify(answer || {ok: false, error: 'EGO_UNAVAILABLE_OR_INTERRUPTED', state: 'inspect-task-before-retry'}));
   process.exit(answer?.ok ? 0 : 1);
 }
