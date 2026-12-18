@@ -275,17 +275,33 @@ export async function runEgo(runtime, config) {
         await page.goto('https://streamelements.com/dashboard/overlays');
         await destination(page, spec.destination);
         requireOK(await page.evaluate((name) => ({ok: ![...document.querySelectorAll('a, span')].some((el) => el.textContent.trim() === name)}), spec.name), 'DUPLICATE_OVERLAY_RECONCILE');
+        // A noopener tab can escape the task. Navigate only its own dashboard page.
+        stage = 'OPEN_CREATE';
+        const href = await page.evaluate(() => {
+          if (location.href !== 'https://streamelements.com/dashboard/overlays') return null;
+          const links = [...document.querySelectorAll('button, [role="menuitem"], a')]
+            .filter(el => el.getClientRects().length && el.textContent.trim() === 'New overlay');
+          return links.length === 1 && links[0].tagName === 'A' && !links[0].disabled ? links[0].href : null;
+        });
+        if (href !== 'https://streamelements.com/overlay/new/editor?er=1') throw new Error('INVALID_CREATE_LINK');
+        await page.goto(href);
+        if (await page.evaluate(() => location.href) !== href) throw new Error('CREATE_TARGET_CHANGED');
+        await page.waitForFunction(() => [...document.querySelectorAll('button, [role="menuitem"], a')]
+          .some(el => el.getClientRects().length && el.textContent.trim() === 'Start' && !el.disabled));
+        // Fence allocation before dispatch, including a lost response to the click.
         checkpoint.phase = 'create-intent'; persist(checkpoint);
-        const popup = page.waitForEvent('popup');
-        await exact(page, 'New overlay');
-        const created = await popup;
-        await created.waitForLoadState();
-        await exact(created, 'Start');
-        await created.waitForSelector('input[aria-label="Overlay name"]');
-        const idURL = await created.evaluate(() => location.origin + location.pathname);
+        stage = 'START_CREATE';
+        requireOK(await page.evaluate(expected => {
+          const found = [...document.querySelectorAll('button, [role="menuitem"], a')]
+            .filter(el => el.getClientRects().length && el.textContent.trim() === 'Start');
+          if (location.href !== expected || found.length !== 1 || found[0].disabled) return {ok: false};
+          found[0].click(); return {ok: true};
+        }, href), 'UI_CONTROL_MISSING_OR_AMBIGUOUS');
+        await page.waitForSelector('input[aria-label="Overlay name"]');
+        const idURL = await page.evaluate(() => location.origin + location.pathname);
         checkpoint.editor = editorURL(idURL); checkpoint.phase = 'created'; persist(checkpoint);
-        // Only the newly allocated page is used from this point onward.
-        return await finishCreate(created);
+        stage = 'APPLY';
+        return await finishCreate(page);
       }
       await page.goto(checkpoint.editor);
       return await finishCreate(page);

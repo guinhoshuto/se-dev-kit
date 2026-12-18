@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -32,6 +33,59 @@ test('publication pins release identity, exact zip SHA and explicit geometry', (
   assert.throws(() => request(spec), /RELEASE_NOT_ON_FETCHED_ORIGIN/);
   assert.throws(() => editorURL('https://streamelements.com/overlay/0123456789abcdef01234567/secret'), /INVALID_EDITOR_URL/);
   assert.ok(folder);
+});
+test('create navigates the unique noopener link in the task page and fences an uncertain Start', async (t) => {
+  const {folder, spec} = fixture(t);
+  const input = join(folder, 'request.json'); privateJSON(input, spec);
+  const envelope = {request: request(spec), code: {}, layers: spec.layers};
+  privateJSON(join(folder, 'plan.json'), envelope);
+  const config = {action: 'apply', input, folder, approve: digest(envelope)};
+  const phase = () => checkpointAt(join(folder, 'checkpoint.json')).phase;
+  const dashboard = 'https://streamelements.com/dashboard/overlays';
+  const create = 'https://streamelements.com/overlay/new/editor?er=1';
+  const visits = [], starts = [];
+  let location, clicks = 0, redirect = false, ambiguous = false;
+  const visible = (textContent) => ({textContent, getClientRects: () => [1]});
+  const link = {...visible('New overlay'), tagName: 'A', href: create, target: '_blank',
+    rel: 'noopener noreferrer', click: () => { clicks++; }};
+  const document = {querySelectorAll: selector => {
+    if (selector === '#account') return [visible(spec.destination.text)];
+    if (location.href === dashboard) return ambiguous ? [link, link] : [link];
+    return [{...visible('Start'), click: () => starts.push([location.href, phase()])}];
+  }};
+  const page = {
+    goto: async url => { visits.push([url, phase()]); location = new URL(redirect && url === create ? spec.defaultPage : url); },
+    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, location, arg}),
+    waitForFunction: async fn => { if (!await page.evaluate(fn)) throw Error('timeout'); },
+    waitForSelector: async () => { throw Error('lost after Start'); },
+  };
+  const runtime = {taskSpace: async () => ({page: label => label === 'p1' ? page : undefined})};
+  const apply = () => runEgo(runtime, config);
+  link.href = create.replace('.com/', '.com.invalid/');
+  assert.equal((await apply()).error, 'INVALID_CREATE_LINK');
+  assert.deepEqual(visits, [[dashboard, 'planned']]);
+  link.href = create;
+  ambiguous = true;
+  assert.equal((await apply()).error, 'INVALID_CREATE_LINK');
+  ambiguous = false;
+  redirect = true;
+  const changed = await apply();
+  assert.equal(changed.stage, 'OPEN_CREATE');
+  assert.equal(changed.error, 'CREATE_TARGET_CHANGED');
+  assert.deepEqual(starts, []);
+  assert.equal(phase(), 'planned');
+  redirect = false;
+  const lost = await apply();
+  assert.equal(lost.stage, 'START_CREATE');
+  assert.equal(lost.error, 'EGO_OR_UI_INCONCLUSIVE');
+  assert.equal(clicks, 0);
+  assert.deepEqual(visits.slice(-2), [[dashboard, 'planned'], [link.href, 'planned']]);
+  assert.deepEqual(starts, [[link.href, 'create-intent']]);
+  assert.equal(phase(), 'create-intent');
+  const count = visits.length;
+  assert.equal((await apply()).error, 'CREATE_ID_UNCERTAIN_RECONCILE');
+  assert.equal(visits.length, count);
+  assert.equal(starts.length, 1);
 });
 test('create uncertain allocation and altered authorized plan stop before another UI action', async (t) => {
   const {folder, spec} = fixture(t);
