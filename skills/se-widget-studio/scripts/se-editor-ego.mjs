@@ -122,9 +122,14 @@ async function resumeNamed(task, page, envelope, checkpoint, mark) {
     return {ok: named.length === 1 && named[0].url === editor && named[0].lines.some(t => t.startsWith('1080p')) &&
       cards.filter(c => c.url === editor).length === 1};
   }, {editor, name: spec.name}), 'NAMED_CARD_MISMATCH');
-  const empty = () => page.evaluate(() => document.body.innerText.includes('Start building your stream by adding a widget') &&
+  const empty = (menu = false) => page.evaluate(menu => {
+    const dialogs = [...document.querySelectorAll('[role=dialog], dialog[open]')];
+    if (menu ? dialogs.length !== 1 || document.getElementById(dialogs[0].getAttribute('aria-labelledby'))?.innerText !== 'Add widget'
+      : dialogs.length !== 0) return false;
+    return document.body.innerText.includes('Start building your stream by adding a widget') &&
     document.querySelector('[aria-label="Undo (ctrl+z)"]')?.disabled === true &&
-    !document.querySelector('iframe, [data-editor-action="Select widget"], [role=dialog], dialog[open]'));
+      !document.querySelector('iframe, [data-editor-action="Select widget"]');
+  }, menu);
   if (!checkpoint.named) {
     if (!await empty()) throw new Error('NAMED_EDITOR_NOT_EMPTY');
     checkpoint.named = {binding, steps: []};
@@ -133,7 +138,8 @@ async function resumeNamed(task, page, envelope, checkpoint, mark) {
     for (const [step, role] of [['MENU', 'button[name="Add Widget"]'], ['CATEGORY', 'menuitem[name="Static / Custom"]'],
       ['ADD_INTENT', 'menuitem[name="Custom widget Build custom widgets using HTML, CSS and JavaScript"]']]) {
       await target(page, editor);
-      if (!await empty()) throw new Error('NAMED_EDITOR_NOT_EMPTY');
+      await page.waitForSelector('loc=role:' + role, {timeout: 5000});
+      if (!await empty(step !== 'MENU')) throw new Error('NAMED_EDITOR_NOT_EMPTY');
       mark(step);
       await page.click('loc=role:' + role);
     }
@@ -181,8 +187,36 @@ async function destination(page, spec) {
     return {ok: found.length === 1};
   }, spec), 'DESTINATION_NOT_CONFIRMED');
 }
-async function geometry(page, spec, write) {
+export async function geometry(page, spec, write) {
   await exact(page, 'Position, size and style');
+  const panel = '[data-editor-action="Position, size and style toggle expand state"]';
+  if (await page.evaluate(selector => Boolean(document.querySelector(selector)), panel)) {
+    const probe = ({panel, desired}) => {
+      const headers = document.querySelectorAll(panel);
+      if (headers.length !== 1 || headers[0].getAttribute('aria-expanded') !== 'true') return false;
+      const section = document.getElementById(headers[0].getAttribute('aria-controls'));
+      return ['Width', 'Height', 'Left', 'Top'].every(label => {
+        const inputs = document.querySelectorAll('input[aria-label="' + label + '"]');
+        const input = inputs[0];
+        return inputs.length === 1 && section?.contains(input) && input.type === 'text' && !input.readOnly &&
+          !input.disabled && input.getClientRects().length > 0 && /^-?\d+$/.test(input.value) &&
+          (!desired || Number(input.value) === desired[label.toLowerCase()]);
+      });
+    };
+    await page.waitForFunction(probe, {panel}, {timeout: 5000});
+    if (write) {
+      for (const label of ['Width', 'Height', 'Left', 'Top']) {
+        const selector = 'input[aria-label="' + label + '"]';
+        if (!await page.evaluate(probe, {panel})) throw new Error('GEOMETRY_UNCONFIRMED');
+        const value = String(spec[label.toLowerCase()]);
+        if (await page.evaluate(sel => document.querySelector(sel).value, selector) === value) continue;
+        await page.fill(selector, value);
+        await page.press(selector, 'Tab');
+      }
+    }
+    await page.waitForFunction(probe, {panel, desired: spec}, {timeout: 5000});
+    return requireOK({ok: await page.evaluate(probe, {panel, desired: spec})}, 'GEOMETRY_UNCONFIRMED');
+  }
   await page.waitForFunction(() => [...document.querySelectorAll('label')].some(el =>
     el.getClientRects().length && el.textContent.trim() === 'Width'), undefined, {timeout: 5000});
   const result = await page.evaluate(({spec, write}) => {

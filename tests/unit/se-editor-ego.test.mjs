@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {geometry, request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
 import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
 function fixture(t) {
@@ -827,7 +827,7 @@ test('created editor waits for hydration, confirms the name and adds the describ
   const actions = [], field = {value: 'Unnamed overlay', type: 'text', getClientRects: () => [1]};
   const titles = ['Add Widget', 'Static / Custom', 'Custom widgetBuild custom widgets using HTML, CSS and JavaScript'];
   let hydrated = false;
-  const document = {querySelectorAll: sel => sel.startsWith('input') ? (hydrated ? [field] : []) : [{
+  const document = {querySelector: () => null, querySelectorAll: sel => sel.startsWith('input') ? (hydrated ? [field] : []) : [{
     getClientRects: () => [1], matches: () => true, textContent: titles[actions.length - 2] || 'Position, size and style',
     click: () => actions.push('click'), getAttribute: () => 'true'
   }]};
@@ -860,7 +860,9 @@ test('named recovery checks identity and emptiness and never dispatches twice af
   const doc = {
     body: {innerText: 'Start building your stream by adding a widget'},
     querySelector: sel => sel.includes('Undo') ? {disabled: true} : empty ? null : {},
-    querySelectorAll: () => [{type: 'text', value: spec.name, getClientRects: () => [1]}]
+    getElementById: () => ({innerText: 'Add widget'}),
+    querySelectorAll: sel => sel.startsWith('[role=dialog]') ? (clicks.length ? [{getAttribute: () => 'heading'}] : []) :
+      [{type: 'text', value: spec.name, getClientRects: () => [1]}]
   };
   const page = {
     evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document: doc, location: new URL(editor), arg}),
@@ -868,6 +870,7 @@ test('named recovery checks identity and emptiness and never dispatches twice af
       if (!arg) throw new Error('LAYER_NOT_READY');
       assert.equal(await page.evaluate(fn, arg), true);
     },
+    waitForSelector: async () => {},
     click: async sel => {
       clicks.push(sel);
       if (sel.includes('Build custom widgets')) {
@@ -900,4 +903,25 @@ test('named recovery checks identity and emptiness and never dispatches twice af
   assert.equal((await apply()).error, 'LAYER_NOT_READY');
   assert.equal(clicks.length, 3);
   assert.equal(checkpointAt(file).phase, 'configure-intent');
+});
+
+test('geometry uses only the four aria-labelled textboxes inside the expanded position panel', async () => {
+  const fields = new Map(['Width', 'Height', 'Left', 'Top'].map((key, i) =>
+    ['input[aria-label="' + key + '"]', {value: ['290', '180', '0', '0'][i], type: 'text', getClientRects: () => [1]}]));
+  const header = {textContent: 'Position, size and style', getClientRects: () => [1], getAttribute: () => 'true'};
+  let inside = false;
+  const document = {querySelectorAll: s => [fields.get(s) || header], querySelector: s => fields.get(s) || header,
+    getElementById: () => ({contains: () => inside})};
+  const page = {
+    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, arg}),
+    waitForFunction: async (fn, arg) => { if (!await page.evaluate(fn, arg)) throw Error('unconfirmed'); },
+    fill: async (s, value) => { fields.get(s).value = value; },
+    press: async (s, key) => assert.equal(key, 'Tab')
+  };
+  const spec = {width: 960, height: 540, left: 480, top: 270};
+  await assert.rejects(geometry(page, spec, true), /unconfirmed/);
+  inside = true;
+  await geometry(page, spec, true);
+  assert.deepEqual([...fields.values()].map(x => x.value), ['960', '540', '480', '270']);
+  await geometry(page, spec, false);
 });
