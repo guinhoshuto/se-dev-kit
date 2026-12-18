@@ -11,7 +11,7 @@ import {createProject, dailyBudget} from '../../lib/projects';
 import {POST as preview} from '../../app/api/studio/projects/[id]/preview/route';
 import {randomBytes} from 'node:crypto';
 import {parseSnapshot} from '../../lib/schema';
-import {LocalStore} from '../../lib/storage';
+import {LocalStore, readJson, writeJson} from '../../lib/storage';
 import {temporaryDirectory} from './temporary';
 import {fakeMachineCheck} from './fake-machine-check';
 import {underLoad} from '../unit/load.mjs';
@@ -66,6 +66,24 @@ test('video length, frame rate, variants and capture time are capped only on Ver
     // Structural limits stay: they bound a revision, not a quota.
     assert.throws(() => parseSnapshot({...input, widget: {...input.widget, viewport: {width: 4097, height: 640}}}), /4096/);
   });
+});
+
+test('a local Studio creates the 101st project', async () => {
+  const store = new LocalStore(await temporaryDirectory('sws-local-projects-'));
+  await writeJson(store, 'usage/projects.json', {count: 100});
+  const {revision} = await as('local', () => createProject(store, input));
+  assert.equal(revision.status, 'ready');
+  assert.deepEqual(await readJson(store, 'usage/projects.json'), {count: 101});
+});
+
+test('a hosted Studio accepts the 100th project and rejects the 101st', async () => {
+  const store = new LocalStore(await temporaryDirectory('sws-hosted-projects-'));
+  await writeJson(store, 'usage/projects.json', {count: 99});
+  await as('hosted', async () => {
+    await createProject(store, input);
+    await assert.rejects(createProject(store, input), {status: 429, message: /100 projects/});
+  });
+  assert.deepEqual(await readJson(store, 'usage/projects.json'), {count: 100});
 });
 
 test('the daily project, job and upload budgets count only on Vercel', async () => {
