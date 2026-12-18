@@ -2,8 +2,6 @@
 
 What the Studio does not do yet, or does differently from StreamElements, and what to do instead. Each item names the evidence. Read this before planning marketing media; remove an item when its fix ships.
 
-## Projects
-
 - **Workspace size.** The hosted Studio limits each workspace to 100 projects. A local Studio has no project cap (`lib/projects.ts`, `createProject`).
 
 ## Capture
