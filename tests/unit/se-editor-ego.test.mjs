@@ -849,3 +849,55 @@ test('created editor waits for hydration, confirms the name and adds the describ
   assert.equal((await apply()).error, 'CREATE_CONFIGURATION_UNCERTAIN_RECONCILE');
   assert.equal(actions.length, 5);
 });
+
+test('named recovery checks identity and emptiness and never dispatches twice after a lost layer click', async t => {
+  const {folder, spec} = fixture(t), input = join(folder, 'request.json'), file = join(folder, 'checkpoint.json');
+  const envelope = {request: request(spec), code: {}, layers: spec.layers}, editor = spec.defaultPage;
+  privateJSON(input, spec); privateJSON(join(folder, 'plan.json'), envelope);
+  const config = {action: 'apply', folder, input, approve: digest(envelope), named: editor};
+  const clicks = [];
+  let empty = false, cardName = spec.name;
+  const doc = {
+    body: {innerText: 'Start building your stream by adding a widget'},
+    querySelector: sel => sel.includes('Undo') ? {disabled: true} : empty ? null : {},
+    querySelectorAll: () => [{type: 'text', value: spec.name, getClientRects: () => [1]}]
+  };
+  const page = {
+    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document: doc, location: new URL(editor), arg}),
+    waitForFunction: async (fn, arg) => {
+      if (!arg) throw new Error('LAYER_NOT_READY');
+      assert.equal(await page.evaluate(fn, arg), true);
+    },
+    click: async sel => {
+      clicks.push(sel);
+      if (sel.includes('Build custom widgets')) {
+        assert.equal(checkpointAt(file).named.steps.at(-1), 'ADD_INTENT');
+        throw new Error('LOST_LAYER_RESPONSE');
+      }
+    }
+  };
+  const dashboard = {evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {arg, document: {
+    links: [{...new URL(editor), origin: new URL(editor).origin, pathname: new URL(editor).pathname, textContent: 'Edit',
+      parentElement: {parentElement: {parentElement: {innerText: cardName + '\n1080p · Edited Dec 17'}}}}],
+    querySelectorAll: () => [{textContent: spec.destination.text, getClientRects: () => [1]}]
+  }})};
+  const runtime = {taskSpace: async () => ({page: label => label === 'p1' ? page : dashboard,
+    tabs: async () => [{openedBy: 'agent', url: 'https://streamelements.com/dashboard/overlays', label: 'p2'}]})};
+  const apply = () => runEgo(runtime, config);
+  assert.equal((await apply()).error, 'NAMED_EDITOR_MISMATCH');
+  privateJSON(file, {phase: 'save-intent', editor});
+  assert.equal((await apply()).error, 'NAMED_CHECKPOINT_MISMATCH');
+  privateJSON(file, {phase: 'configure-intent', editor});
+  cardName = 'Another overlay';
+  assert.equal((await apply()).error, 'NAMED_CARD_MISMATCH');
+  cardName = spec.name;
+  assert.equal((await apply()).error, 'NAMED_EDITOR_NOT_EMPTY');
+  assert.equal(clicks.length, 0);
+  empty = true;
+  assert.equal((await apply()).error, 'LOST_LAYER_RESPONSE');
+  assert.equal((await runEgo(runtime, {...config, named: undefined})).error, 'NAMED_RESUME_REQUIRED');
+  assert.equal((await runEgo(runtime, {...config, named: undefined, action: 'verify'})).error, 'NAMED_RESUME_REQUIRED');
+  assert.equal((await apply()).error, 'LAYER_NOT_READY');
+  assert.equal(clicks.length, 3);
+  assert.equal(checkpointAt(file).phase, 'configure-intent');
+});

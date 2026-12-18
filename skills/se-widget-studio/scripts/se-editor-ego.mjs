@@ -2,7 +2,7 @@
 /** Short entry point. Data stays in local JSON files; Ego receives paths, never widget text in agent context. */
 import {createHash, randomBytes} from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
-import {readFileSync, writeFileSync, mkdirSync, realpathSync, rmdirSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, rmdirSync} from 'node:fs';
 import {resolve, join, posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {plan, tabHash} from './se-editor-plan.mjs';
@@ -103,6 +103,59 @@ export function request(value) {
   }
   return result;
 }
+// Explicit recovery of a named editor only. Never navigate away from a possibly unsaved layer.
+async function resumeNamed(task, page, envelope, checkpoint, mark) {
+  const {editor} = checkpoint, {request: spec} = envelope;
+  const binding = digest({editor, plan: digest(envelope)});
+  if (checkpoint.phase !== 'configure-intent' || checkpoint.baseline || checkpoint.receiptHash ||
+      spec.layers.length !== 1 ||
+      spec.layers[0] !== 'Custom widget') throw new Error('NAMED_CHECKPOINT_MISMATCH');
+  await nameOverlay(page, spec.name, false, editor);
+  const dashboards = (await task.tabs()).filter(t => t.openedBy === 'agent' && t.url === 'https://streamelements.com/dashboard/overlays');
+  if (dashboards.length !== 1) throw new Error('NAMED_DASHBOARD_REQUIRED');
+  const dashboard = task.page(dashboards[0].label);
+  await destination(dashboard, spec.destination);
+  requireOK(await dashboard.evaluate(({editor, name}) => {
+    const links = [...document.links].filter(a => a.textContent.trim() === 'Edit' && a.pathname.endsWith('/editor'));
+    const cards = links.map(a => ({url: a.origin + a.pathname, lines: a.parentElement.parentElement.parentElement.innerText.split('\n')}));
+    const named = cards.filter(c => c.lines.includes(name));
+    return {ok: named.length === 1 && named[0].url === editor && named[0].lines.some(t => t.startsWith('1080p')) &&
+      cards.filter(c => c.url === editor).length === 1};
+  }, {editor, name: spec.name}), 'NAMED_CARD_MISMATCH');
+  const empty = () => page.evaluate(() => document.body.innerText.includes('Start building your stream by adding a widget') &&
+    document.querySelector('[aria-label="Undo (ctrl+z)"]')?.disabled === true &&
+    !document.querySelector('iframe, [data-editor-action="Select widget"], [role=dialog], dialog[open]'));
+  if (!checkpoint.named) {
+    if (!await empty()) throw new Error('NAMED_EDITOR_NOT_EMPTY');
+    checkpoint.named = {binding, steps: []};
+  }
+  if (!checkpoint.named.steps.includes('ADD_INTENT')) {
+    for (const [step, role] of [['MENU', 'button[name="Add Widget"]'], ['CATEGORY', 'menuitem[name="Static / Custom"]'],
+      ['ADD_INTENT', 'menuitem[name="Custom widget Build custom widgets using HTML, CSS and JavaScript"]']]) {
+      await target(page, editor);
+      if (!await empty()) throw new Error('NAMED_EDITOR_NOT_EMPTY');
+      mark(step);
+      await page.click('loc=role:' + role);
+    }
+  }
+  mark('CHECK_LAYER');
+  await page.waitForFunction(() => document.querySelectorAll('iframe').length === 1 &&
+    !document.body.innerText.includes('Start building your stream by adding a widget'), undefined, {timeout: 10000});
+  await target(page, editor);
+  await load(page, envelope.code);
+  await ready(page, spec.layers);
+  requireOK(await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('li[data-editor-action="Select widget"]')];
+    return {ok: rows.length === 1 && rows[0].hasAttribute('data-selected') &&
+      rows[0].querySelector(':scope > span')?.textContent.trim() === 'Custom widget' && document.querySelectorAll('iframe').length === 1};
+  }), 'NAMED_LAYER_MISMATCH');
+  mark('GEOMETRY');
+  await geometry(page, spec.geometry, true);
+  await geometry(page, spec.geometry, false);
+  checkpoint.phase = 'configured';
+  mark('CONFIGURED');
+}
+
 async function exact(page, text) {
   const end = Date.now() + 5000;
   do {
@@ -247,7 +300,18 @@ export async function runEgo(runtime, config) {
     task = await runtime.taskSpace('SE publish ' + digest({folder}).slice(0, 16));
     const page = task.page('p1');
     const checkpoint = checkpointAt(checkpointFile);
-    const persist = (value) => privateJSON(checkpointFile, value);
+    const persist = value => {
+      if (value.named && ['save-intent', 'verified'].includes(value.phase) && !value.named.steps.includes(value.phase)) {
+        stage = value.phase;
+        value.named.steps.push(stage);
+      }
+      privateJSON(checkpointFile, value);
+    };
+    if (checkpoint.named && checkpoint.named.binding !== digest({editor: checkpoint.editor, plan: digest(envelope)}))
+      throw new Error('NAMED_CHECKPOINT_MISMATCH');
+    if (config.named !== undefined && (config.action !== 'apply' || spec.mode !== 'create' ||
+        !config.named || editorURL(config.named) !== checkpoint.editor || existsSync(join(folder, 'receipt.json'))))
+      throw new Error('NAMED_EDITOR_MISMATCH');
     if (config.action === 'plan' && spec.mode === 'field') {
       stage = 'PLAN_FIELD';
       await page.goto(spec.editor);
@@ -326,7 +390,18 @@ export async function runEgo(runtime, config) {
         stage = 'APPLY';
         return await finishCreate(page);
       }
-      await page.goto(checkpoint.editor);
+      function mark(step) {
+        stage = step;
+        if (checkpoint.named) { checkpoint.named.steps.push(step); persist(checkpoint); }
+      }
+      if (config.named !== undefined) {
+        stage = 'NAMED_IDENTITY';
+        await resumeNamed(task, page, envelope, checkpoint, mark);
+      } else {
+        if (checkpoint.named && (config.action !== 'verify' ||
+            !['save-intent', 'verified', 'publication-verified'].includes(checkpoint.phase))) throw new Error('NAMED_RESUME_REQUIRED');
+        await page.goto(checkpoint.editor);
+      }
       return await finishCreate(page);
       async function finishCreate(created) {
         if (checkpoint.phase === 'configure-intent') throw new Error('CREATE_CONFIGURATION_UNCERTAIN_RECONCILE');
@@ -341,15 +416,24 @@ export async function runEgo(runtime, config) {
         const operation = {...envelope, editor: checkpoint.editor};
         await target(created, checkpoint.editor);
         await nameOverlay(created, spec.name, false, checkpoint.editor);
+        if (checkpoint.named) mark('READ_TABS');
         if (!checkpoint.baseline) { checkpoint.baseline = await observe(created, envelope.code, spec.layers); persist(checkpoint); }
         operation.baseline = checkpoint.baseline;
         let result;
         if (config.action === 'verify') {
+          if (checkpoint.named && checkpoint.phase === 'save-intent') await reconcile(created, operation, checkpoint, persist);
           if (!['verified', 'publication-verified'].includes(checkpoint.phase)) throw new Error('PUBLICATION_NOT_VERIFIED');
           const observed = await observe(created, envelope.code, spec.layers);
           if (!confirmed(observed.scans, envelope.code, spec.layers)) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
           result = {ok: true, state: 'verified-without-save', hashes: observed.scans};
-        } else result = await applyTransaction(created, operation, checkpoint, persist);
+        } else {
+          if (checkpoint.named) mark('APPLY_TABS');
+          result = await applyTransaction(created, operation, checkpoint, persist);
+        }
+        if (checkpoint.named) {
+          if (result.confirmation) checkpoint.named.confirmation = result.confirmation;
+          mark('CHECK_PUBLICATION');
+        }
         await nameOverlay(created, spec.name, false, checkpoint.editor);
         await geometry(created, spec.geometry, false);
         await target(created, checkpoint.editor);
@@ -423,6 +507,7 @@ if (entryPoint()) {
     process.exit(2);
   }
   const config = {action, input: resolve(option('--input')), folder: resolve(option('--out')), dir: args.includes('--dir') ? option('--dir') : null, approve: args.includes('--approve') ? option('--approve') : null};
+  if (args.includes('--resume-named')) config.named = option('--resume-named') || '';
   if (action === 'plan') mkdirSync(config.folder, {recursive: true, mode: 0o700});
   if (action === 'private-test') {
     try { mkdirSync(config.folder, {mode: 0o700}); }
