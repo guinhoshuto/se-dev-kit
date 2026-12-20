@@ -10,10 +10,11 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 
-import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {CLEANUP_TIMEOUT_MS, CLOSE_TIMEOUT_MS, LAUNCH_RETRIES, LAUNCH_TIMEOUT_MS, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
-import {assertTimelineFrozen, captureHostDispatch, openScene, runScenarios, sampleFrameAnimations} from "../../dist/scenarios/runner.js";
+import {SETTLE_DEADLINE_MS, assertTimelineFrozen, captureHostDispatch, openScene, runScenarios, sampleFrameAnimations} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
+import {chromeTimeout} from "../unit/load.mjs";
 
 const realSleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 /** The value, or the error's code and message: a refusal is compared by assertion instead of failing the test as an exception. */
@@ -100,7 +101,22 @@ async function fadeOpacities(opened) {
   return levels;
 }
 
-test("a 160 ms fade captured with a 400 ms stall starts at opacity 0 on the frozen timeline, and not on the real one", {timeout: 120_000}, async (t) => {
+/** The timeout of every test here that starts Chrome; `at` simulates the machine's load. */
+const testTimeout = (at) => chromeTimeout(120_000, at);
+
+test("these tests' timeout grows with the load, and idle it covers their waits and twice the stall that a fixed 120 s missed", () => {
+  const idle = testTimeout({load: 0, cores: 8});
+  assert.ok(testTimeout({load: 200, cores: 8}) > testTimeout({load: 24, cores: 8}), "larger at load 200 than at 24 on 8 cores");
+  // Unexported: the launcher's 5 s of grace, Playwright's 30 s for a navigation, and the 10 s of a widget's default `ready`.
+  const launch = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS);
+  const scene = 30_000 + 10_000 + SETTLE_DEADLINE_MS;
+  const waits = launch + 2 * scene + CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS;
+  assert.ok(idle > waits, `${idle} ms cover a retried launch, two scenes and the close (${waits} ms)`);
+  // Issue #91: a test whose median is 4.3 s took 151.8 s on 2026-12-20, at load 9.6 on 8 cores.
+  assert.ok(idle >= 2 * 151_800, `${idle} ms are twice the 151.8 s seen`);
+});
+
+test("a 160 ms fade captured with a 400 ms stall starts at opacity 0 on the frozen timeline, and not on the real one", {timeout: testTimeout()}, async (t) => {
   const open = await studio(t, await widget(t, FADE_WIDGET));
   if (!open) return;
 
@@ -118,7 +134,7 @@ test("a 160 ms fade captured with a 400 ms stall starts at opacity 0 on the froz
   assert.notEqual(realLevels[0], 0, "on the real timeline the fade ran during the stall");
 });
 
-test("the timeline check fails the capture with CAPTURE_TIMELINE_RUNNING when a frame's timeline runs", {timeout: 120_000}, async (t) => {
+test("the timeline check fails the capture with CAPTURE_TIMELINE_RUNNING when a frame's timeline runs", {timeout: testTimeout()}, async (t) => {
   const open = await studio(t, await widget(t, {html: '<div id="x">x</div>'}));
   if (!open) return;
   const opened = await open();
@@ -131,7 +147,7 @@ test("the timeline check fails the capture with CAPTURE_TIMELINE_RUNNING when a 
   assert.match(refused.message, /\/__sws\/frame\/.* moved \d+\.\d ms/, "the message names the widget frame and how far it moved");
 });
 
-test("a field change that reloads the widget keeps the new frame's timeline frozen, and the frame renders", {timeout: 120_000}, async (t) => {
+test("a field change that reloads the widget keeps the new frame's timeline frozen, and the frame renders", {timeout: testTimeout()}, async (t) => {
   const open = await studio(t, await widget(t, {
     html: '<div id="x">{{label}}</div>',
     fields: {label: {type: "text", label: "Label", value: "First"}},
@@ -174,7 +190,7 @@ window.addEventListener("onEventReceived", () => {
 });`
 };
 
-test("an animation sampled at or past its end is finished once: its chain runs, a loop stays paused, a reversed one is not finished", {timeout: 120_000}, async (t) => {
+test("an animation sampled at or past its end is finished once: its chain runs, a loop stays paused, a reversed one is not finished", {timeout: testTimeout()}, async (t) => {
   const open = await studio(t, await widget(t, CHAIN_WIDGET));
   if (!open) return;
   const opened = await open();
@@ -211,7 +227,7 @@ test("an animation sampled at or past its end is finished once: its chain runs, 
   assert.deepEqual(await state(), {idle: true, finishes: 1, ends: 1, loop: "paused@400", back: "paused@400", backFinished: false}, "twice past the end");
 });
 
-test("scenario dispatch and wait finish chained Web Animations within one wait", async (t) => {
+test("scenario dispatch and wait finish chained Web Animations within one wait", {timeout: testTimeout()}, async (t) => {
   const {executablePath} = await detectBrowser();
   if (!executablePath) return t.skip("No compatible local Chromium executable is installed.");
   const project = await widget(t, {

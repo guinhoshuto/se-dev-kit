@@ -12,10 +12,11 @@ import {captureHostUpdateFields, openScene} from "../../dist/scenarios/runner.js
 import {startStudioServer} from "../../dist/server/server.js";
 import {compileVariantTutorial, EMULATE_MENU, stillFrameIndex, tutorialCamera, tutorialSamples} from "../../dist/tutorial/variant.js";
 import {createHash} from "node:crypto";
+import {chromeTimeout} from "../unit/load.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
 
-test("tutorial mode records the widget inside the editor replica with scripted UI state", {timeout: 180_000}, async (t) => {
+test("tutorial mode records the widget inside the editor replica with scripted UI state", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -118,7 +119,7 @@ test("tutorial mode records the widget inside the editor replica with scripted U
   assert.equal(createHash("sha256").update(await readFile(join(outputRoot, full.file.file))).digest("hex"), full.file.sha256);
 });
 
-test("colorpicker steps open the md-color-picker dialog on stage and commit the exact value", {timeout: 180_000}, async (t) => {
+test("colorpicker steps open the md-color-picker dialog on stage and commit the exact value", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -310,7 +311,7 @@ test("colorpicker steps open the md-color-picker dialog on stage and commit the 
   for (const [name, rect] of Object.entries(short.targets)) assert.ok(inside(rect, 1920, 560), `${name} target in a short editor`);
 });
 
-test("the editor replica draws its UI in the vendored Nunito Sans and its chat in Inter, loaded before setup returns", {timeout: 180_000}, async (t) => {
+test("the editor replica draws its UI in the vendored Nunito Sans and its chat in Inter, loaded before setup returns", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -378,7 +379,7 @@ test("the editor replica draws its UI in the vendored Nunito Sans and its chat i
   assert.match(refused, /declares no Nunito Sans Variable or Inter Variable font face/);
 });
 
-test("an editor font the server does not deliver fails the tutorial setup, naming the fonts route", {timeout: 180_000}, async (t) => {
+test("an editor font the server does not deliver fails the tutorial setup, naming the fonts route", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -414,7 +415,7 @@ test("an editor font the server does not deliver fails the tutorial setup, namin
   assert.match(outcome, /\(Inter Variable, U\+0?100-0?2BA.*\) failed to load from \/__sws\/ui\/fonts\//);
 });
 
-test("the sidebar scrolls every target into view before the pointer reaches it, in a group of 12 fields", {timeout: 180_000}, async (t) => {
+test("the sidebar scrolls every target into view before the pointer reaches it, in a group of 12 fields", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -558,7 +559,7 @@ test("the sidebar scrolls every target into view before the pointer reaches it, 
   assert.equal(layer.hitInSidebar, true);
 });
 
-test("auto zoom frames are a function of time and keep popups, captions, and the widget in view", {timeout: 300_000}, async (t) => {
+test("auto zoom frames are a function of time and keep popups, captions, and the widget in view", {timeout: chromeTimeout(300_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -771,7 +772,7 @@ test("auto zoom frames are a function of time and keep popups, captions, and the
   }
 });
 
-test("a button field and the asset manager of an image field are drawn on stage, and the pointer reaches Submit", {timeout: 180_000}, async (t) => {
+test("a button field and the asset manager of an image field are drawn on stage, and the pointer reaches Submit", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");

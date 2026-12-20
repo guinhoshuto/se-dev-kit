@@ -5,6 +5,7 @@ import test from "node:test";
 import {closeStudioBrowser, createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
 import {startStudioServer} from "../../dist/server/server.js";
+import {chromeTimeout, eventually, underLoad} from "../unit/load.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
 
@@ -57,7 +58,7 @@ test("the dev server lists tutorial recipes and serves a variant's preview paylo
   }
 });
 
-test("the tutorial preview draws the host at the scrubbed time and replays the widget's field changes on a seek back", {timeout: 120_000}, async (t) => {
+test("the tutorial preview draws the host at the scrubbed time and replays the widget's field changes on a seek back", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -72,7 +73,7 @@ test("the tutorial preview draws the host at the scrubbed time and replays the w
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`${server.origin}/__sws/tutorial-preview?recipe=tutorial-setup`);
-    await page.waitForSelector("body[data-ready=true]", {timeout: 60_000});
+    await page.waitForSelector("body[data-ready=true]", {timeout: underLoad(60_000)});
     assert.match(await page.locator("#status").textContent(), /^tutorial-setup · .* · 31500 ms at 30 fps · script ends at \d+ ms$/);
     assert.ok(await page.locator("#camera-ticks i").count() > 0, "camera keys are marked on the track");
 
@@ -94,14 +95,14 @@ test("the tutorial preview draws the host at the scrubbed time and replays the w
     assert.equal(await title(), original);
 
     await seek(rename.atMs + 500);
-    await assertEventually(async () => assert.equal(await title(), rename.patch.cardTitle), "the field change reached the widget");
+    await eventually(async () => assert.equal(await title(), rename.patch.cardTitle), "the field change in the widget", 15_000);
     // The transport shows the time the host drew, and its frame at the recipe's frame rate.
     assert.equal(await page.locator("#time").textContent(), `${rename.atMs + 500} ms · frame ${Math.floor(((rename.atMs + 500) * 30) / 1000)} of 945`);
     assert.ok(captionAt(rename.atMs + 500), "the script shows a caption here");
     assert.equal(await hostCaption(), captionAt(rename.atMs + 500), "the host drew the scrubbed time");
 
     await seek(0);
-    await assertEventually(async () => assert.equal(await title(), original), "a seek back reloads the widget with the scene's values");
+    await eventually(async () => assert.equal(await title(), original), "the widget's reload with the scene's values on a seek back", 15_000);
     assert.equal(await hostCaption(), captionAt(0));
     assert.notEqual(captionAt(0), captionAt(rename.atMs + 500));
     assert.deepEqual(errors, []);
@@ -111,16 +112,3 @@ test("the tutorial preview draws the host at the scrubbed time and replays the w
     await server.close();
   }
 });
-
-async function assertEventually(check, message, timeoutMs = 15_000) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      await check();
-      return;
-    } catch (error) {
-      if (Date.now() > deadline) throw new assert.AssertionError({message: `${message}: ${error.message}`});
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-}

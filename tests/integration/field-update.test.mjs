@@ -16,6 +16,7 @@ import {checkOpenedFonts, frameEvents, openScene, runScenarios} from "../../dist
 import {DEFAULT_FIXED_TIME} from "../../dist/scenarios/state.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {compileVariantTutorial} from "../../dist/tutorial/variant.js";
+import {chromeTimeout, eventually} from "../unit/load.mjs";
 
 const fixtures = fileURLToPath(new URL("../fixtures/fonts/", import.meta.url));
 const FACES = {Alpha: await readFile(join(fixtures, "Unbounded-400.woff2")), Beta: await readFile(join(fixtures, "Unbounded-700.woff2"))};
@@ -98,7 +99,7 @@ const frameState = (opened) => opened.frame().evaluate(() => ({
   faces: [...document.fonts].filter((face) => face.status === "loaded").map((face) => face.family.replace(/["']/g, ""))
 }));
 
-test("reload, the default: a field change recreates the frame, substitutes placeholders again, fires onWidgetLoad, and settles the new family", {timeout: 120_000}, async (t) => {
+test("reload, the default: a field change recreates the frame, substitutes placeholders again, fires onWidgetLoad, and settles the new family", {timeout: chromeTimeout(120_000)}, async (t) => {
   const opened = await openStill(t, await widget(t, PLACEHOLDER_WIDGET));
   if (!opened) return;
   assert.equal(opened.fieldUpdate, "reload");
@@ -124,7 +125,7 @@ test("reload, the default: a field change recreates the frame, substitutes place
   assert.deepEqual(opened.issues.errors, []);
 });
 
-test("event: a field change keeps the frame and dispatches onWidgetUpdate with the merged values", {timeout: 120_000}, async (t) => {
+test("event: a field change keeps the frame and dispatches onWidgetUpdate with the merged values", {timeout: chromeTimeout(120_000)}, async (t) => {
   const opened = await openStill(t, await widget(t, {...PLACEHOLDER_WIDGET, fieldUpdate: "event"}));
   if (!opened) return;
   assert.equal(opened.fieldUpdate, "event");
@@ -139,7 +140,7 @@ test("event: a field change keeps the frame and dispatches onWidgetUpdate with t
   assert.equal(state.text, "First", "placeholders keep the values the frame loaded with");
 });
 
-test("requests the replaced document still had in flight are not failures of the widget", {timeout: 120_000}, async (t) => {
+test("requests the replaced document still had in flight are not failures of the widget", {timeout: chromeTimeout(120_000)}, async (t) => {
   const opened = await openStill(t, await widget(t, PLACEHOLDER_WIDGET));
   if (!opened) return;
   // A Google stylesheet whose answer is still pending when the field changes: the reload aborts it.
@@ -149,18 +150,14 @@ test("requests the replaced document still had in flight are not failures of the
     link.href = href;
     document.head.append(link);
   }, HANGING);
-  const started = Date.now();
-  while (!opened.issues.pendingFonts.has(HANGING)) {
-    assert.ok(Date.now() - started < 10_000, "the stylesheet request started");
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 20));
-  }
+  await eventually(() => assert.ok(opened.issues.pendingFonts.has(HANGING)), "the stylesheet request's start", 10_000);
   const update = await opened.updateFields({label: "Second"});
   assert.deepEqual(opened.issues.fonts, [], "the aborted request is the reload's doing");
   assert.deepEqual(opened.issues.errors, []);
   assert.deepEqual(checkOpenedFonts(opened, update.fonts).warnings, []);
 });
 
-test("a runtime error of the replaced frame still counts after the reload", {timeout: 120_000}, async (t) => {
+test("a runtime error of the replaced frame still counts after the reload", {timeout: chromeTimeout(120_000)}, async (t) => {
   const opened = await openStill(t, await widget(t, {
     html: "<h1 id=\"t\">{{label}}</h1>",
     js: 'window.addEventListener("onWidgetLoad", ({detail}) => { if (detail.fieldData.label === "First") setTimeout(() => Promise.reject(new Error("late failure in the first frame")), 0); });',
@@ -169,16 +166,12 @@ test("a runtime error of the replaced frame still counts after the reload", {tim
   if (!opened) return;
   const failed = async () => (await frameEvents(opened.page)).some((event) => event.type === "frame:unhandled-rejection" && event.payload?.message === "Error: late failure in the first frame");
   await opened.page.clock.fastForward(1);
-  const started = Date.now();
-  while (!(await failed())) {
-    assert.ok(Date.now() - started < 10_000, "the first frame reported its unhandled rejection");
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 20));
-  }
+  await eventually(async () => assert.ok(await failed()), "the first frame's report of its unhandled rejection", 10_000);
   await opened.updateFields({label: "Second"});
   assert.ok(await failed(), "the capture still reports it, so the render or test fails as it would without the reload");
 });
 
-test("a reload whose ready selector needs the widget's timers reports that virtual time, and the new frame's clock goes on from it", {timeout: 120_000}, async (t) => {
+test("a reload whose ready selector needs the widget's timers reports that virtual time, and the new frame's clock goes on from it", {timeout: chromeTimeout(120_000)}, async (t) => {
   const opened = await openStill(t, await widget(t, {
     html: "<h1 id=\"t\">{{label}}</h1>",
     js: 'window.addEventListener("onWidgetLoad", () => setTimeout(() => { const ready = document.createElement("i"); ready.id = "ready"; document.body.append(ready); }, 40));',
@@ -196,7 +189,7 @@ test("a reload whose ready selector needs the widget's timers reports that virtu
   assert.equal(await opened.frame().evaluate(() => document.getElementById("t").textContent), "Second");
 });
 
-test("scenario updateFields follows the mode: a widget that reads fields only on load passes with reload and fails with event", {timeout: 120_000}, async (t) => {
+test("scenario updateFields follows the mode: a widget that reads fields only on load passes with reload and fails with event", {timeout: chromeTimeout(120_000)}, async (t) => {
   const executablePath = await browserPath(t);
   if (!executablePath) return;
   for (const fieldUpdate of ["reload", "event"]) {
@@ -289,7 +282,7 @@ async function renderTutorial(t, executablePath, fieldUpdate) {
   return {atMs: change.atMs, entry, frames};
 }
 
-test("a tutorial setField on a widget that reads fields only on load: reload shows the value from the first frame after atMs, and the widget's clock equals every frame's timestamp", {timeout: 300_000}, async (t) => {
+test("a tutorial setField on a widget that reads fields only on load: reload shows the value from the first frame after atMs, and the widget's clock equals every frame's timestamp", {timeout: chromeTimeout(300_000)}, async (t) => {
   const executablePath = await browserPath(t);
   if (!executablePath) return;
   const reload = await renderTutorial(t, executablePath, undefined);

@@ -9,6 +9,7 @@ import test, {after, before} from "node:test";
 
 import {closeStudioBrowser, createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
 import {plan as makePlan} from "../../skills/se-widget-studio/scripts/se-editor-plan.mjs";
+import {chromeTimeout} from "../unit/load.mjs";
 
 // The page scripts that update a sold widget's overlay, run on a hand-written stand-in for the StreamElements overlay
 // editor (tests/fixtures/se-editor/editor.html) served at an editor URL, with every other request blocked.
@@ -150,7 +151,7 @@ const codeOf = (state, name) => {
 const normalized = (code) => ({...code, fields: JSON.stringify(JSON.parse(code.fields))});
 const count = (counts) => ({NEW: 0, OLD: 0, UNVERIFIABLE: 0, OTHER: 0, UNREADABLE: 0, ...counts});
 
-test("the read-only half refuses any page that is not a StreamElements overlay editor, the Studio's among them", {timeout: 60_000}, async (t) => {
+test("the read-only half refuses any page that is not a StreamElements overlay editor, the Studio's among them", {timeout: chromeTimeout(60_000)}, async (t) => {
   for (const url of ["http://127.0.0.1:4310/overlay/0123456789abcdef01234567/editor", "https://streamelements.com/dashboard/overlays"]) {
     const session = await editor(t, [widget("minimal")], {url, update: false});
     if (!session) return;
@@ -160,7 +161,7 @@ test("the read-only half refuses any page that is not a StreamElements overlay e
   }
 });
 
-test("run moves every widget to the new commit, keeps DATA, never saves, and the canvas shows each one", {timeout: 60_000}, async (t) => {
+test("run moves every widget to the new commit, keeps DATA, never saves, and the canvas shows each one", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal"), widget("halloween", OLD, {speed: 9, theme: "dark"})]);
   if (!session) return;
   assert.deepEqual(await session.call("seEditor.layers()"), {ok: true, layers: ["minimal", "halloween"]});
@@ -195,7 +196,7 @@ test("run moves every widget to the new commit, keeps DATA, never saves, and the
   assert.deepEqual(session.requests.filter((url) => !url.startsWith("blob:")), [EDITOR], "nothing but the editor page was requested");
 });
 
-test("a widget with code from neither commit stops the run with none of its tabs written", {timeout: 60_000}, async (t) => {
+test("a widget with code from neither commit stops the run with none of its tabs written", {timeout: chromeTimeout(60_000)}, async (t) => {
   const edited = {...OLD, js: "window.addEventListener('onWidgetLoad', () => { mine(); });\n"};
   const session = await editor(t, [widget("minimal"), widget("halloween", edited), widget("Paste")]);
   if (!session) return;
@@ -215,7 +216,7 @@ test("a widget with code from neither commit stops the run with none of its tabs
   assert.match((await session.call("seEditor.open('Paste')")).error, /A code editor is already open/);
 });
 
-test("a widget already on the new commit, or half way there, gets only its old tabs", {timeout: 60_000}, async (t) => {
+test("a widget already on the new commit, or half way there, gets only its old tabs", {timeout: chromeTimeout(60_000)}, async (t) => {
   const half = {...OLD, html: NEW.html, fields: NEW.fields};
   const session = await editor(t, [widget("minimal", NEW), widget("halloween", half)]);
   if (!session) return;
@@ -232,7 +233,7 @@ test("a widget already on the new commit, or half way there, gets only its old t
   for (const name of ["minimal", "halloween"]) assert.deepEqual(codeOf(state, name), normalized(NEW));
 });
 
-test("files that are not the plan's new commit are refused, and nothing runs without them", {timeout: 60_000}, async (t) => {
+test("files that are not the plan's new commit are refused, and nothing runs without them", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal")]);
   if (!session) return;
   const wrong = join(root, "wrong");
@@ -248,7 +249,7 @@ test("files that are not the plan's new commit are refused, and nothing runs wit
   assert.equal((await session.state()).opens, 0);
 });
 
-test("a tab the editor changes as it is written puts every written tab back", {timeout: 60_000}, async (t) => {
+test("a tab the editor changes as it is written puts every written tab back", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal")]);
   if (!session) return;
   assert.equal((await upload(session)).ok, true);
@@ -262,7 +263,7 @@ test("a tab the editor changes as it is written puts every written tab back", {t
   assert.equal((await session.state()).dones, 0);
 });
 
-test("a widget whose canvas never shows the new code after Done stops the run", {timeout: 60_000}, async (t) => {
+test("a widget whose canvas never shows the new code after Done stops the run", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal"), widget("halloween")]);
   if (!session) return;
   assert.equal((await upload(session)).ok, true);
@@ -274,7 +275,7 @@ test("a widget whose canvas never shows the new code after Done stops the run", 
   assert.equal(result.left, 2);
 });
 
-test("nothing runs while the editor tab is in the background", {timeout: 60_000}, async (t) => {
+test("nothing runs while the editor tab is in the background", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal")]);
   if (!session) return;
   assert.equal((await upload(session)).ok, true);
@@ -285,7 +286,7 @@ test("nothing runs while the editor tab is in the background", {timeout: 60_000}
   assert.deepEqual(await session.state().then(({selections, opens}) => ({selections, opens})), {selections: 0, opens: 0});
 });
 
-test("the canvas tells the commits apart by the code around the {{field}} placeholders it shows filled", {timeout: 60_000}, async (t) => {
+test("the canvas tells the commits apart by the code around the {{field}} placeholders it shows filled", {timeout: chromeTimeout(60_000)}, async (t) => {
   // A field value that repeats the start of the code after its placeholder, then differs.
   const injected = "blue; }\n#wrap .name { font-weight: 777";
   const edited = {...OLD_FILLED, css: `${OLD_FILLED.css}.mine { margin: 0; }\n`};
@@ -306,7 +307,7 @@ test("the canvas tells the commits apart by the code around the {{field}} placeh
   assert.deepEqual(session.requests.filter((url) => !url.startsWith("blob:")), [EDITOR]);
 });
 
-test("an overlay whose CSS has {{field}} placeholders moves in one run, one Save, and a reload the canvas confirms", {timeout: 60_000}, async (t) => {
+test("an overlay whose CSS has {{field}} placeholders moves in one run, one Save, and a reload the canvas confirms", {timeout: chromeTimeout(60_000)}, async (t) => {
   const data = [{color: "red", size: 24, speed: 3}, {color: "#ff7518", size: 30, speed: 9, theme: "dark"}];
   const session = await editor(t, [widget("minimal", OLD_FILLED, data[0]), widget("halloween", OLD_FILLED, data[1])], {using: filled});
   if (!session) return;
@@ -331,7 +332,7 @@ test("an overlay whose CSS has {{field}} placeholders moves in one run, one Save
   assert.ok(session.requests.every((url) => url.startsWith("blob:") || url === EDITOR), "nothing but the editor page was requested");
 });
 
-test("code that fits both commits once its placeholders are filled reads UNVERIFIABLE, and run takes it as shown", {timeout: 60_000}, async (t) => {
+test("code that fits both commits once its placeholders are filled reads UNVERIFIABLE, and run takes it as shown", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal", OLD_UNIT, {size: 24})], {using: unit});
   if (!session) return;
   assert.deepEqual((await session.call("seEditor.canvas()")).css, count({OLD: 1}));
@@ -355,7 +356,7 @@ const SECTIONS = {angular: 0, react: 0, new: 1, collapsible: 3};
 const NO_EDITOR = {ok: false, error: "No code editor is open."};
 
 for (const [ui, markup] of Object.entries(UIS)) {
-  test(`${ui} editor: open, scan, apply, and done move one widget, and the closed dialog is not an open editor`, {timeout: 60_000}, async (t) => {
+  test(`${ui} editor: open, scan, apply, and done move one widget, and the closed dialog is not an open editor`, {timeout: chromeTimeout(60_000)}, async (t) => {
     const session = await editor(t, [widget("minimal"), widget("halloween")], {ui: markup});
     if (!session) return;
     assert.equal((await upload(session)).ok, true);
@@ -390,7 +391,7 @@ for (const [ui, markup] of Object.entries(UIS)) {
     assert.equal(state.sections, SECTIONS[ui], "the first call opened the closed Settings section; the 2026-11-30 build's second opened Layers, then Settings again");
   });
 
-  test(`${ui} editor: run moves every widget, never saves, and the canvas shows each one`, {timeout: 60_000}, async (t) => {
+  test(`${ui} editor: run moves every widget, never saves, and the canvas shows each one`, {timeout: chromeTimeout(60_000)}, async (t) => {
     const session = await editor(t, [widget("minimal"), widget("halloween", OLD, {speed: 9, theme: "dark"})], {ui: markup});
     if (!session) return;
     assert.equal((await upload(session)).ok, true);
@@ -412,7 +413,7 @@ for (const [ui, markup] of Object.entries(UIS)) {
     assert.deepEqual(session.requests.filter((url) => !url.startsWith("blob:")), [markup ? `${EDITOR}?ui=${markup}` : EDITOR]);
   });
 
-  test(`${ui} editor: a widget with code from neither commit writes nothing and leaves the editor open`, {timeout: 60_000}, async (t) => {
+  test(`${ui} editor: a widget with code from neither commit writes nothing and leaves the editor open`, {timeout: chromeTimeout(60_000)}, async (t) => {
     const edited = {...OLD, js: "window.addEventListener('onWidgetLoad', () => { mine(); });\n"};
     const session = await editor(t, [widget("halloween", edited), widget("Paste")], {ui: markup});
     if (!session) return;
@@ -457,7 +458,7 @@ const FORM = {
 const formEditor = (t, widgets) => editor(t, widgets, {using: null});
 const fieldDataOf = async (session) => (await session.state()).widgets.map(({fieldData}) => fieldData);
 
-test("setField writes a field by its label and returns the old value, without Save or opening a group", {timeout: 60_000}, async (t) => {
+test("setField writes a field by its label and returns the old value, without Save or opening a group", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await formEditor(t, [widget("minimal", FORM, {items: "a, b", speed: 3})]);
   if (!session) return;
   assert.deepEqual(await session.call(`seEditor.readField(${JSON.stringify(ITEMS)})`), {ok: true, layer: "minimal", label: ITEMS, value: "a, b"});
@@ -486,7 +487,7 @@ test("setField writes a field by its label and returns the old value, without Sa
   assert.equal(JSON.parse(await session.page.evaluate(`seEditor.readField('Mystery items')`)).value, "$10[$5 FEE], $20", "what was saved reads back after the reload");
 });
 
-test("an unknown label changes nothing and says so", {timeout: 60_000}, async (t) => {
+test("an unknown label changes nothing and says so", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await formEditor(t, [widget("minimal", FORM, {items: "a, b"})]);
   if (!session) return;
   for (const label of ["Nope", "Items", ITEMS.slice(1)]) {
@@ -500,7 +501,7 @@ test("an unknown label changes nothing and says so", {timeout: 60_000}, async (t
   assert.match((await session.call("seEditor.readField('')")).error, /Pass the field's label/);
 });
 
-test("neither call reads or writes an input outside the widget's fields, the overlay's link above all", {timeout: 60_000}, async (t) => {
+test("neither call reads or writes an input outside the widget's fields, the overlay's link above all", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await formEditor(t, [widget("minimal", FORM, {items: "a, b"})]);
   if (!session) return;
   for (const label of ["Overlay url", "Custom widget name", "Outside the form"]) {
@@ -514,7 +515,7 @@ test("neither call reads or writes an input outside the widget's fields, the ove
   assert.equal(await session.page.evaluate(() => document.getElementById("overlay-url").value.endsWith("FIXTUREKEY")), true, "and the link is as it was");
 });
 
-test("a value holding an overlay's link answers with its key hidden, and stays as it is in the field", {timeout: 60_000}, async (t) => {
+test("a value holding an overlay's link answers with its key hidden, and stays as it is in the field", {timeout: chromeTimeout(60_000)}, async (t) => {
   const link = "https://streamelements.com/overlay/0123456789abcdef01234567/FIXTUREKEY2";
   const masked = "https://streamelements.com/overlay/<id>/<key>";
   const session = await formEditor(t, [widget("minimal", FORM, {notes: link})]);
@@ -529,7 +530,7 @@ test("a value holding an overlay's link answers with its key hidden, and stays a
   assert.deepEqual(await fieldDataOf(session), [{notes: `${link}/more`}], "the field keeps the value it was given");
 });
 
-test("a field that is not one text or number input, or two fields with one label, are refused", {timeout: 60_000}, async (t) => {
+test("a field that is not one text or number input, or two fields with one label, are refused", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await formEditor(t, [widget("minimal", FORM, {theme: "dark"})]);
   if (!session) return;
   for (const label of ["Tint", "Theme", "Loop", "Secret", "Fixed"]) {
@@ -544,7 +545,7 @@ test("a field that is not one text or number input, or two fields with one label
   assert.deepEqual(await fieldDataOf(session), [{theme: "dark"}]);
 });
 
-test("a call names its layer, and writes that layer's field, never the one still on the page", {timeout: 60_000}, async (t) => {
+test("a call names its layer, and writes that layer's field, never the one still on the page", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await formEditor(t, [
     widget("minimal", FORM, {items: "one"}),
     widget("halloween", FORM, {items: "two"}),
@@ -577,7 +578,7 @@ test("a call names its layer, and writes that layer's field, never the one still
   assert.deepEqual({selections: state.selections, renames: state.renames}, {selections: 6, renames: 0});
 });
 
-test("a click the layer list never marks stops the call, with nothing written to the layer on the page", {timeout: 60_000}, async (t) => {
+test("a click the layer list never marks stops the call, with nothing written to the layer on the page", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await formEditor(t, [widget("minimal", FORM, {items: "one"}), widget("halloween", FORM, {items: "two"})]);
   if (!session) return;
   assert.equal((await session.call(`seEditor.readField(${JSON.stringify(ITEMS)}, 'minimal')`)).value, "one");
@@ -586,7 +587,7 @@ test("a click the layer list never marks stops the call, with nothing written to
   assert.deepEqual(await fieldDataOf(session), [{items: "one"}, {items: "two"}]);
 });
 
-test("a value the editor does not keep is put back, and says so when it cannot be", {timeout: 60_000}, async (t) => {
+test("a value the editor does not keep is put back, and says so when it cannot be", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await formEditor(t, [widget("minimal", FORM, {delay: 5}), widget("over", FORM, {delay: 50})]);
   if (!session) return;
   assert.deepEqual(await session.call("seEditor.setField('Delay', 99, 'minimal')"), {
@@ -605,7 +606,7 @@ test("a value the editor does not keep is put back, and says so when it cannot b
   assert.equal((await session.state()).saves, 0);
 });
 
-test("setField refuses a value that is not a string or a number, and neither runs in the background", {timeout: 60_000}, async (t) => {
+test("setField refuses a value that is not a string or a number, and neither runs in the background", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await formEditor(t, [widget("minimal", FORM, {items: "a"})]);
   if (!session) return;
   for (const value of ["undefined", "{a: 1}", "NaN", "null"]) {
@@ -629,7 +630,7 @@ const NOT_CUSTOM = /may not be a custom widget/;
 const NEW_FORM = {...FORM, fields: JSON.stringify({...JSON.parse(FORM.fields), hide: {type: "number", label: LONG, value: 0}}, null, 2) + "\n"};
 const newFormEditor = (t, widgets) => editor(t, widgets, {using: null, ui: "new"});
 
-test("new editor: setField and readField open the closed Settings section, write by label, and leave the groups as they were", {timeout: 60_000}, async (t) => {
+test("new editor: setField and readField open the closed Settings section, write by label, and leave the groups as they were", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await newFormEditor(t, [widget("minimal", FORM, {items: "a, b", speed: 3, theme: "dark"})]);
   if (!session) return;
   assert.equal(await settingsExpanded(session), false, "the layer list is open at the load, so Settings is closed");
@@ -675,7 +676,7 @@ test("new editor: setField and readField open the closed Settings section, write
   assert.equal(await session.page.locator("[data-slot=\"accordion-trigger\"]", {hasText: "Mystery slices"}).getAttribute("aria-expanded"), "false");
 });
 
-test("new editor: with the Settings section already open, no call clicks its header", {timeout: 60_000}, async (t) => {
+test("new editor: with the Settings section already open, no call clicks its header", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal"), widget("halloween", OLD, {speed: 9})], {ui: "new"});
   if (!session) return;
   await session.page.click(SETTINGS_HEADER);
@@ -691,7 +692,7 @@ test("new editor: with the Settings section already open, no call clicks its hea
   assert.deepEqual({sections: state.sections, saves: state.saves, decoyReads: state.decoyReads}, {sections: 1, saves: 0, decoyReads: 0}, "only the page's own click");
 });
 
-test("new editor: the labels call says the Settings section is closed, and measures the labels once it is open", {timeout: 60_000}, async (t) => {
+test("new editor: the labels call says the Settings section is closed, and measures the labels once it is open", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await newFormEditor(t, [widget("minimal", NEW_FORM, {})]);
   if (!session) return;
   await session.page.click(".widget-layers-list-item-header");
@@ -717,7 +718,7 @@ test("new editor: the labels call says the Settings section is closed, and measu
   assert.deepEqual({sections: state.sections, toggles: state.toggles}, {sections: 1, toggles: 0}, "only the page's own click");
 });
 
-test("new editor: a Settings section that does not open is said, and the layer is never taken for one that is not a custom widget", {timeout: 60_000}, async (t) => {
+test("new editor: a Settings section that does not open is said, and the layer is never taken for one that is not a custom widget", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal")], {ui: "new"});
   if (!session) return;
   assert.equal((await upload(session)).ok, true);
@@ -734,7 +735,7 @@ test("new editor: a Settings section that does not open is said, and the layer i
   assert.deepEqual({sections: state.sections, opens: state.opens, saves: state.saves}, {sections: 2, opens: 0, saves: 0}, "one click on the closed header per call, and no Open Editor");
 });
 
-test("new editor: a layer that is not a custom widget gets its Settings opened, and says it has no Open Editor", {timeout: 60_000}, async (t) => {
+test("new editor: a layer that is not a custom widget gets its Settings opened, and says it has no Open Editor", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [{name: "image", plain: true, ...OLD, fieldData: {}}], {ui: "new"});
   if (!session) return;
   assert.equal((await upload(session)).ok, true);
@@ -755,7 +756,7 @@ const LAYER_ROW = "li[data-editor-action=\"Select widget\"]";
 const expandedOf = async (session, header) => session.page.getAttribute(header, "aria-expanded");
 const collapsibleEditor = (t, widgets) => editor(t, widgets, {using: null, ui: "collapsible"});
 
-test("collapsible editor: setField and readField open Layers to pick the layer and then Settings, write by label, and leave the groups as they were", {timeout: 60_000}, async (t) => {
+test("collapsible editor: setField and readField open Layers to pick the layer and then Settings, write by label, and leave the groups as they were", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await collapsibleEditor(t, [widget("minimal", FORM, {items: "a, b", speed: 3})]);
   if (!session) return;
   assert.deepEqual([await expandedOf(session, LAYERS_HEADER), await expandedOf(session, SETTINGS_HEADER)], ["true", "false"], "the layer list is open at the load");
@@ -796,7 +797,7 @@ test("collapsible editor: setField and readField open Layers to pick the layer a
   assert.equal(await expandedOf(session, SETTINGS_HEADER), "true");
 });
 
-test("collapsible editor: layers lists the layer list's names while Layers is open, and with Settings open says to open it, clicking nothing", {timeout: 60_000}, async (t) => {
+test("collapsible editor: layers lists the layer list's names while Layers is open, and with Settings open says to open it, clicking nothing", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await collapsibleEditor(t, [widget("minimal", FORM, {}), widget("halloween", FORM, {})]);
   if (!session) return;
   assert.equal(await session.page.locator("se-widget[data-editor-action=\"Select widget\"]").count(), 2, "each widget in the canvas shares the rows' action");
@@ -808,7 +809,7 @@ test("collapsible editor: layers lists the layer list's names while Layers is op
   assert.equal(await expandedOf(session, LAYERS_HEADER), "false");
 });
 
-test("collapsible editor: the labels call says the Settings section is closed, and measures the labels once it is open", {timeout: 60_000}, async (t) => {
+test("collapsible editor: the labels call says the Settings section is closed, and measures the labels once it is open", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await collapsibleEditor(t, [widget("minimal", NEW_FORM, {})]);
   if (!session) return;
   await session.page.click(LAYER_ROW);
@@ -834,7 +835,7 @@ test("collapsible editor: the labels call says the Settings section is closed, a
   assert.deepEqual({sections: state.sections, toggles: state.toggles, decoyReads: state.decoyReads}, {sections: 1, toggles: 0, decoyReads: 0}, "only the page's own click");
 });
 
-test("collapsible editor: a call names its layer among two, and a layer that is not a custom widget says so", {timeout: 60_000}, async (t) => {
+test("collapsible editor: a call names its layer among two, and a layer that is not a custom widget says so", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await collapsibleEditor(t, [widget("minimal", FORM, {items: "one"}), widget("halloween", FORM, {items: "two"}), {name: "image", plain: true, ...OLD, fieldData: {}}]);
   if (!session) return;
   assert.match((await session.call(`seEditor.readField(${JSON.stringify(ITEMS)})`)).error, /^Name the layer, one of: minimal, halloween, image\.$/);
@@ -868,7 +869,7 @@ async function loader(t, widgets, options) {
   return {...session, load, inputs: () => session.page.getByLabel(LOADER_LABEL).count()};
 }
 
-test("the loader defines seEditor from an uploaded file, with no page script's text in a call, and the update runs on what it loaded", {timeout: 60_000}, async (t) => {
+test("the loader defines seEditor from an uploaded file, with no page script's text in a call, and the update runs on what it loaded", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await loader(t, [widget("minimal")]);
   if (!session) return;
   assert.equal(await session.page.evaluate(() => typeof seEditor), "undefined", "the loader alone defines no page script");
@@ -890,7 +891,7 @@ test("the loader defines seEditor from an uploaded file, with no page script's t
   assert.equal((await session.state()).saves, 0);
 });
 
-test("the loader takes both page scripts in one upload, whichever order they come in, and again after a reload", {timeout: 60_000}, async (t) => {
+test("the loader takes both page scripts in one upload, whichever order they come in, and again after a reload", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await loader(t, [widget("minimal")]);
   if (!session) return;
   assert.equal((await session.load([UPDATE_FILE, READ_FILE])).ok, true);
@@ -903,7 +904,7 @@ test("the loader takes both page scripts in one upload, whichever order they com
   assert.deepEqual(await session.call("seEditor.layers()"), {ok: true, layers: ["minimal"]});
 });
 
-test("the loader adds nothing to a page that is not a StreamElements overlay editor, the Studio's among them", {timeout: 60_000}, async (t) => {
+test("the loader adds nothing to a page that is not a StreamElements overlay editor, the Studio's among them", {timeout: chromeTimeout(60_000)}, async (t) => {
   for (const url of ["http://127.0.0.1:4310/overlay/0123456789abcdef01234567/editor", "https://streamelements.com/dashboard/overlays"]) {
     const session = await fixture(t, [widget("minimal")], {url});
     if (!session) return;
@@ -913,7 +914,7 @@ test("the loader adds nothing to a page that is not a StreamElements overlay edi
   }
 });
 
-test("the loader runs only the page scripts, and with none uploaded it says so and keeps its input", {timeout: 60_000}, async (t) => {
+test("the loader runs only the page scripts, and with none uploaded it says so and keeps its input", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await loader(t, [widget("minimal")]);
   if (!session) return;
   assert.deepEqual(await session.call("seEditorLoad()"), NO_SCRIPT, "nothing uploaded yet");
@@ -930,7 +931,7 @@ test("the loader runs only the page scripts, and with none uploaded it says so a
   assert.equal(await session.page.evaluate(() => typeof seEditor.layers), "function");
 });
 
-test("pasting the loader again leaves one input", {timeout: 60_000}, async (t) => {
+test("pasting the loader again leaves one input", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await loader(t, [widget("minimal")]);
   if (!session) return;
   assert.equal((await session.call(LOAD)).ok, true);
@@ -939,7 +940,7 @@ test("pasting the loader again leaves one input", {timeout: 60_000}, async (t) =
   assert.equal(await session.inputs(), 0);
 });
 
-test("a page script's refusal stops the load and comes back as it is", {timeout: 60_000}, async (t) => {
+test("a page script's refusal stops the load and comes back as it is", {timeout: chromeTimeout(60_000)}, async (t) => {
   // The loader's own check lets this address through; the strict one in se-editor-read.js refuses it.
   const session = await loader(t, [widget("minimal")], {url: `${EDITOR}/extra`});
   if (!session) return;
@@ -948,7 +949,7 @@ test("a page script's refusal stops the load and comes back as it is", {timeout:
   assert.equal(await session.inputs(), 1);
 });
 
-test("under a Content Security Policy that forbids eval, the load throws with nothing defined", {timeout: 60_000}, async (t) => {
+test("under a Content Security Policy that forbids eval, the load throws with nothing defined", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await loader(t, [widget("minimal")], {headers: {"Content-Security-Policy": "script-src 'unsafe-inline'"}});
   if (!session) return;
   await session.page.getByLabel(LOADER_LABEL).setInputFiles([READ_FILE]);
@@ -965,7 +966,7 @@ const adapter = (page) => ({
   setInputFiles: (selector, paths) => page.locator(selector).setInputFiles(paths)
 });
 
-test('Ego transaction saves once, reopens all four tabs, preserves DATA, and repeated application is a no-op', {timeout: 60_000}, async (t) => {
+test('Ego transaction saves once, reopens all four tabs, preserves DATA, and repeated application is a no-op', {timeout: chromeTimeout(60_000)}, async (t) => {
   // The short label avoids an intentional overflow elsewhere in this fixture.
   const code = {...plan, labels: ['Speed']};
   const session = await fixture(t, [widget('minimal')]);
@@ -987,7 +988,7 @@ test('Ego transaction saves once, reopens all four tabs, preserves DATA, and rep
 });
 
 import {planField, applyField} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
-test('Ego field mode writes one field through the page scripts, saves once, and reads it back after reopening', {timeout: 60_000}, async (t) => {
+test('Ego field mode writes one field through the page scripts, saves once, and reads it back after reopening', {timeout: chromeTimeout(60_000)}, async (t) => {
   // The default UI: the reload after Save drops any ?ui= (README, «Known pitfalls»).
   const session = await fixture(t, [widget('minimal', FORM, {items: 'a, b', speed: 3})]);
   if (!session) return;
@@ -1013,7 +1014,7 @@ test('Ego field mode writes one field through the page scripts, saves once, and 
   assert.deepEqual(errors.filter((message) => !message.includes("'serviceWorker' property")), []);
 });
 
-test('Ego transaction refuses changed baseline, ambiguous layer and uncertain Save without writing', {timeout: 60_000}, async (t) => {
+test('Ego transaction refuses changed baseline, ambiguous layer and uncertain Save without writing', {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await fixture(t, [widget('minimal')]);
   if (!session) return;
   const page = adapter(session.page);
@@ -1055,7 +1056,7 @@ function reloads(session) {
   return at;
 }
 
-test('Ego transaction waits after its one Save click for the overlay PUT 200 or "Saved!" before it reloads', {timeout: 120_000}, async (t) => {
+test('Ego transaction waits after its one Save click for the overlay PUT 200 or "Saved!" before it reloads', {timeout: chromeTimeout(120_000)}, async (t) => {
   for (const [options, confirmation] of [[{put: true, quiet: true}, {put: true, saved: false}], [{savedAfterMs: 2000}, {put: false, saved: true}]]) {
     const session = await fixture(t, [widget('minimal')], {options});
     if (!session) return;
@@ -1077,7 +1078,7 @@ test('Ego transaction waits after its one Save click for the overlay PUT 200 or 
 
 // Neither the PUT 200 nor "Saved!": the tab stays on the editor that clicked Save, since a navigation could still abort a
 // save on its way, and a later run, which navigates first as runEgo does, never clicks Save again.
-test('Ego transaction never retries an unpersisted Save', {timeout: 120_000}, async (t) => {
+test('Ego transaction never retries an unpersisted Save', {timeout: chromeTimeout(120_000)}, async (t) => {
   for (const dead of [false, true]) {
     const session = await fixture(t, [widget('minimal')], {options: {put: true}});
     if (!session) return;
@@ -1102,7 +1103,7 @@ test('Ego transaction never retries an unpersisted Save', {timeout: 120_000}, as
   }
 });
 
-test('label fallback measures one exact visible leaf and refuses absent, ambiguous or clipped text', {timeout: 60_000}, async (t) => {
+test('label fallback measures one exact visible leaf and refuses absent, ambiguous or clipped text', {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget('minimal')], {ui: 'collapsible'});
   if (!session) return;
   await session.call("seEditor.open('minimal')"); await session.call('seEditor.done()');
@@ -1122,7 +1123,7 @@ test('label fallback measures one exact visible leaf and refuses absent, ambiguo
 
 import {runEgo, request as publicationRequest} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
 import {privateJSON} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
-test('create resumes the checkpointed ID and verifies name, geometry and persisted code without reallocating', {timeout: 60_000}, async (t) => {
+test('create resumes the checkpointed ID and verifies name, geometry and persisted code without reallocating', {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await fixture(t, [widget('Custom widget')]);
   if (!session) return;
   const folder = join(root, 'create-resume'); await mkdir(folder);
@@ -1165,7 +1166,7 @@ test('create resumes the checkpointed ID and verifies name, geometry and persist
 
 // The editor renders its layer list and toolbar a while after the page loads (2026-12-05: a lookup 270 ms after the
 // load found no list). lateMs is above the page scripts' own 1.5 s waits, so only the Node-side wait can pass it.
-test('Ego transaction waits for the layer list and Save before measuring and after the reload', {timeout: 180_000}, async (t) => {
+test('Ego transaction waits for the layer list and Save before measuring and after the reload', {timeout: chromeTimeout(180_000)}, async (t) => {
   for (const ui of ['collapsible', undefined]) {
     const session = await fixture(t, [widget('minimal')], {ui, options: {lateMs: 2000}});
     if (!session) return;
@@ -1189,7 +1190,7 @@ test('Ego transaction waits for the layer list and Save before measuring and aft
 // On 2026-12-07 the editor loaded with its Layers section closed, so the 2026-11-30 build had no layer list in the page,
 // and the wait ended at once with "Custom widget" unlisted (#76).
 import {load as loadScripts, call as callPage} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
-test('Ego transaction opens a closed Layers section and waits for the asked layer, or ends with it missing', {timeout: 60_000}, async (t) => {
+test('Ego transaction opens a closed Layers section and waits for the asked layer, or ends with it missing', {timeout: chromeTimeout(60_000)}, async (t) => {
   const code = {...plan, labels: ['Speed']};
   const session = await fixture(t, [widget('minimal')], {ui: 'collapsible', options: {expanded: 'Settings'}});
   if (!session) return;
@@ -1224,7 +1225,7 @@ const groupState = (session) => session.page.evaluate(() => ({
 // On 2026-12-08 a closed group's accordion trigger in the real editor had no aria-controls, and the transaction stopped
 // before Save with LABEL_NEEDS_VISIBLE_MEASUREMENT (#78): the fixture's closed trigger has none either, so the
 // collapsible run below measures through the accordion item.
-test('a label in a closed group is measured with the group opened by its control and closed again before Save', {timeout: 180_000}, async (t) => {
+test('a label in a closed group is measured with the group opened by its control and closed again before Save', {timeout: chromeTimeout(180_000)}, async (t) => {
   for (const ui of ['collapsible', undefined]) {
     const code = {...(await groupedPlan()), labels: ['Hide after']};
     const session = await fixture(t, [widget('minimal')], {ui});
@@ -1251,7 +1252,7 @@ test('a label in a closed group is measured with the group opened by its control
 
 // The transaction reloads at the bare editor URL after Save, the editor before the redesign here, so the redesigned
 // accordion's trigger is read before any Save: closed, it names no content, and measureInGroup leaves it that way.
-test('measureInGroup opens a closed group whose trigger names no content, measures its label, and closes it again', {timeout: 60_000}, async (t) => {
+test('measureInGroup opens a closed group whose trigger names no content, measures its label, and closes it again', {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await collapsibleEditor(t, [widget('minimal', GROUPED)]);
   if (!session) return;
   assert.equal((await session.call("seEditor.readField('Speed', 'minimal')")).ok, true, 'the layer is picked and Settings opened');
@@ -1291,7 +1292,7 @@ const decorations = (session) => session.page.evaluate(() => ({
 const measuredAs = (labels) => labels.map(({text, status, width, room, ...rest}) =>
   ({text, status, measured: typeof width === 'number' && typeof room === 'number' && width <= room + 1, fallback: 'fallback' in rest}));
 
-test("collapsible editor: a media picker's label, its field set's legend, reads closed group in a closed group and whole with its width once the page opens the group", {timeout: 60_000}, async (t) => {
+test("collapsible editor: a media picker's label, its field set's legend, reads closed group in a closed group and whole with its width once the page opens the group", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await collapsibleEditor(t, [widget('wheel', MEDIA, {})]);
   if (!session) return;
   await session.page.click(LAYER_ROW);
@@ -1322,7 +1323,7 @@ test("collapsible editor: a media picker's label, its field set's legend, reads 
     {sections: 1, toggles: 1, saves: 0, decoyReads: 0}, 'only the page\'s own clicks');
 });
 
-test("measureInGroup opens a closed group to measure a media picker's label, its field set's legend, and closes it again", {timeout: 60_000}, async (t) => {
+test("measureInGroup opens a closed group to measure a media picker's label, its field set's legend, and closes it again", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await collapsibleEditor(t, [widget('wheel', MEDIA, {})]);
   if (!session) return;
   assert.equal((await session.call("seEditor.readField('Title', 'wheel')")).ok, true, 'the layer is picked and Settings opened');
@@ -1340,7 +1341,7 @@ test("measureInGroup opens a closed group to measure a media picker's label, its
   assert.equal(after.saveClicks, 0);
 });
 
-test("a media picker's label in a closed group is measured by the Ego transaction with the group opened and closed again before its one Save", {timeout: 120_000}, async (t) => {
+test("a media picker's label in a closed group is measured by the Ego transaction with the group opened and closed again before its one Save", {timeout: chromeTimeout(120_000)}, async (t) => {
   const code = {...(await mediaPlan()), labels: [DECORATION]};
   const session = await fixture(t, [widget('minimal')], {ui: 'collapsible'});
   if (!session) return;
@@ -1357,7 +1358,7 @@ test("a media picker's label in a closed group is measured by the Ego transactio
   assert.equal(state.saveClicks, 1);
 });
 
-test('a Save accepted but shown late is reconciled from the four hashes, never saved twice', {timeout: 120_000}, async (t) => {
+test('a Save accepted but shown late is reconciled from the four hashes, never saved twice', {timeout: chromeTimeout(120_000)}, async (t) => {
   const session = await fixture(t, [widget('minimal')], {options: {saveVisibleAfterMs: 3000}});
   if (!session) return;
   const page = adapter(session.page);
@@ -1413,7 +1414,7 @@ async function themeCommit() {
 const dataSpec = (to, reset = []) => ({mode: 'data', editor: EDITOR, layer: 'wheel', to, theme: THEME_FILE, reset});
 const IMAGE = {name: 'image', plain: true, ...OLD, fieldData: {}};
 
-test('Ego data mode puts a theme in one layer through the page scripts, saves once, and the reopened DATA is the theme and the defaults', {timeout: 120_000}, async (t) => {
+test('Ego data mode puts a theme in one layer through the page scripts, saves once, and the reopened DATA is the theme and the defaults', {timeout: chromeTimeout(120_000)}, async (t) => {
   // The default UI: the reload after Save drops any ?ui= (README, «Known pitfalls»). Every key outside the theme holds
   // its default, so only the theme keys' values tell this DATA from the theme.
   const session = await fixture(t, [widget('minimal'), widget('wheel', THEMED, {title: 'Wheel', tint: '#ffffff', speed: 1, alwaysShow: true}), IMAGE]);
@@ -1448,7 +1449,7 @@ test('Ego data mode puts a theme in one layer through the page scripts, saves on
   assert.deepEqual(errors.filter((message) => !message.includes("'serviceWorker' property")), []);
 });
 
-test('Ego data mode stops before any Save on a key off its default, two editors in the Data panel, or a write that does not read back', {timeout: 120_000}, async (t) => {
+test('Ego data mode stops before any Save on a key off its default, two editors in the Data panel, or a write that does not read back', {timeout: chromeTimeout(120_000)}, async (t) => {
   // The React code editor; nothing here reaches the Save and its reload.
   const before = {title: 'Wheel', tint: '#ffffff', speed: 1, alwaysShow: false, legacy: 'kept'};
   const session = await fixture(t, [widget('minimal'), widget('wheel', THEMED, before)], {ui: 'react'});
@@ -1478,7 +1479,7 @@ test('Ego data mode stops before any Save on a key off its default, two editors 
 
 import {createHash} from 'node:crypto';
 
-test('Ego export reads five exact tabs per layer without Save, writes or unrelated input reads', async (t) => {
+test('Ego export reads five exact tabs per layer without Save, writes or unrelated input reads', {timeout: chromeTimeout(120_000)}, async (t) => {
   const widgets = [
     widget('../same', OLD, {speed: 3, text: 'private fixture 💚'}),
     widget('../same', {...NEW, css: '/* café */\r\n' + NEW.css}, {speed: 9})

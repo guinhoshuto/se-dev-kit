@@ -9,6 +9,7 @@ import test from "node:test";
 
 import {createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
 import {pauseClockFromStart} from "../../dist/scenarios/runner.js";
+import {chromeTimeout} from "../unit/load.mjs";
 
 const FIXED_TIME = new Date("2025-01-15T12:00:00.000Z");
 // Longer than the clock's own 100 ms timer, three times over.
@@ -58,7 +59,7 @@ async function frameClock(page, origin, path) {
   return page.frames().find((frame) => frame.url().endsWith(path)).evaluate(() => window.atStart);
 }
 
-test("a capture's clock starts every document at the fixed time, however late the document first asks it", {timeout: 120_000}, async (t) => {
+test("a capture's clock starts every document at the fixed time, however late the document first asks it", {timeout: chromeTimeout(120_000)}, async (t) => {
   if (!(await detectBrowser()).executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
     return;

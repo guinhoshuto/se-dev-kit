@@ -1,0 +1,116 @@
+{
+  "mutations": [
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "const now = read();",
+      "to": "const now = began;",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^withinLoad reads the load again when its timer fires"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "const now = read();",
+      "to": "const now = began;",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^no wait of the dispatch test expires at the load read when it began"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "if (limit > granted) {",
+      "to": "if (false) {",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^withinLoad reads the load again when its timer fires"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "timer = setTimeout(fire, limit - granted);",
+      "to": "timer = setTimeout(fire, limit);",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^withinLoad reads the load again when its timer fires"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "clearTimeout(timer);",
+      "to": "",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^withinLoad gives the promise's value or its own error"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "limit = Math.max(limit, underLoad(ms, read()));",
+      "to": "",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^eventually returns once its check passes"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "limit = Math.max(limit, underLoad(ms, read()));",
+      "to": "limit = underLoad(ms, read());",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^eventually returns once its check passes"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "load: Math.max(load, 3 * cores), cores",
+      "to": "load, cores",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^chromeTimeout counts at least 3 per core"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "load: Math.max(load, 3 * cores), cores",
+      "to": "load: 3 * cores, cores",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^chromeTimeout counts at least 3 per core"
+    },
+    {
+      "file": "tests/integration/animation-timeline.test.mjs",
+      "from": "const testTimeout = (at) => chromeTimeout(120_000, at);",
+      "to": "const testTimeout = () => 120_000;",
+      "test": "tests/integration/animation-timeline.test.mjs",
+      "name": "^these tests' timeout grows with the load"
+    },
+    {
+      "file": "tests/integration/animation-timeline.test.mjs",
+      "from": "const testTimeout = (at) => chromeTimeout(120_000, at);",
+      "to": "const testTimeout = () => 360_000;",
+      "test": "tests/integration/animation-timeline.test.mjs",
+      "name": "^these tests' timeout grows with the load"
+    },
+    {
+      "file": "tests/integration/animation-timeline.test.mjs",
+      "from": "const testTimeout = (at) => chromeTimeout(120_000, at);",
+      "to": "const testTimeout = (at) => chromeTimeout(60_000, at);",
+      "test": "tests/integration/animation-timeline.test.mjs",
+      "name": "^these tests' timeout grows with the load"
+    },
+    {
+      "file": "tests/integration/animation-timeline.test.mjs",
+      "from": "when a frame's timeline runs\", {timeout: testTimeout()}",
+      "to": "when a frame's timeline runs\", {timeout: 120_000}",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no integration test has a fixed timeout"
+    },
+    {
+      "file": "tests/integration/capture-clock.test.mjs",
+      "from": "{timeout: chromeTimeout(120_000)}",
+      "to": "{\n  timeout: 120_000\n}",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no integration test has a fixed timeout"
+    },
+    {
+      "file": "tests/integration/capture.test.mjs",
+      "from": "at deviceScaleFactor 2\", {timeout: chromeTimeout(120_000)}, async",
+      "to": "at deviceScaleFactor 2\", async",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no integration test has a fixed timeout"
+    },
+    {
+      "file": "tests/integration/stylesheet-readiness.test.mjs",
+      "from": "chromeTimeout(60_000)",
+      "to": "chromeTimeout(30_000)",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no integration test has a fixed timeout"
+    }
+  ]
+}

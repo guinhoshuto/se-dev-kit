@@ -16,6 +16,7 @@ import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js"
 import {detectMediaTooling} from "../../dist/capture/media.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
+import {chromeTimeout} from "../unit/load.mjs";
 
 const execFileAsync = promisify(execFile);
 const FIXTURE = fileURLToPath(new URL("../fixtures/css-transition/", import.meta.url));
@@ -61,7 +62,7 @@ async function boxLevels(t) {
   }));
 }
 
-test("a video draws a CSS opacity transition over the frames of its duration, each at its timestamp's progress", {timeout: 120_000}, async (t) => {
+test("a video draws a CSS opacity transition over the frames of its duration, each at its timestamp's progress", {timeout: chromeTimeout(120_000)}, async (t) => {
   const levels = await boxLevels(t);
   if (!levels) return;
   t.diagnostic(levels.map((level) => `${level.timestampMs}:${level.plain}/${level.filled}`).join(" "));
@@ -77,7 +78,7 @@ test("a video draws a CSS opacity transition over the frames of its duration, ea
   assert.ok(between >= 14, `only ${between} frames lie between the box's start and its end`);
 });
 
-test("a keyframe whose fill holds opacity keeps a transition from starting, in Chrome and in a video alike", {timeout: 120_000}, async (t) => {
+test("a keyframe whose fill holds opacity keeps a transition from starting, in Chrome and in a video alike", {timeout: chromeTimeout(120_000)}, async (t) => {
   if (!(await detectBrowser()).executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
     return;

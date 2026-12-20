@@ -18,6 +18,7 @@ import {createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../d
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {decodePng} from "../../scripts/verify-hosted.mjs";
+import {chromeTimeout} from "../unit/load.mjs";
 
 const FIXTURE = new URL("../fixtures/two-copies/", import.meta.url);
 const FILES = {
@@ -78,7 +79,7 @@ async function compareCopies(page, frameUrl) {
   }));
 }
 
-test("two copies of a widget loaded 700 ms apart draw the same frame only on the system clock", {timeout: 120_000}, async (t) => {
+test("two copies of a widget loaded 700 ms apart draw the same frame only on the system clock", {timeout: chromeTimeout(120_000)}, async (t) => {
   if (!(await detectBrowser()).executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
     return;
@@ -124,7 +125,7 @@ function compareStills(left, right) {
   return {meanDiff: sum / a.length, inkShare: ink / (a.length / 4)};
 }
 
-test("two Studio captures of one scene draw the same frame, on either system clock expression", {timeout: 120_000}, async (t) => {
+test("two Studio captures of one scene draw the same frame, on either system clock expression", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");

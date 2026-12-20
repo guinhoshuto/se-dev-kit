@@ -12,6 +12,7 @@ import {loadFixtures} from "../../dist/config/catalog.js";
 import {loadProject} from "../../dist/config/load.js";
 import {frameEvents, openScene} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
+import {chromeTimeout} from "../unit/load.mjs";
 
 // An inline script in the HTML runs before the widget JS, as in StreamElements; both use `$`. jQuery 3
 // runs a `$(fn)` callback from a timer, which a capture's paused clock runs once it advances.
@@ -29,7 +30,7 @@ const RECENTS = [
   {type: "follower", name: "Bo", createdAt: "2025-01-15T11:55:00.000Z"}
 ];
 
-test("the widget frame loads jQuery 3.3.1 before the widget's HTML scripts, and onWidgetLoad gets the fixture's recents as an array", {timeout: 120_000}, async (t) => {
+test("the widget frame loads jQuery 3.3.1 before the widget's HTML scripts, and onWidgetLoad gets the fixture's recents as an array", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");

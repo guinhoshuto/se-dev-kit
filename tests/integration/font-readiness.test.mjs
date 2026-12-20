@@ -15,6 +15,7 @@ import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {captureHostDispatch, captureHostSettle, captureHostUpdateFields, checkOpenedFonts, openScene} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
+import {chromeTimeout, eventually} from "../unit/load.mjs";
 
 const fixtures = fileURLToPath(new URL("../fixtures/fonts/", import.meta.url));
 const FONT_400 = await readFile(join(fixtures, "Unbounded-400.woff2"));
@@ -128,7 +129,7 @@ async function browserContext(t) {
 const GOOGLE_UNBOUNDED = "https://fonts.googleapis.com/css2?family=Unbounded";
 const TITLE_CSS = "h1{margin:0;padding:24px 12px;font:400 40px/1 'Unbounded',monospace;color:#fff}";
 
-test("DOM text in a Google Fonts family is loaded, reported, and drawn like the same face declared locally", {timeout: 180_000}, async (t) => {
+test("DOM text in a Google Fonts family is loaded, reported, and drawn like the same face declared locally", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const google = await fontWidget(t, {html: `<link rel="stylesheet" href="${GOOGLE_UNBOUNDED}"><h1>Studio</h1>`, css: TITLE_CSS});
@@ -181,7 +182,7 @@ function draw() {
 `;
 const CANVAS_HTML = '<canvas id="c" width="320" height="120"></canvas>';
 
-test("canvas text drawn once in the next frame shows the Google font in stills and video (route.fulfill)", {timeout: 240_000}, async (t) => {
+test("canvas text drawn once in the next frame shows the Google font in stills and video (route.fulfill)", {timeout: chromeTimeout(240_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const scene = {captureAtMs: 100};
@@ -203,7 +204,7 @@ test("canvas text drawn once in the next frame shows the Google font in stills a
 });
 
 for (const path of ["fulfill", "continue"]) {
-  test(`canvas text drawn in fallback is redrawn one frame later before the still (${path})`, {timeout: 180_000}, async (t) => {
+  test(`canvas text drawn in fallback is redrawn one frame later before the still (${path})`, {timeout: chromeTimeout(180_000)}, async (t) => {
     const context = await browserContext(t);
     if (!context) return;
     const google = await fontWidget(t, {html: CANVAS_HTML, js: LOOP_DRAW_JS(path === "fulfill" ? GOOGLE_UNBOUNDED : "fonts/unbounded.css")});
@@ -232,7 +233,7 @@ window.addEventListener("onWidgetLoad", (event) => setFont(event.detail.fieldDat
 window.addEventListener("onWidgetUpdate", (event) => setFont(event.detail.fieldData.font));
 `;
 
-test("a family change through updateFields shows at once, and re-applying it gives one load (route.fulfill)", {timeout: 180_000}, async (t) => {
+test("a family change through updateFields shows at once, and re-applying it gives one load (route.fulfill)", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const css = "h1{margin:0;padding:24px 12px;font:400 40px/1 monospace;color:#fff}";
@@ -275,7 +276,7 @@ test("a family change through updateFields shows at once, and re-applying it giv
   }
 });
 
-test("a stylesheet a timer swaps mid-video is settled before the next frame is taken (route.fulfill)", {timeout: 180_000}, async (t) => {
+test("a stylesheet a timer swaps mid-video is settled before the next frame is taken (route.fulfill)", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const css = "h1{margin:0;padding:24px 12px;font:400 40px/1 monospace;color:#fff}";
@@ -298,7 +299,7 @@ test("a stylesheet a timer swaps mid-video is settled before the next frame is t
 // aborts the first request (net::ERR_ABORTED); the document no longer uses it, so it is not an
 // unavailable font. The swap waits until the first request is in flight: a swap in the same burst as
 // the insertion reaches Chromium 139 before it issues the request, and nothing is aborted.
-test("a Google Fonts stylesheet the widget swaps away while it loads is not FONT_UNAVAILABLE (route.fulfill)", {timeout: 120_000}, async (t) => {
+test("a Google Fonts stylesheet the widget swaps away while it loads is not FONT_UNAVAILABLE (route.fulfill)", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const widget = await fontWidget(t, {
@@ -330,11 +331,7 @@ window.swapFont = () => {
     const opened = await openScene(widget.project, server, browser, widget.project.scenes[0].value, {fontRoute: route});
     try {
       const dispatched = captureHostDispatch(opened.page, "message", {data: {text: "hi"}});
-      const started = Date.now();
-      while (!requests.includes(GOOGLE_UNBOUNDED)) {
-        assert.ok(Date.now() - started < 10_000, "the default font was requested");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
+      await eventually(() => assert.ok(requests.includes(GOOGLE_UNBOUNDED)), "the default font's request", 10_000);
       await opened.frame().evaluate(() => window.swapFont());
       const report = await dispatched;
       assert.equal(report.families.find((entry) => entry.family === "Studio Display")?.status, "loaded");
@@ -349,7 +346,7 @@ window.swapFont = () => {
   }
 });
 
-test("a settle past its real-time deadline fails with FONT_SETTLE_TIMEOUT instead of hanging", {timeout: 120_000}, async (t) => {
+test("a settle past its real-time deadline fails with FONT_SETTLE_TIMEOUT instead of hanging", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const widget = await fontWidget(t, {
@@ -399,7 +396,7 @@ Object.defineProperty(document.body, "offsetHeight", {configurable: true, get() 
 `;
 const READY_NEVER_JS = 'Object.defineProperty(document.fonts, "ready", {configurable: true, get: () => new Promise(() => {})});';
 
-test("a document.fonts.ready that waits for a layout the browser does not run: settle forces it, or goes on, and says so", {timeout: 180_000}, async (t) => {
+test("a document.fonts.ready that waits for a layout the browser does not run: settle forces it, or goes on, and says so", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const reference = await fontWidget(t, {html: "<h1>Studio</h1>", css: TITLE_CSS});
@@ -412,7 +409,7 @@ test("a document.fonts.ready that waits for a layout the browser does not run: s
   }
 });
 
-test("FONT_SETTLE_TIMEOUT in a video names where it happened, the request without a response, the faces, and only stylesheets still waited for", {timeout: 180_000}, async (t) => {
+test("FONT_SETTLE_TIMEOUT in a video names where it happened, the request without a response, the faces, and only stylesheets still waited for", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   // The Unbounded link loads before the event; a link a script inserted stays tracked after its load.
@@ -439,7 +436,7 @@ window.addEventListener("onEventReceived", () => { const link = document.createE
   });
 });
 
-test("Google Fonts outcomes: blocked is FONT_UNAVAILABLE, a refused family is a warning, /icon is FONT_UNSUPPORTED", {timeout: 180_000}, async (t) => {
+test("Google Fonts outcomes: blocked is FONT_UNAVAILABLE, a refused family is a warning, /icon is FONT_UNSUPPORTED", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const blocked = await fontWidget(t, {html: `<link rel="stylesheet" href="${GOOGLE_UNBOUNDED}"><h1>Studio</h1>`, css: TITLE_CSS});
@@ -472,7 +469,7 @@ test("Google Fonts outcomes: blocked is FONT_UNAVAILABLE, a refused family is a 
 // The editor preview runs with real timers: its frame keeps a font budget of its own and reports a
 // family still loading when it expires as fallback (timeout), and a Google stylesheet its CSP
 // refuses as fallback (stylesheet-blocked), instead of failing the preview.
-test("with real timers, settle reports a CSP-refused stylesheet and an expired font budget as fallback", {timeout: 120_000}, async (t) => {
+test("with real timers, settle reports a CSP-refused stylesheet and an expired font budget as fallback", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const distRoot = fileURLToPath(new URL("../../dist/", import.meta.url));
