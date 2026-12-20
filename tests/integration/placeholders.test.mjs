@@ -8,6 +8,7 @@ import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js"
 import {loadProject} from "../../dist/config/load.js";
 import {frameEvents, openScene} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
+import {chromeTimeout} from "../unit/load.mjs";
 
 // A 1x1 PNG: the relative url() that must keep resolving next to the substituted CSS.
 const DOT_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -73,7 +74,7 @@ test("the frame server substitutes {{field}} and {field} per registered document
   }
 });
 
-test("a capture shows the theme value of {{title}} in HTML and JS and of {title} in CSS content, and a relative url() next to a placeholder still loads", {timeout: 120_000}, async (t) => {
+test("a capture shows the theme value of {{title}} in HTML and JS and of {title} in CSS content, and a relative url() next to a placeholder still loads", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");

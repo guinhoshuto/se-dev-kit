@@ -11,6 +11,7 @@ import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js"
 import {loadProject} from "../../dist/config/load.js";
 import {captureHostDispatch, openScene} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
+import {chromeTimeout} from "../unit/load.mjs";
 
 const WIDGET_JS = `window.order = [];
 window.updates = [];
@@ -18,7 +19,7 @@ window.addEventListener("onWidgetLoad", (event) => { window.loaded = event.detai
 window.addEventListener("onEventReceived", (event) => { window.order.push("event:" + event.detail.listener); });
 window.addEventListener("onSessionUpdate", (event) => { window.order.push("session"); window.updates.push(event.detail.session); });`;
 
-test("onWidgetLoad delivers the fixture's session data over the defaults, and counted events fire onSessionUpdate after onEventReceived", {timeout: 120_000}, async (t) => {
+test("onWidgetLoad delivers the fixture's session data over the defaults, and counted events fire onSessionUpdate after onEventReceived", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -69,7 +70,7 @@ test("onWidgetLoad delivers the fixture's session data over the defaults, and co
   assert.equal(second["tip-count"].count, 2);
 });
 
-test("a reload for a field change starts the new frame from the session data so far, and resetSession from the fixture's", {timeout: 120_000}, async (t) => {
+test("a reload for a field change starts the new frame from the session data so far, and resetSession from the fixture's", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");

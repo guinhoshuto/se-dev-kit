@@ -44,10 +44,10 @@
     },
     {
       "file": "tests/integration/two-copies.test.mjs",
-      "from": "two copies of a widget loaded 700 ms apart draw the same frame only on the system clock\", {timeout: 120_000}",
-      "to": "two copies of a widget loaded 700 ms apart draw the same frame only on the system clock\", {timeout: 60_000}",
-      "test": "tests/unit/browser-lifecycle.test.mjs",
-      "name": "^a test that starts Chrome in its body leaves room"
+      "from": "two copies of a widget loaded 700 ms apart draw the same frame only on the system clock\", {timeout: chromeTimeout(120_000)}",
+      "to": "two copies of a widget loaded 700 ms apart draw the same frame only on the system clock\", {timeout: chromeTimeout(30_000)}",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no integration test has a fixed timeout"
     },
     {
       "file": "src/capture/browser.ts",

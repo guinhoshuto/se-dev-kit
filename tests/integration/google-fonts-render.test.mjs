@@ -17,6 +17,7 @@ import {FontResolver} from "../../dist/fonts/resolver.js";
 import {captureHostSettle, captureHostUpdateFields, openScene, runBrowserSmoke} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {startSink} from "./sink-proxy.mjs";
+import {chromeTimeout} from "../unit/load.mjs";
 
 const fixtures = fileURLToPath(new URL("../fixtures/fonts/", import.meta.url));
 const FONT_400 = await readFile(join(fixtures, "Unbounded-400.woff2"));
@@ -115,7 +116,7 @@ window.addEventListener("onWidgetUpdate", (event) => setFont(event.detail.fieldD
 `;
 const FONT_FIELD = {font: {type: "googleFont", label: "Font", value: "Unbounded"}};
 
-test("se-windows pattern: static link plus setFont() re-assigning the same href renders from the package without hanging", {timeout: 180_000}, async (t) => {
+test("se-windows pattern: static link plus setFont() re-assigning the same href renders from the package without hanging", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const google = await fontWidget(t, {html: `<link id="gf" rel="stylesheet" href="${css2("Unbounded")}"><h1 id="t">Studio</h1>`, css: TITLE_CSS, js: SET_FONT_JS, fields: FONT_FIELD});
@@ -159,7 +160,7 @@ test("se-windows pattern: static link plus setFont() re-assigning the same href 
   }
 });
 
-test("glossy pattern: a link created by JS, and a protocol-relative //fonts… URL, load from the package", {timeout: 180_000}, async (t) => {
+test("glossy pattern: a link created by JS, and a protocol-relative //fonts… URL, load from the package", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const created = await fontWidget(t, {
@@ -216,7 +217,7 @@ setFont("Unbounded");
 window.addEventListener("onWidgetLoad", (event) => setFont(event.detail.fieldData.font));
 `;
 
-test("tutorial mode serves the widget's Google Fonts from the package: a static link, and se-windows' script link", {timeout: 180_000}, async (t) => {
+test("tutorial mode serves the widget's Google Fonts from the package: a static link, and se-windows' script link", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const pkg = await fontPackage(t);
@@ -244,7 +245,7 @@ test("tutorial mode serves the widget's Google Fonts from the package: a static 
   }
 });
 
-test("a family Google refused (recorded 400) completes with a warning", {timeout: 120_000}, async (t) => {
+test("a family Google refused (recorded 400) completes with a warning", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const missing = css2("Missing Family");
@@ -257,7 +258,7 @@ test("a family Google refused (recorded 400) completes with a warning", {timeout
   assert.match(manifest.fonts.issues[0], /^upstream-4xx: Google Fonts refused "Missing Family" .* with HTTP 400/);
 });
 
-test("URLs outside the package make a discovery pass: every variant runs, nothing is captured, FONTS_MISSING lists them all", {timeout: 180_000}, async (t) => {
+test("URLs outside the package make a discovery pass: every variant runs, nothing is captured, FONTS_MISSING lists them all", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   // Each scene asks for a different missing family; only a pass that keeps running every variant finds both.
@@ -293,7 +294,7 @@ test("URLs outside the package make a discovery pass: every variant runs, nothin
   assert.ok(!written.some((file) => file.endsWith("frames.json") || file.endsWith("manifest.json")), written.join(","));
 });
 
-test("the smoke run of a test job ends with FONTS_MISSING instead of a result when a font is outside the package", {timeout: 120_000}, async (t) => {
+test("the smoke run of a test job ends with FONTS_MISSING instead of a result when a font is outside the package", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const widget = await fontWidget(t, {html: `<link rel="stylesheet" href="${css2("Archivo")}"><h1 style="font-family:'Archivo'">Studio</h1>`, css: TITLE_CSS});
@@ -319,7 +320,7 @@ function draw() {
 }
 `;
 
-test("canvas text drawn once in the next frame shows the Google font through the package (route.fulfill)", {timeout: 180_000}, async (t) => {
+test("canvas text drawn once in the next frame shows the Google font through the package (route.fulfill)", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const scenes = [{captureAtMs: 100}];
@@ -331,7 +332,7 @@ test("canvas text drawn once in the next frame shows the Google font through the
   assert.equal(served.artifacts[0].hashes.screenshot, expected.artifacts[0].hashes.screenshot);
 });
 
-test("a render served from the package makes zero external attempts, preconnect and misses included", {timeout: 180_000}, async (t) => {
+test("a render served from the package makes zero external attempts, preconnect and misses included", {timeout: chromeTimeout(180_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const widget = await fontWidget(t, {
@@ -384,7 +385,7 @@ function hangingRoute(fonts, hang) {
   return async (url) => (url.includes(`family=${hang}`) ? new Promise(() => {}) : fonts.route(url));
 }
 
-test("the verify-hosted --fonts shape: static link, setFont() at load, and a JS link to a refused family, completes with a warning", {timeout: 120_000}, async (t) => {
+test("the verify-hosted --fonts shape: static link, setFont() at load, and a JS link to a refused family, completes with a warning", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const missing = css2("Missing Family");
@@ -418,7 +419,7 @@ async function openWithShortReady(t, context, widgetOptions, openOptions) {
   return {opened, elapsed: Date.now() - started};
 }
 
-test("a Google stylesheet whose fetch finished but whose element fires neither load nor error does not hold settle", {timeout: 120_000}, async (t) => {
+test("a Google stylesheet whose fetch finished but whose element fires neither load nor error does not hold settle", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const missing = css2("Missing Family");
@@ -439,7 +440,7 @@ window.addEventListener("onWidgetLoad", () => { const link = document.createElem
   assert.ok(opened.issues.fonts.some(({url, status}) => url === missing && status === 400), "the request log still has the 400, so the capture reports it");
 });
 
-test("a load event while the link has no sheet ends its wait", {timeout: 120_000}, async (t) => {
+test("a load event while the link has no sheet ends its wait", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const fonts = await (await fontPackage(t)).load();
@@ -453,7 +454,7 @@ test("a load event while the link has no sheet ends its wait", {timeout: 120_000
   assert.ok(elapsed < 6_000, `opened in ${elapsed} ms`);
 });
 
-test("FONT_SETTLE_TIMEOUT names the settle phase, the stylesheet it waited for, and the request without a response", {timeout: 120_000}, async (t) => {
+test("FONT_SETTLE_TIMEOUT names the settle phase, the stylesheet it waited for, and the request without a response", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const fonts = await (await fontPackage(t)).load();
@@ -470,7 +471,7 @@ test("FONT_SETTLE_TIMEOUT names the settle phase, the stylesheet it waited for, 
   });
 });
 
-test("switching back to a family fetched earlier shows it again at once (the fetch fallback does not cut the wait short)", {timeout: 120_000}, async (t) => {
+test("switching back to a family fetched earlier shows it again at once (the fetch fallback does not cut the wait short)", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const fonts = await (await fontPackage(t)).load();

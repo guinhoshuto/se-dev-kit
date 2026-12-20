@@ -3,10 +3,67 @@
 // for a process it spawned takes its deadline from here, or grows it by observation (tests/unit/mutate.test.mjs).
 import {availableParallelism, loadavg} from "node:os";
 
+/** The 1-minute load average and the cores it is shared by. */
+const machineLoad = () => ({load: loadavg()[0], cores: availableParallelism()});
+
 /**
  * `ms` stretched by the machine's load per core, never shortened: at or below one runnable process per core it is
  * `ms`; at the machine check's limit (3 per core) it is 3x; at load 200 on 8 cores, 25x.
  */
 export function underLoad(ms, {load = loadavg()[0], cores = availableParallelism()} = {}) {
   return Math.ceil(ms * Math.max(1, load / cores));
+}
+
+/**
+ * The value of `promise`, or an error once `ms` stretched by the load is over. The load is read when the wait begins,
+ * and again each time the timer fires: a load that rose meanwhile moves the limit further (issue #91), and one that
+ * fell never brings it closer. `read` simulates the machine's load.
+ */
+export async function withinLoad(promise, label, ms, {read = machineLoad} = {}) {
+  const began = read();
+  let granted = underLoad(ms, began);
+  let timer;
+  const expired = new Promise((_, reject) => {
+    const fire = () => {
+      const now = read();
+      const limit = underLoad(ms, now);
+      if (limit > granted) {
+        timer = setTimeout(fire, limit - granted);
+        granted = limit;
+        return;
+      }
+      const load = `load ${began.load.toFixed(1)} when the wait began, ${now.load.toFixed(1)} when it ended, ${now.cores} cores`;
+      reject(new Error(`${label} timed out after ${granted}ms (${load})`));
+    };
+    timer = setTimeout(fire, granted);
+  });
+  try {
+    return await Promise.race([promise, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Runs `check` until it stops throwing, for `ms` stretched by the highest load read between its turns. */
+export async function eventually(check, label, ms, {read = machineLoad} = {}) {
+  const started = Date.now();
+  for (let limit = ms; ;) {
+    try {
+      return await check();
+    } catch (error) {
+      limit = Math.max(limit, underLoad(ms, read()));
+      if (Date.now() - started > limit) throw new Error(`${label} timed out after ${limit}ms: ${error.message}`, {cause: error});
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+}
+
+/**
+ * The node:test `timeout` of a test that waits for Chrome: `ms` under a load of at least 3 per core, the machine
+ * check's limit for starting a suite, so never less than 3x. node:test takes it when the file registers its tests,
+ * minutes before a late one runs, and cannot move it; and the load average does not show every stall (on 2026-12-20 a
+ * test of 4 s took 151.8 s at load 9.6 on 8 cores, issue #91). It only has to end a test that hangs.
+ */
+export function chromeTimeout(ms, {load = loadavg()[0], cores = availableParallelism()} = {}) {
+  return underLoad(ms, {load: Math.max(load, 3 * cores), cores});
 }

@@ -10,8 +10,9 @@ import {setTimeout as delay} from "node:timers/promises";
 import {detectBrowser} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
 import {slotHistory} from "../../dist/shared/render-slot.js";
+import {chromeTimeout, withinLoad} from "../unit/load.mjs";
 
-test("a test worker exits and releases its slot after publishing a result despite an open pipe", async t => {
+test("a test worker exits and releases its slot after publishing a result despite an open pipe", {timeout: chromeTimeout(120_000)}, async t => {
   if (!(await detectBrowser()).executablePath) return t.skip("No local Chrome installed.");
   const root = await mkdtemp(join(tmpdir(), "sws-test-worker-"));
   t.after(() => rm(root, {recursive: true, force: true}));
@@ -36,7 +37,7 @@ test("a test worker exits and releases its slot after publishing a result despit
     while (!existsSync(resultPath) && child.exitCode === null && !child.signalCode) await delay(50);
     const result = JSON.parse(await readFile(resultPath, "utf8"));
     // Give the worker time to exit only after publication, independent of Chrome startup.
-    assert.deepEqual(await Promise.race([closed, delay(5000, "still running", {ref: false})]), [0, null]);
+    assert.deepEqual(await withinLoad(closed, "the worker's exit after its result", 5_000), [0, null]);
     assert.equal(existsSync(slot), false);
     assert.deepEqual(slotHistory(slot).map(event => [event.pid, event.evento]), [[child.pid, "toma"], [child.pid, "solta"]]);
     assert.equal(result.ok, true, result.error);

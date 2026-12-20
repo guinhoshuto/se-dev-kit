@@ -12,6 +12,7 @@ import {BROWSER_MARKER, closeStudioBrowser, detectBrowser, launchStudioBrowser} 
 import {detectMediaTooling} from "../../dist/capture/media.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
+import {chromeTimeout, eventually} from "../unit/load.mjs";
 
 const execFileAsync = promisify(execFile);
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
@@ -33,7 +34,7 @@ const alive = (pid) => {
   }
 };
 
-test("a Chrome frozen at close is killed at the deadline, found by its launch marker", {timeout: 120_000, skip: process.platform === "win32"}, async (t) => {
+test("a Chrome frozen at close is killed at the deadline, found by its launch marker", {timeout: chromeTimeout(120_000), skip: process.platform === "win32"}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -51,11 +52,10 @@ test("a Chrome frozen at close is killed at the deadline, found by its launch ma
   assert.equal(result.closed, false);
   assert.deepEqual(result.killed, [pid]);
   assert.ok(Date.now() - started < 10_000, `close returned after ${Date.now() - started} ms`);
-  for (let attempt = 0; attempt < 50 && alive(pid); attempt += 1) await sleep(100);
-  assert.equal(alive(pid), false, "the frozen Chrome is gone");
+  await eventually(() => assert.equal(alive(pid), false), "the frozen Chrome's end", 5_000);
 });
 
-test("a launched Chrome rasters in software and still gives a page WebGL", {timeout: 120_000}, async (t) => {
+test("a launched Chrome rasters in software and still gives a page WebGL", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -86,7 +86,7 @@ test("a launched Chrome rasters in software and still gives a page WebGL", {time
 // the transition's next tick, past the sampler's pause. What keeps it off the compositor is one Chrome switch, whose
 // effect shows without any race: a compositor keeps drawing a transition while the main thread is blocked (30 or 31
 // screencast frames in 500 ms on 2026-11-05), and the main thread alone cannot (0 or 1).
-test("a launched Chrome runs a transition on the main thread: a blocked page draws none of it", {timeout: 120_000}, async (t) => {
+test("a launched Chrome runs a transition on the main thread: a blocked page draws none of it", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -124,7 +124,7 @@ test("a launched Chrome runs a transition on the main thread: a blocked page dra
   await session.send("Page.stopScreencast");
 });
 
-test("a render reports each phase in order, and two renders can share one browser", {timeout: 120_000}, async (t) => {
+test("a render reports each phase in order, and two renders can share one browser", {timeout: chromeTimeout(120_000)}, async (t) => {
   const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
   if (!detection.executablePath || !tooling.ffmpegPath || !tooling.ffprobePath) {
     t.skip("A local Chromium and FFmpeg are needed for a video render; the Studio never downloads them.");

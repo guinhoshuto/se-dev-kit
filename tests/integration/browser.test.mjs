@@ -7,6 +7,7 @@ import test from "node:test";
 
 import {
   CLEANUP_TIMEOUT_MS,
+  CLOSE_TIMEOUT_MS,
   LAUNCH_RETRIES,
   LAUNCH_TIMEOUT_MS,
   createIsolatedContext,
@@ -14,68 +15,97 @@ import {
   launchStudioBrowser
 } from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
-import {captureHostDispatch, captureHostUpdateFields, frameEvents, openScene} from "../../dist/scenarios/runner.js";
+import {SETTLE_DEADLINE_MS, captureHostDispatch, captureHostUpdateFields, frameEvents, openScene} from "../../dist/scenarios/runner.js";
 import {createDefaultScene} from "../../dist/scenarios/state.js";
 import {startStudioServer} from "../../dist/server/server.js";
-import {underLoad} from "../unit/load.mjs";
+import {chromeTimeout, withinLoad} from "../unit/load.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
 
-async function within(promise, label, timeoutMs = 10_000) {
-  let timeout;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timeout = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
-      })
-    ]);
-  } finally {
-    clearTimeout(timeout);
-  }
+// The dispatch test's waits: what each one waits for, and its deadline on an idle machine. `withinLoad` stretches it by
+// the load when the wait begins and again when it would expire, so no deadline is computed ahead of its wait. A fixed
+// 5 s for Chrome to close stopped the gate at load 18.9 on 8 cores (#80), and so did one stretched only by the load
+// read at the start of the test (#91). No wait for Chrome is shorter than the product's own deadlines: the closes match
+// closeStudioBrowser's close and cleanup; the scene outlasts Playwright's 30 s for its navigation, the 10 s of a
+// widget's default `ready` and the settle; and the launch outlasts both attempts of the launcher with their grace (the
+// 5_000 is its unexported LAUNCH_GRACE_MS) and cleanup, plus room for the kill and the folder removal, so a slow launch
+// fails as the BROWSER_LAUNCH_TIMEOUT that the runner knows how to run again (#83).
+const LAUNCH_MS = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS) + 10_000;
+const DISPATCH_WAITS = {
+  serverStart: ["starting the Studio server", 5_000],
+  launch: ["launching the detected browser", LAUNCH_MS],
+  open: ["opening the example scene", 30_000 + 10_000 + SETTLE_DEADLINE_MS + 5_000],
+  contextClose: ["closing the browser context", CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS],
+  browserClose: ["closing the browser", CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS],
+  serverClose: ["closing the Studio server", 5_000]
+};
+/** One function per wait, which takes the promise to wait for; `read` simulates the machine's load. */
+const dispatchWaits = (read) => Object.fromEntries(Object.entries(DISPATCH_WAITS).map(([name, [label, ms]]) =>
+  [name, (promise) => withinLoad(promise, label, ms, {read})]));
+const dispatchTimeout = (at) => chromeTimeout(120_000 + LAUNCH_MS, at);
+
+/** Begins a wait on mocked timers: `after(ms)` lets that much time pass and says how the wait stands. */
+function begin(t, wait, promise = new Promise(() => {})) {
+  let standing = "pending";
+  wait(promise).then((value) => { standing = value; }, (error) => { standing = error.message; });
+  return async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+    return standing;
+  };
 }
 
-// Issue #80: the fixed 5 s this file gave Chrome to close missed on a loaded machine although the dispatch it checks
-// passed: the first gate of #69 on 2026-12-13, at load 18.9 on 8 cores, and on 2026-11-20 at 79.7. `integration` waits
-// for the machine check before it starts, not while it runs. The Studio server's start and close, the context's close
-// and the browser's close take their deadlines from here, each stretched by the load per core (`at` simulates one, as
-// tests/unit/load.test.mjs does); the test's own timeout grows with them, read when this file loads, and covers them
-// with the launch's and the scene's fixed deadlines.
-//
-// Issue #83: the launch's deadline was a fixed 10 s, shorter than the launcher's own 30 s and its one retry, so a slow
-// launch on a loaded machine failed with this file's message, which neither the launcher's retry nor the runner's
-// re-run recognizes (2026-11-13, c078d0d, load 5.2). It now outlasts both attempts with their grace and cleanup waits
-// (the 5_000 is the launcher's unexported LAUNCH_GRACE_MS), plus room for the kill and the folder removal, so the
-// launcher's BROWSER_LAUNCH_TIMEOUT decides; like the launcher's, it is not stretched by the load.
-const LAUNCH_MS = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS) + 10_000;
-const OPEN_MS = 12_000;
-const dispatchDeadlines = at => ({
-  timeout: underLoad(120_000 + LAUNCH_MS, at),
-  serverStart: underLoad(5_000, at),
-  contextClose: underLoad(5_000, at),
-  browserClose: underLoad(5_000, at),
-  serverClose: underLoad(5_000, at)
-});
-
-test("the dispatch test's start and close deadlines grow with the load and fit in its timeout: 3x at 24 on 8 cores, 25x at 200", () => {
-  const idle = dispatchDeadlines({load: 0, cores: 8});
-  for (const [load, times] of [[24, 3], [200, 25]]) {
-    const deadlines = dispatchDeadlines({load, cores: 8});
-    for (const [name, ms] of Object.entries(idle)) assert.equal(deadlines[name], ms * times, `${name} at load ${load}`);
-    const {timeout, ...waits} = deadlines;
-    const waited = Object.values(waits).reduce((sum, ms) => sum + ms, 0) + LAUNCH_MS + OPEN_MS;
-    assert.ok(waited < timeout, `the test's timeout (${timeout} ms) covers its waits (${waited} ms) at load ${load}`);
+test("no wait of the dispatch test expires at the load read when it began, while the load rises from 4 to 24 to 40 on 8 cores", async (t) => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  for (const [name, [label, ms]] of Object.entries(DISPATCH_WAITS)) {
+    let load = 4;
+    const wait = dispatchWaits(() => ({load, cores: 8}))[name];
+    let finish;
+    const hung = begin(t, wait);
+    const slow = begin(t, wait, new Promise((resolve) => { finish = resolve; }));
+    load = 24;
+    assert.equal(await hung(ms), "pending", `${name} outlives the ${ms} ms read at load 4`);
+    load = 40;
+    assert.equal(await hung(2 * ms), "pending", `${name} outlives the ${3 * ms} ms read at load 24`);
+    assert.equal(await hung(2 * ms - 1), "pending", `${name} waits ${5 * ms} ms at load 40`);
+    finish("finished");
+    assert.equal(await slow(0), "finished", `${name} gives its promise's value before the grown deadline`);
+    assert.equal(await hung(1), `${label} timed out after ${5 * ms}ms (load 4.0 when the wait began, 40.0 when it ended, 8 cores)`);
   }
 });
 
-test("the dispatch test's launch deadline outlasts the launcher's own deadline and its retry, so a slow launch fails as BROWSER_LAUNCH_TIMEOUT", () => {
-  // The 5_000 is the launcher's grace (LAUNCH_GRACE_MS), which src/capture/browser.ts does not export.
-  const launcher = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS);
-  assert.ok(LAUNCH_MS > launcher, `the launch deadline (${LAUNCH_MS} ms) outlasts the launcher's attempts (${launcher} ms)`);
+test("each wait of the dispatch test reads the load when it begins, not when the test starts, and a falling load never shortens it", async (t) => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  for (const [name, [label, ms]] of Object.entries(DISPATCH_WAITS)) {
+    let load = 4;
+    const waits = dispatchWaits(() => ({load, cores: 8}));
+    load = 24;
+    const hung = begin(t, waits[name]);
+    load = 0;
+    assert.equal(await hung(3 * ms - 1), "pending", `${name} began at load 24`);
+    assert.equal(await hung(1), `${label} timed out after ${3 * ms}ms (load 24.0 when the wait began, 0.0 when it ended, 8 cores)`);
+  }
 });
 
-test("the example dispatches onWidgetLoad and a synthetic message through the isolated runtime", {timeout: dispatchDeadlines().timeout}, async (t) => {
-  const {serverStart, contextClose, browserClose, serverClose} = dispatchDeadlines();
+test("the dispatch test's timeout covers all its waits: read idle, with each grown to load 24 on 8 cores; read at 200, at 200", () => {
+  const waited = Object.values(DISPATCH_WAITS).reduce((sum, [, ms]) => sum + ms, 0);
+  for (const [read, grown] of [[0, 24], [200, 200]]) {
+    const timeout = dispatchTimeout({load: read, cores: 8});
+    assert.ok(waited * grown / 8 < timeout, `${timeout} ms, read at load ${read}, cover ${waited * grown / 8} ms of waits at load ${grown}`);
+  }
+});
+
+test("the dispatch test's waits are no shorter than the product's own deadlines, so a slow launch fails as BROWSER_LAUNCH_TIMEOUT", () => {
+  // The 5_000 is the launcher's grace (LAUNCH_GRACE_MS), which src/capture/browser.ts does not export.
+  const launcher = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS);
+  // The server's start and close are held to their own values: those waits are the test's, not a deadline of the product.
+  const own = {serverStart: 5_000, launch: launcher + 1, open: 30_000 + 10_000 + SETTLE_DEADLINE_MS + 1, contextClose: 15_000, browserClose: 15_000, serverClose: 5_000};
+  assert.equal(CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS, 15_000, "closeStudioBrowser's own deadlines");
+  for (const [name, ms] of Object.entries(own)) assert.ok(DISPATCH_WAITS[name][1] >= ms, `${name} waits ${DISPATCH_WAITS[name][1]} ms, less than ${ms}`);
+});
+
+test("the example dispatches onWidgetLoad and a synthetic message through the isolated runtime", {timeout: dispatchTimeout()}, async (t) => {
+  const waits = dispatchWaits();
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -91,12 +121,8 @@ test("the example dispatches onWidgetLoad and a synthetic message through the is
   let opened;
   const diagnostics = [];
   try {
-    server = await within(startStudioServer(project, {port: 0, watch: false}), "starting the Studio server", serverStart);
-    ({browser} = await within(
-      launchStudioBrowser({browserPath: detection.executablePath}),
-      "launching the detected browser",
-      LAUNCH_MS
-    ));
+    server = await waits.serverStart(startStudioServer(project, {port: 0, watch: false}));
+    ({browser} = await waits.launch(launchStudioBrowser({browserPath: detection.executablePath})));
     const createContext = browser.newContext.bind(browser);
     browser.newContext = async (...arguments_) => {
       const context = await createContext(...arguments_);
@@ -111,7 +137,7 @@ test("the example dispatches onWidgetLoad and a synthetic message through the is
       return context;
     };
     try {
-      opened = await within(openScene(project, server, browser, scene), "opening the example scene", OPEN_MS);
+      opened = await waits.open(openScene(project, server, browser, scene));
     } catch (error) {
       throw new Error(`${error.message}\nBrowser diagnostics:\n${diagnostics.join("\n") || "(none)"}`, {cause: error});
     }
@@ -165,13 +191,13 @@ test("the example dispatches onWidgetLoad and a synthetic message through the is
     assert.deepEqual(runtimeErrors, []);
     assert.deepEqual(opened.issues.errors, []);
   } finally {
-    if (opened) await within(opened.context.close(), "closing the browser context", contextClose);
-    if (browser) await within(browser.close(), "closing the browser", browserClose);
-    if (server) await within(server.close(), "closing the Studio server", serverClose);
+    if (opened) await waits.contextClose(opened.context.close());
+    if (browser) await waits.browserClose(browser.close());
+    if (server) await waits.serverClose(server.close());
   }
 });
 
-test("timer-based readiness advances in fixed quanta and unmanaged previews keep the fixed Date", {timeout: 120_000}, async (t) => {
+test("timer-based readiness advances in fixed quanta and unmanaged previews keep the fixed Date", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -294,7 +320,7 @@ async function mediaWidget(root, js = MEDIA_WIDGET_JS) {
   ]);
 }
 
-test("built-in sample media reach widgets as absolute same-origin URLs in fields, arrays, events, and backgrounds", {timeout: 120_000}, async (t) => {
+test("built-in sample media reach widgets as absolute same-origin URLs in fields, arrays, events, and backgrounds", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -360,7 +386,7 @@ test("built-in sample media reach widgets as absolute same-origin URLs in fields
 // A 3x2 PNG, so a decoded widget file is told apart from a sample (1254 or 1672 wide) or a failed load (0).
 const PNG_3X2 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGM4YVMBQQxwFgBbBAjpVFBn5QAAAABJRU5ErkJggg==", "base64");
 
-test("widget files named by their widget-relative path reach widgets as absolute URLs in fields, arrays, placeholders, updates, and events", {timeout: 120_000}, async (t) => {
+test("widget files named by their widget-relative path reach widgets as absolute URLs in fields, arrays, placeholders, updates, and events", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");

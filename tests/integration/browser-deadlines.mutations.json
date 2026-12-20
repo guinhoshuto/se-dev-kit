@@ -2,59 +2,87 @@
   "mutations": [
     {
       "file": "tests/integration/browser.test.mjs",
-      "from": "browserClose: underLoad(5_000, at)",
-      "to": "browserClose: 5_000",
+      "from": "[\"starting the Studio server\", 5_000]",
+      "to": "[\"starting the Studio server\", 500]",
       "test": "tests/integration/browser.test.mjs",
-      "name": "^the dispatch test's start and close deadlines grow with the load"
+      "name": "^the dispatch test's waits are no shorter than the product's own deadlines"
     },
     {
       "file": "tests/integration/browser.test.mjs",
-      "from": "contextClose: underLoad(5_000, at)",
-      "to": "contextClose: 5_000",
+      "from": "30_000 + 10_000 + SETTLE_DEADLINE_MS + 5_000]",
+      "to": "12_000]",
       "test": "tests/integration/browser.test.mjs",
-      "name": "^the dispatch test's start and close deadlines grow with the load"
+      "name": "^the dispatch test's waits are no shorter than the product's own deadlines"
     },
     {
       "file": "tests/integration/browser.test.mjs",
-      "from": "serverStart: underLoad(5_000, at)",
-      "to": "serverStart: 5_000",
+      "from": "[\"closing the browser context\", CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS]",
+      "to": "[\"closing the browser context\", 5_000]",
       "test": "tests/integration/browser.test.mjs",
-      "name": "^the dispatch test's start and close deadlines grow with the load"
+      "name": "^the dispatch test's waits are no shorter than the product's own deadlines"
     },
     {
       "file": "tests/integration/browser.test.mjs",
-      "from": "serverClose: underLoad(5_000, at)",
-      "to": "serverClose: 5_000",
+      "from": "[\"closing the browser\", CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS]",
+      "to": "[\"closing the browser\", 5_000]",
       "test": "tests/integration/browser.test.mjs",
-      "name": "^the dispatch test's start and close deadlines grow with the load"
+      "name": "^the dispatch test's waits are no shorter than the product's own deadlines"
     },
     {
       "file": "tests/integration/browser.test.mjs",
-      "from": "timeout: underLoad(120_000 + LAUNCH_MS, at)",
-      "to": "timeout: 120_000 + LAUNCH_MS",
+      "from": "[\"closing the Studio server\", 5_000]",
+      "to": "[\"closing the Studio server\", 500]",
       "test": "tests/integration/browser.test.mjs",
-      "name": "^the dispatch test's start and close deadlines grow with the load"
+      "name": "^the dispatch test's waits are no shorter than the product's own deadlines"
     },
     {
       "file": "tests/integration/browser.test.mjs",
       "from": "const LAUNCH_MS = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS) + 10_000;",
       "to": "const LAUNCH_MS = 10_000;",
       "test": "tests/integration/browser.test.mjs",
-      "name": "^the dispatch test's launch deadline outlasts the launcher's"
+      "name": "^the dispatch test's waits are no shorter than the product's own deadlines"
     },
     {
       "file": "tests/integration/browser.test.mjs",
       "from": "const LAUNCH_MS = (LAUNCH_RETRIES + 1) * (",
       "to": "const LAUNCH_MS = (",
       "test": "tests/integration/browser.test.mjs",
-      "name": "^the dispatch test's launch deadline outlasts the launcher's"
+      "name": "^the dispatch test's waits are no shorter than the product's own deadlines"
     },
     {
       "file": "tests/integration/browser.test.mjs",
       "from": "LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS) + 10_000;",
       "to": "LAUNCH_TIMEOUT_MS + CLEANUP_TIMEOUT_MS) + 10_000;",
       "test": "tests/integration/browser.test.mjs",
-      "name": "^the dispatch test's launch deadline outlasts the launcher's"
+      "name": "^the dispatch test's waits are no shorter than the product's own deadlines"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "const dispatchWaits = (read) => Object",
+      "to": "const dispatchWaits = (now, at = now(), read = () => at) => Object",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^each wait of the dispatch test reads the load when it begins"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "withinLoad(promise, label, ms, {read})]",
+      "to": "withinLoad(promise, label, ms, {read: () => ({load: 4, cores: 8})})]",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^no wait of the dispatch test expires at the load read when it began"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "chromeTimeout(120_000 + LAUNCH_MS, at)",
+      "to": "3 * (120_000 + LAUNCH_MS)",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^the dispatch test's timeout covers all its waits"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "chromeTimeout(120_000 + LAUNCH_MS, at)",
+      "to": "chromeTimeout(120_000, at)",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^the dispatch test's timeout covers all its waits"
     }
   ]
 }

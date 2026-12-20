@@ -16,6 +16,7 @@ import {planRecipe, renderRecipe, renderSheetAt} from "../../dist/capture/render
 import {loadProject} from "../../dist/config/load.js";
 import {DEFAULT_FIXED_TIME} from "../../dist/scenarios/state.js";
 import {stableStringify} from "../../dist/shared/json.js";
+import {chromeTimeout} from "../unit/load.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
 // The CLI capture below takes the render slot: this file's own, with no machine check, so it never waits in the
@@ -74,7 +75,7 @@ function pngDimensions(buffer) {
   return {width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20)};
 }
 
-test("capture uses CSS pixels at deviceScaleFactor 2", async (t) => {
+test("capture uses CSS pixels at deviceScaleFactor 2", {timeout: chromeTimeout(120_000)}, async (t) => {
   const {executablePath} = await detectBrowser();
   if (!executablePath) return t.skip("No compatible local Chromium executable is installed.");
   const outputRoot = await mkdtemp(join(tmpdir(), "sws-css-pixels-"));
@@ -95,7 +96,7 @@ test("capture uses CSS pixels at deviceScaleFactor 2", async (t) => {
   assert.deepEqual(pngDimensions(png), {width: 600, height: 720});
 });
 
-test("capture writes deterministic images, thumbnail, contact sheet, and provenance without deleting unrelated files", {timeout: 120_000}, async (t) => {
+test("capture writes deterministic images, thumbnail, contact sheet, and provenance without deleting unrelated files", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -188,7 +189,7 @@ test("capture writes deterministic images, thumbnail, contact sheet, and provena
   assert.equal(await readFile(sentinel, "utf8"), "unrelated user file");
 });
 
-test("video capture with keepFrames writes deterministic frames and produces an ffprobe-validated silent MP4", {timeout: 120_000}, async (t) => {
+test("video capture with keepFrames writes deterministic frames and produces an ffprobe-validated silent MP4", {timeout: chromeTimeout(120_000)}, async (t) => {
   const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -265,7 +266,7 @@ test("video capture with keepFrames writes deterministic frames and produces an 
   assert.ok(result.artifacts.some((file) => file.endsWith("/frames/frames.json")));
 });
 
-test("a validated encode removes only the listed frames and keeps a frame folder that holds an unrelated file", {timeout: 180_000}, async (t) => {
+test("a validated encode removes only the listed frames and keeps a frame folder that holds an unrelated file", {timeout: chromeTimeout(180_000)}, async (t) => {
   const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -329,7 +330,7 @@ test("a validated encode removes only the listed frames and keeps a frame folder
   }
 });
 
-test("without FFmpeg, allowIntermediate keeps the PNG sequence and frames.json", {timeout: 180_000}, async (t) => {
+test("without FFmpeg, allowIntermediate keeps the PNG sequence and frames.json", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -356,7 +357,7 @@ test("without FFmpeg, allowIntermediate keeps the PNG sequence and frames.json",
   for (const frame of frames.frames) assert.equal(await exists(join(outputRoot, entry.frames, frame.file)), true);
 });
 
-test("a disk-full encode removes this run's temporary files, keeps another's, and reports what remains", {timeout: 180_000}, async (t) => {
+test("a disk-full encode removes this run's temporary files, keeps another's, and reports what remains", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -407,7 +408,7 @@ test("a disk-full encode removes this run's temporary files, keeps another's, an
   );
 });
 
-test("an encode that ffprobe cannot validate keeps its frames", {timeout: 180_000}, async (t) => {
+test("an encode that ffprobe cannot validate keeps its frames", {timeout: chromeTimeout(180_000)}, async (t) => {
   const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -439,7 +440,7 @@ test("an encode that ffprobe cannot validate keeps its frames", {timeout: 180_00
   for (const frame of frames.frames) assert.equal(await exists(join(outputRoot, entry.frames, frame.file)), true);
 });
 
-test("an encode that fails for another reason also removes only this run's temporary files", {timeout: 180_000}, async (t) => {
+test("an encode that fails for another reason also removes only this run's temporary files", {timeout: chromeTimeout(180_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -478,7 +479,7 @@ test("an encode that fails for another reason also removes only this run's tempo
   assert.equal(await exists(join(recipeDirectory, `${variant}.mp4`)), false);
 });
 
-test("a forced rerun removes the earlier manifest before discarding frames, so a later failure leaves none", {timeout: 180_000}, async (t) => {
+test("a forced rerun removes the earlier manifest before discarding frames, so a later failure leaves none", {timeout: chromeTimeout(180_000)}, async (t) => {
   const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -522,7 +523,7 @@ test("a forced rerun removes the earlier manifest before discarding frames, so a
   assert.equal(await exists(manifestPath), false, "no manifest points at the discarded frames");
 });
 
-test("a CLI capture records the build and the command-line flags it ran with in the manifest", {timeout: 120_000}, async (t) => {
+test("a CLI capture records the build and the command-line flags it ran with in the manifest", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -571,7 +572,7 @@ async function timingWidget(t, {css = "", js = ""} = {}) {
   return {project, outputRoot};
 }
 
-test("a still shows an animation that a timer starts during the replay at its progress, not at its first frame", {timeout: 120_000}, async (t) => {
+test("a still shows an animation that a timer starts during the replay at its progress, not at its first frame", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -596,7 +597,7 @@ test("a still shows an animation that a timer starts during the replay at its pr
   assert.equal(timedHash, midwayHash, "625 ms into the animation, the box stands at its 100px step");
 });
 
-test("a scene shorter than 88 px renders its still and thumbnail at their exact size instead of hanging", {timeout: 120_000}, async (t) => {
+test("a scene shorter than 88 px renders its still and thumbnail at their exact size instead of hanging", {timeout: chromeTimeout(120_000)}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -654,7 +655,7 @@ const CLOCK_JS = `function paint() {
 }
 paint();`;
 
-test("a stage video's stills are copies of the frames at their times, written before the frames are discarded", {timeout: 180_000}, async (t) => {
+test("a stage video's stills are copies of the frames at their times, written before the frames are discarded", {timeout: chromeTimeout(180_000)}, async (t) => {
   const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
@@ -732,7 +733,7 @@ test("a stage video's stills are copies of the frames at their times, written be
   for (const x of [518, 1081]) assert.deepEqual(pixelAt(sheet, 1600, x, 242), [0x17, 0x1b, 0x23, 255], `(${x}, 242) is the plain cell`);
 });
 
-test("a contact sheet draws each screenshot at its own proportions over a checkerboard, so transparency shows and the cell around it stays plain", {timeout: 120_000}, async (t) => {
+test("a contact sheet draws each screenshot at its own proportions over a checkerboard, so transparency shows and the cell around it stays plain", {timeout: chromeTimeout(120_000)}, async (t) => {
   const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
