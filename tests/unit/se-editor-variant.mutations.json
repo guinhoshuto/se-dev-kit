@@ -1,0 +1,109 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "dir: spec.dir, ",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^the documented request and commands"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": "if (note.link && input.editor && note.link !== input.editor.replace(/\\/$/, '')) throw new Error('NOTE_EDITOR_DIFFERS_RECONCILE');",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^the publish command stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (digest(before) !== digest(envelope.baseline)) throw new Error('BASELINE_CHANGED');",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^an overlay changed between"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "  \"dir\": \"<customer build folder>\",\n",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^the documented request and commands"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "git -C <absolute widget repo> fetch -q origin\n",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^the documented request and commands"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "node <skill>/scripts/se-editor-ego.mjs plan",
+      "to": "node <skill>/scripts/se-editor-publish.mjs plan",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^the documented request and commands"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "dir: .request.dir, ",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^the documented request and commands"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "node <skill>/scripts/se-editor-ego.mjs apply --input <task>/request.json --out <task>/variant --approve <approval printed by plan>",
+      "to": "node <skill>/scripts/se-editor-ego.mjs apply --input <task>/request.json --out <task>/variant",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^the documented request and commands"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "node <skill>/scripts/se-editor-ego.mjs verify --input <task>/request.json --out <task>/variant --approve <approval printed by plan>\n",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^the documented request and commands"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "never edit `se_link`, and never change",
+      "to": "you may edit `se_link` or change",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^SKILL.md, Update"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "shows the product and customer build folder,",
+      "to": "shows the product,",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^SKILL.md, Update"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "; a build with its own overlay goes through [Customer variant](#customer-variant)",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^SKILL.md, Update"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "; a customer build whose named editor is not the note's goes through [Customer variant](#customer-variant)",
+      "to": "",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^SKILL.md, Update"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "- `NOTE_EDITOR_DIFFERS_RECONCILE`: the request",
+      "to": "- The request",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^SKILL.md, Update"
+    },
+    {
+      "file": "skills/se-widget-studio/SKILL.md",
+      "from": "[Customer variant](references/se-editor-ego.md#customer-variant)",
+      "to": "Customer variant",
+      "test": "tests/unit/se-editor-variant.test.mjs",
+      "name": "^SKILL.md, Update"
+    }
+  ]
+}

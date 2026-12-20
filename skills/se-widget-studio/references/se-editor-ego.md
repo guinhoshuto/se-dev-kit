@@ -14,7 +14,7 @@ This reads every custom widget layer in list order, including duplicate names. I
 
 ## Update
 
-Write `request.json` with `mode: "update"`, `product`, absolute `repo`, `from` and `to` commits, the canonical `editor` URL (`https://streamelements.com/overlay/<24 hex ID>/editor`), and `layers` (an array of exact unique layer names). Optional `dir` (or CLI `--dir <customer-build>` when planning) is the customer build's folder relative to the repo root. The destination commit must already be on a fetched `origin/` branch; fetch the consumer repo before planning. The runner pins both SHAs and verifies all four tabs against those commits, including normalized JSON for FIELDS.
+Write `request.json` with `mode: "update"`, `product`, absolute `repo`, `from` and `to` commits, the canonical `editor` URL (`https://streamelements.com/overlay/<24 hex ID>/editor`), and `layers` (an array of exact unique layer names). Optional `dir` (or CLI `--dir <customer-build>` when planning) is the customer build's folder relative to the repo root; a build with its own overlay goes through [Customer variant](#customer-variant). The destination commit must already be on a fetched `origin/` branch; fetch the consumer repo before planning. The runner pins both SHAs and verifies all four tabs against those commits, including normalized JSON for FIELDS.
 
 ```sh
 node <skill>/scripts/se-editor-publish.mjs plan --input <task>/request.json --vault <vault-root> --scope <product-note-folder> --out <task>/publication
@@ -25,9 +25,51 @@ Between the two calls, use the existing owner approval box: product, editor, lay
 
 The apply call reopens the same editor with normal navigation, waits (up to 30 s, polled from outside the page) until the editor lists every selected layer (a closed Layers section, whose list the editor takes out of the page, is opened once by its header, never closed again) and shows exactly one Save control, rechecks target and baseline before writing, checks uploads, scans every selected layer before writing any and again before Save, measures labels, clicks Save once, waits (up to 30 s, polled from outside the page) until the overlay's PUT answers 200 (the page's Resource Timing under `/kappa/v2/overlays/`, watched from the click, statuses only) or "Saved!" shows, since a navigation before then can abort the save (#72), then navigates back normally, waits for the editor again and rereads HTML, CSS, JS and FIELDS. Successful output lists each hash match, the observed state and which confirmation came (`confirmation: {put, saved}`). `already-applied` performs no Save. Missing, cut, ambiguous or hidden labels stop the operation. A media picker's label (an image, video, or sound field) is the legend of its field set, not a field-label, and is measured like any other label, also in a closed group (#70). The restricted exact visible leaf fallback reports `fallback: true`; it never approves missing text. Before Save, a label in a closed field group is measured visibly: its group is opened by the group's own control (the accordion trigger, which in the redesigned editor names its content in `aria-controls` only while open and is otherwise found by its `[data-slot="accordion-item"]` (#78), or the fields-group toggle), the label is measured, and the group is closed again, so Save keeps the groups as they were; a group that does not close again stops before Save. After Save the label check is read-only and never toggles a group (an open-and-close then would leave an unsaved change): a label in a closed group passes only when the same layer's label measured whole before Save.
 
+## Customer variant
+
+Use this section only when the owner or the customer's delivery record names this editor for this customer build, while the product note's `se_link` is another overlay, the storefront's. Here `se-editor-publish.mjs plan` stops with `NOTE_EDITOR_DIFFERS_RECONCILE`, as it should: never edit `se_link`, and never change `product`, `noteRepository` or `--scope` to get past it. Any other mismatch (a stale link, an editor nobody named, no customer folder) still stops for reconciliation.
+
+Call the runner the publish command uses, `se-editor-ego.mjs`, for all three actions. It reads and writes no product note, and everything else in [Update](#update) applies. `dir` is required here, though the runner does not ask for it: without it, the plan takes the storefront build at the repo root.
+
+```json
+{
+  "mode": "update",
+  "product": "<canonical product title>",
+  "repo": "<absolute widget repo>",
+  "dir": "<customer build folder>",
+  "from": "<commit now in the customer overlay>",
+  "to": "<released commit>",
+  "editor": "https://streamelements.com/overlay/<customer overlay ID>/editor",
+  "layers": ["<exact layer name>"]
+}
+```
+
+Fetch, plan into a new folder, then read the bound request and baseline. `plan.json` also holds pieces of widget source, so never print it whole:
+
+```sh
+git -C <absolute widget repo> fetch -q origin
+node <skill>/scripts/se-editor-ego.mjs plan --input <task>/request.json --out <task>/variant
+jq '{editor, dir: .request.dir, from: .request.from, to: .request.to, layers, baseline: .baseline.scans, new: (.code.tabs | map_values(.new))}' <task>/variant/plan.json
+```
+
+Before asking for approval, check that:
+
+- `editor` is the customer's, and its overlay ID differs from the one in `se_link`.
+- `dir`, both commits and the exact layer names are the ones intended.
+- In every layer, each tab the plan lists in `changedTabs` reads `OLD` in the baseline (an unchanged tab reads `NEW`). All four `NEW` in every layer: the overlay already has the commit, so there is nothing to approve or save. Some changed tabs `NEW` and others `OLD`: the baseline is mixed; stop and ask the owner.
+
+The owner approval box shows the product and customer build folder, editor URL, layers, source and destination commits, changed tabs and one Save. The digest is not permission. After the yes:
+
+```sh
+node <skill>/scripts/se-editor-ego.mjs apply --input <task>/request.json --out <task>/variant --approve <approval printed by plan>
+node <skill>/scripts/se-editor-ego.mjs verify --input <task>/request.json --out <task>/variant --approve <approval printed by plan>
+```
+
+Apply must answer `saved-and-reopened`, with the four hashes of each layer in `matched` equal to the plan's `new`; `verify` then rereads all four without a Save and answers `verified-without-save`. If anything fails once the checkpoint holds `save-intent`, follow [Failures and resumption](#failures-and-resumption) and never click Save again. Record the editor, both commits, the digest and the hashes in the task's release record, and leave the product note as it is.
+
 ## Product note and shared approval
 
-Resolve the vault root, product-note folder and authorized writer from the vault's AGENTS and tooling instructions; the CLI takes explicit paths and does not encode central vault locations. The planner searches only the selected product-note folder by canonical filename and the known repository identity (`noteRepository` in the request when the note's public repo URL differs from the local checkout). Before planning, follow `/produto`'s scoped name/subject check against the project's index; exact filename/repository matching cannot resolve semantic aliases. Pass the correct canonical product title in the request. More than one candidate, a mismatched title or a different existing editor link stops for reconciliation. A valid existing `se_link` returns `reuse-existing-overlay`; use update with that editor and its known `from` commit, never allocate another overlay.
+Resolve the vault root, product-note folder and authorized writer from the vault's AGENTS and tooling instructions; the CLI takes explicit paths and does not encode central vault locations. The planner searches only the selected product-note folder by canonical filename and the known repository identity (`noteRepository` in the request when the note's public repo URL differs from the local checkout). Before planning, follow `/produto`'s scoped name/subject check against the project's index; exact filename/repository matching cannot resolve semantic aliases. Pass the correct canonical product title in the request. More than one candidate, a mismatched title or a different existing editor link stops for reconciliation; a customer build whose named editor is not the note's goes through [Customer variant](#customer-variant). A valid existing `se_link` returns `reuse-existing-overlay`; use update with that editor and its known `from` commit, never allocate another overlay.
 
 If no note exists, invoke `/produto` and read the vault AGENTS, product template, Map vocabulary and the relevant project-index section. Prepare its actual proposed title, destination, frontmatter and body, without writing. Supply a private `produto-proposal.json` with `{path, content}`: `path` is vault-relative in the selected folder; `content` is the full approved-to-propose note from `/produto`, with empty `se_link`, a description, its permitted initial status, `tags: SE_Widget`, the applicable fields and an existing wikilink. The helper validates this narrow scalar frontmatter form; it does not invent a note or replace `/produto`'s decisions. Add `--proposal <produto-proposal.json>` to plan. Missing proposal stops before any browser action.
 
@@ -97,6 +139,7 @@ Editor pitfalls, seen on a real overlay on 2026-12-07:
 
 The command returns compact JSON with `state`, `stage` and a safe error code; no raw browser errors or field contents are printed, except a field write's own `old`, `value` and `reread`, and a DATA swap's key names, key counts and hashes. Failed operations leave their task pages for diagnosis, preserving unrelated tabs. Inspect the named task's pages and private checkpoint. Successful operations close only pages owned by that task. Do not rerun plan into an existing publication folder.
 
+- `NOTE_EDITOR_DIFFERS_RECONCILE`: the request's `editor` is not the product note's `se_link`; no browser was opened, no request or plan was written, and the note is unchanged. A customer build with its own named editor goes through [Customer variant](#customer-variant); reconcile anything else with the owner.
 - `BASELINE_CHANGED`, `CODE_DIVERGED`, `TARGET_CHANGED_OR_LOGIN`: stop and reconcile; never automatically refetch and overwrite. Login requires the owner's normal Ego handoff.
 - `EDITOR_NOT_READY`: the editor showed no layer list or no single Save control within the wait (or its tab stayed in the background); nothing was written and Save was not clicked. Bring the task's tab to the front, check the login, and run apply again.
 - `LABEL_MISSING_CUT_OR_PANEL_OVERFLOW`, `LABEL_NEEDS_VISIBLE_MEASUREMENT`: no Save; inspect the field panel and fix the source or expand/restore groups under the manual procedure.
