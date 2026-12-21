@@ -1,0 +1,74 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "CFFIXED_USER_HOME: home",
+      "to": "CFFIXED_USER_HOME: ''",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS isolation"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "HOME: home, CFFIXED",
+      "to": "HOME: '', CFFIXED",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS isolation"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "RecTracks=1",
+      "to": "RecTracks=2",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS isolation"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "reroute_audio: true",
+      "to": "reroute_audio: false",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS isolation"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "visit(join(root, 'basic'));",
+      "to": "",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS isolation"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "!['recording', 'playing'].includes(phase(home))",
+      "to": "false",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS fixture"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "type && item.isFile()",
+      "to": "type",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS fixture"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "quiet >= 5",
+      "to": "quiet > 5",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS analysis"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "x >= 24",
+      "to": "x > 24",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS analysis"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "from": "!['recording', 'playing'].includes(phase(home))",
+      "to": "phase(home) !== 'recording'",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS fixture"
+    }
+  ]
+}
