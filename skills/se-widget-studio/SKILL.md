@@ -11,7 +11,7 @@ Read a reference by section, never whole when it is large (`studio-workflow.md` 
 
 ## Publish in the real StreamElements editor
 
-For an unsaved check on the real `Teste` overlay use [Private test](references/se-editor-ego.md#private-test). To record a trusted local test page with an isolated OBS profile and measure audio attacks and the first visible frame, use the [OBS bench](references/obs-bench.md).
+For an unsaved check on the real `Teste` overlay use [Private test](references/se-editor-ego.md#private-test). To record a trusted local test page with an isolated OBS profile and measure audio attacks and the first visible frame, use the [OBS bench](references/obs-bench.md#private-obs-bench-on-macos).
 
 For “download this widget from the StreamElements editor”, read the lead and [Export](references/se-editor-ego.md#export) and use the read-only Ego export command. Keep all five files per layer private.
 
