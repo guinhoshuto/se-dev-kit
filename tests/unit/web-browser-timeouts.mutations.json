@@ -1,0 +1,39 @@
+{
+  "mutations": [
+    {
+      "file": "tests/web/jobs.test.ts",
+      "from": "passes with reload and with event', {timeout: chromeTimeout(240_000)}",
+      "to": "passes with reload and with event', {timeout: 240_000}",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no \\[browser\\] test in tests/web has a fixed timeout"
+    },
+    {
+      "file": "tests/web/preview-fonts-browser.test.ts",
+      "from": "in a real sandboxed iframe', {timeout: chromeTimeout(120_000)}",
+      "to": "in a real sandboxed iframe', {\n  timeout: 120_000\n}",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no \\[browser\\] test in tests/web has a fixed timeout"
+    },
+    {
+      "file": "tests/web/sample-media.test.ts",
+      "from": "rejects changed pins', {timeout: chromeTimeout(120_000)}, async",
+      "to": "rejects changed pins', async",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no \\[browser\\] test in tests/web has a fixed timeout"
+    },
+    {
+      "file": "tests/web/jobs.test.ts",
+      "from": "{timeout: chromeTimeout(90_000)}",
+      "to": "{timeout: chromeTimeout(30_000)}",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no \\[browser\\] test in tests/web has a fixed timeout"
+    },
+    {
+      "file": "tests/web/preview-fonts-browser.test.ts",
+      "from": "undefined, {timeout: 0}), 'the late answer",
+      "to": "undefined, {timeout: 10_000}), 'the late answer",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no \\[browser\\] test in tests/web has a fixed timeout"
+    }
+  ]
+}
