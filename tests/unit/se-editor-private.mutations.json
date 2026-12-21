@@ -1,0 +1,46 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test rejects",
+      "from": "names[0].value === 'Teste'",
+      "to": "true"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test checks Preview",
+      "from": "  await previewOff(page);\n  await page.click(item(choice));",
+      "to": "  await page.click(item(choice));"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test checks four",
+      "from": "hashes[key] !== code.tabs[key].new",
+      "to": "false"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test checks four",
+      "from": "JSON.stringify(measured.map((entry) => entry.text)) !== JSON.stringify(code.labels)",
+      "to": "false"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test requires",
+      "from": "JSON.stringify(after) !== JSON.stringify(before)",
+      "to": "after.length !== before.length"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test reports",
+      "from": "report.restored = true;",
+      "to": "report.restored = false;"
+    }
+  ]
+}

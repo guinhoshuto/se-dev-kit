@@ -2,6 +2,30 @@
 
 Publish through the real StreamElements UI with Ego, never an unofficial mutation API. Read the installed `ego-browser skill` and check the machine before the first browser operation. Use Node 24. Inputs, uploads, plan, checkpoint, `result.json` and evidence belong in the task's `.cache/` directory; keep them private and out of git. Nothing reads authentication inputs or OBS links. Update and create never read DATA. In [Data](#data) mode only key names, key counts and hashes leave the page. [Export](#export) transfers raw tabs directly to private local files. Page-script source, widget source and a theme's text travel from local files to the page without entering agent context.
 
+## Private test
+
+Use only for an authorized editor check on the private `Teste` overlay. Confirm the current address with its source. Never use a product editor, public overlay or share link. Write a private request like this, using the actual canonical editor URL and a trusted local widget directory.
+
+```json
+{
+  "mode": "private-test",
+  "editor": "https://streamelements.com/overlay/<24 hex ID>/editor",
+  "editorSource": "current-note",
+  "widget": "/absolute/path/to/widget",
+  "events": ["gift", "subscriber", "cheer", "tip"]
+}
+```
+
+`editorSource` records where you obtained the address. Use `current-note` for the current test overlay note, `owner` for the owner's explicit address or `editor` for the owner's confirmed test editor. The report repeats this declaration even on a wrong-name refusal. Use one standard four-file layout in the widget folder. This test uses local files, including uncommitted changes. Choose 1–20 events in order from the four shown. They request Gift, one subscriber, 1k cheer or a $10 tip through Emulate.
+
+```sh
+node <skill>/scripts/se-editor-ego.mjs private-test --input <task>/request.json --out <task>/private-run
+```
+
+Use a new output folder under an existing private task directory. Leave Ego's fresh tab in front and untouched. Before editing, the command requires the exact name `Teste`, disabled Undo, Preview live off and a readable layer list. It adds one uniquely named temporary Custom widget at the editor's default size, checks all four tabs after Done, measures the field labels and checks Preview live again before each event. The event list confirms menu actions only. It cannot prove widget responses or OBS audio.
+
+The command never clicks Save. It discards edits by reloading its own tab even on a failed write or event, then checks the ordered layer list, Undo and Preview live again. Require `ok: true`, `restored: true` and `saveCount: 0` in `result.json`. If interrupted or restoration is unconfirmed, inspect the dedicated task tab and the overlay identity before discarding that tab. Never Save or retry blindly.
+
 ## Export
 
 For “download this widget from the StreamElements editor”, write `{"mode":"export","editor":"https://streamelements.com/overlay/<24 hex ID>/editor"}` to a private request file. Use a new output directory under an existing task folder.

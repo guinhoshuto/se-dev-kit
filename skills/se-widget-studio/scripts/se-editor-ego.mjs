@@ -6,6 +6,7 @@ import {readFileSync, writeFileSync, mkdirSync, realpathSync, rmdirSync} from 'n
 import {resolve, join, posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {plan, tabHash} from './se-editor-plan.mjs';
+import {editorSources, privateRequest, privateTest} from './se-editor-private.mjs';
 import {defaultWidget} from './se-editor-default.mjs';
 import {call, load, ready, applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, confirmed, reconcile, target} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
@@ -75,6 +76,7 @@ function dataRequest(value) {
   return {mode: 'data', editor, layer: value.layer, repo, to, theme, reset: [...reset]};
 }
 export function request(value) {
+  if (value?.mode === 'private-test') return privateRequest(value);
   if (value?.mode === 'export') return {mode: 'export', editor: editorURL(value.editor)};
   if (value?.mode === 'field') return fieldRequest(value);
   if (value?.mode === 'data') return dataRequest(value);
@@ -181,6 +183,21 @@ export async function runEgo(runtime, config) {
   try {
     const input = readJSON(config.input);
     const folder = resolve(config.folder);
+    if (config.action === 'private-test' || input.mode === 'private-test') {
+      const report = {mode: 'private-test', editorSource: editorSources.includes(input.editorSource)
+        ? input.editorSource : 'unknown', saveCount: 0, emulated: []};
+      try {
+        if (config.action !== input.mode) throw new Error('PRIVATE_ACTION_REQUIRED');
+        const spec = request(input);
+        task = await runtime.taskSpace('SE private ' + randomBytes(12).toString('hex'));
+        await privateTest(task.page('p1'), spec, report);
+        await task.finish({keep: []});
+        return {...report, ok: true, state: 'restored-without-save'};
+      } catch (error) {
+        return {...report, ok: false, state: 'stopped', taskSpaceId: task?.spaceId,
+          error: /^[A-Z_]+$/.test(error.message) ? error.message : 'PRIVATE_TEST_INCONCLUSIVE'};
+      }
+    }
     if (config.action === 'export' || input.mode === 'export') {
       stage = 'EXPORT';
       if (config.action !== 'export' || input.mode !== 'export') throw new Error('EXPORT_ACTION_REQUIRED');
@@ -362,12 +379,16 @@ function entryPoint() {
 if (entryPoint()) {
   const [action, ...args] = process.argv.slice(2);
   const option = (key) => args[args.indexOf(key) + 1];
-  if (!['plan', 'apply', 'verify', 'export'].includes(action) || !args.includes('--input') || !args.includes('--out') || (['apply', 'verify'].includes(action) && !args.includes('--approve'))) {
-    console.log('Usage: node se-editor-ego.mjs plan|apply|verify|export --input <request.json> --out <task-folder> [--dir <customer-build>] [--approve <plan-sha256>]');
+  if (!['plan', 'apply', 'verify', 'export', 'private-test'].includes(action) || !args.includes('--input') || !args.includes('--out') || (['apply', 'verify'].includes(action) && !args.includes('--approve'))) {
+    console.log('Usage: node se-editor-ego.mjs plan|apply|verify|export|private-test --input <request.json> --out <task-folder> [--dir <customer-build>] [--approve <plan-sha256>]');
     process.exit(2);
   }
   const config = {action, input: resolve(option('--input')), folder: resolve(option('--out')), dir: args.includes('--dir') ? option('--dir') : null, approve: args.includes('--approve') ? option('--approve') : null};
   if (action === 'plan') mkdirSync(config.folder, {recursive: true, mode: 0o700});
+  if (action === 'private-test') {
+    try { mkdirSync(config.folder, {mode: 0o700}); }
+    catch { console.log(JSON.stringify({ok: false, error: 'NEW_PRIVATE_FOLDER_REQUIRED'})); process.exit(1); }
+  }
   if (action === 'export') {
     try { mkdirSync(config.folder, {mode: 0o700}); }
     catch { console.log(JSON.stringify({ok: false, error: 'NEW_EXPORT_FOLDER_REQUIRED'})); process.exit(1); }
@@ -381,7 +402,7 @@ if (entryPoint()) {
   finally { rmdirSync(lock); }
   // Do not forward Ego diagnostics: URLs, console messages or field content must not enter agent context.
   const answer = egoAnswer(result, mark);
-  if (answer) privateJSON(join(config.folder, 'result.json'), answer, action === 'export');
+  if (answer) privateJSON(join(config.folder, 'result.json'), answer, action === 'export' || action === 'private-test');
   console.log(JSON.stringify(answer || {ok: false, error: 'EGO_UNAVAILABLE_OR_INTERRUPTED', state: 'inspect-task-before-retry'}));
   process.exit(answer?.ok ? 0 : 1);
 }
