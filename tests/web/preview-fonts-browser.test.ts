@@ -19,6 +19,7 @@ import {LocalStore} from '../../lib/storage';
 import type {WidgetSnapshot} from '../../lib/model';
 import {FONT_CACHE_EPOCH, GOOGLE_FONTS_UA} from '../../src/runtime/google-fonts-url';
 import type {FontReport} from '../../src/types';
+import {chromeTimeout, withinLoad} from '../unit/load.mjs';
 
 const FONT = readFileSync(new URL('../fixtures/fonts/Unbounded-400.woff2', import.meta.url));
 const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
@@ -188,7 +189,8 @@ async function open(browser: Browser, origin: string, widget: string): Promise<O
   page.on('requestfinished', request => { if (/fonts\.(?:googleapis|gstatic)\.com/.test(request.url())) googleRequests.push(request.url()); });
   page.on('response', response => { if (/fonts\.(?:googleapis|gstatic)\.com/.test(response.url())) googleRequests.push(response.url()); });
   await page.goto(`${origin}/host?case=${widget}`);
-  await page.waitForFunction(() => (window as unknown as {__events: {type: string}[]}).__events?.some(event => event.type === 'frame:widget-ready' || event.type === 'frame:error'), undefined, {timeout: 20_000});
+  // Playwright's own deadline is off (timeout: 0); withinLoad owns it, stretched by the machine's load (#92).
+  await withinLoad(page.waitForFunction(() => (window as unknown as {__events: {type: string}[]}).__events?.some(event => event.type === 'frame:widget-ready' || event.type === 'frame:error'), undefined, {timeout: 0}), 'the preview\'s widget-ready or error event', 20_000);
   const errors = await page.evaluate(() => (window as unknown as {__events: {type: string; payload: unknown}[]}).__events.filter(event => event.type === 'frame:error'));
   assert.deepEqual(errors, []);
   const frame = page.frames().find(item => item !== page.mainFrame())!;
@@ -196,14 +198,14 @@ async function open(browser: Browser, origin: string, widget: string): Promise<O
   return {page, frame, csp, googleRequests, problems, lastFonts};
 }
 
-const settle = (frame: Frame) => frame.evaluate(() => Promise.race([
-  (window as unknown as {__SE_WIDGET_STUDIO__: {settle: () => Promise<unknown>}}).__SE_WIDGET_STUDIO__.settle().then(report => ({settled: true, report})),
-  new Promise(resolve => setTimeout(() => resolve({settled: false}), 8000))
-])) as Promise<{settled: boolean; report?: FontReport}>;
+// Every caller expects the frame to settle, so its 8 s deadline lives on the Node side, stretched by the load (#92).
+const settle = (frame: Frame) => withinLoad(frame.evaluate(() =>
+  (window as unknown as {__SE_WIDGET_STUDIO__: {settle: () => Promise<unknown>}}).__SE_WIDGET_STUDIO__.settle().then(report => ({settled: true, report}))
+), 'the frame\'s settle()', 8000) as Promise<{settled: boolean; report?: FontReport}>;
 const probe = (frame: Frame) => frame.evaluate(() => (window as unknown as {__probe: {loads: number; errors: number}}).__probe);
 const face = (report: FontReport | undefined, family: string) => report?.families.find(entry => entry.family === family);
 
-test('[browser] the preview broker loads runtime and static Google Fonts through the editor bridge, in a real sandboxed iframe', {timeout: 120_000}, async t => {
+test('[browser] the preview broker loads runtime and static Google Fonts through the editor bridge, in a real sandboxed iframe', {timeout: chromeTimeout(120_000)}, async t => {
   if (!(await detectBrowser()).executablePath) { t.skip('No compatible local Chromium executable is installed; the Studio must not download one implicitly.'); return; }
   const studio = await startStudio();
   const {browser} = await launchStudioBrowser({});
@@ -268,7 +270,7 @@ test('[browser] the preview broker loads runtime and static Google Fonts through
   }
 });
 
-test('[browser] text that arrives after the first load gets its subsets without touching the widget\'s link again', {timeout: 120_000}, async t => {
+test('[browser] text that arrives after the first load gets its subsets without touching the widget\'s link again', {timeout: chromeTimeout(120_000)}, async t => {
   if (!(await detectBrowser()).executablePath) { t.skip('No compatible local Chromium executable is installed; the Studio must not download one implicitly.'); return; }
   const studio = await startStudio();
   const {browser} = await launchStudioBrowser({});
@@ -302,7 +304,7 @@ test('[browser] text that arrives after the first load gets its subsets without 
   }
 });
 
-test('[browser] an answer that arrives after the preview became ready updates the font report', {timeout: 120_000}, async t => {
+test('[browser] an answer that arrives after the preview became ready updates the font report', {timeout: chromeTimeout(120_000)}, async t => {
   if (!(await detectBrowser()).executablePath) { t.skip('No compatible local Chromium executable is installed; the Studio must not download one implicitly.'); return; }
   const studio = await startStudio();
   const {browser} = await launchStudioBrowser({});
@@ -311,10 +313,10 @@ test('[browser] an answer that arrives after the preview became ready updates th
     const first = await lastFonts();
     assert.equal(face(first, 'Late Face')?.status, 'fallback', 'the frame\'s budget (1 s here) ends before the answer');
     assert.equal(first.complete, false);
-    await page.waitForFunction(() => {
+    await withinLoad(page.waitForFunction(() => {
       const reports = (window as unknown as {__events: {type: string; payload: {report: FontReport}}[]}).__events.filter(event => event.type === 'frame:fonts');
       return reports.at(-1)?.payload.report.families.some(entry => entry.family === 'Late Face' && entry.status === 'loaded');
-    }, undefined, {timeout: 10_000});
+    }, undefined, {timeout: 0}), 'the late answer\'s loaded Late Face', 10_000);
     await page.close();
   } finally {
     await browser.close();
@@ -322,7 +324,7 @@ test('[browser] an answer that arrives after the preview became ready updates th
   }
 });
 
-test('[browser] a hosted preview loads the vendored jQuery from the engine path before the widget, and onWidgetLoad gets the fixture\'s recents as an array', {timeout: 120_000}, async t => {
+test('[browser] a hosted preview loads the vendored jQuery from the engine path before the widget, and onWidgetLoad gets the fixture\'s recents as an array', {timeout: chromeTimeout(120_000)}, async t => {
   if (!(await detectBrowser()).executablePath) { t.skip('No compatible local Chromium executable is installed; the Studio must not download one implicitly.'); return; }
   const studio = await startStudio();
   const {browser} = await launchStudioBrowser({});

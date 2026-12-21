@@ -15,6 +15,7 @@ import {splitFieldOverrides, withBackgroundImage, type SampleMediaSummary} from 
 import {stageBackgroundImage} from '../../components/stage-style';
 import {GET as listSampleMedia} from '../../app/api/v1/sample-media/route';
 import type {Job, ObjectStore, ObjectValue, Revision, WidgetSnapshot} from '../../lib/model';
+import {chromeTimeout} from '../unit/load.mjs';
 
 class MemoryStore implements ObjectStore {
   items = new Map<string, ObjectValue>();
@@ -239,7 +240,7 @@ function workerRevision(pins?: Record<string, string>): Revision {
   return {id: 'revision-sample', projectId: 'project-sample', createdAt: new Date().toISOString(), snapshot: value, status: 'ready', diagnostics: [], prepared: {snapshot: value, assets: [], warnings: [], sampleMedia: pins ?? {[BLUEPRINT]: sha(BLUEPRINT), [STREAMER_1]: sha(STREAMER_1), [STREAMER_2]: sha(STREAMER_2)}}};
 }
 
-test('[browser] local worker renders and tests sample media offline and rejects changed pins', {timeout: 120_000}, async () => {
+test('[browser] local worker renders and tests sample media offline and rejects changed pins', {timeout: chromeTimeout(120_000)}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sws-sample-worker-'));
   try {
     const store = new LocalStore(join(root, 'store'));

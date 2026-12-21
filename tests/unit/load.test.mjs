@@ -88,30 +88,59 @@ test("chromeTimeout counts at least 3 per core, the machine check's limit, and g
   assert.ok(chromeTimeout(1000) >= 3000, "from the machine's own load");
 });
 
-// Issue #91: 17 of the 19 integration files gave their tests a fixed timeout, and one of them stopped the gate.
-test("no integration test has a fixed timeout, and one that starts Chrome in its body leaves room for a retried launch", async () => {
-  const directory = new URL("../integration/", import.meta.url);
+/**
+ * What is wrong with the timeouts of the tests in `directory`'s files ending in `suffix`, and how many tests it read.
+ * `select` picks the tests to check by their name as written; `startsChrome` says, from a test's block, whether it
+ * starts Chrome and so needs a `chromeTimeout(ms)` that leaves room for a retried launch; `inBody` also refuses a
+ * literal non-zero `timeout:` anywhere in a test's block (a Playwright wait whose deadline `withinLoad` should own).
+ */
+async function timeoutProblems(directory, suffix, {select = () => true, startsChrome, inBody = false}) {
   // The 5_000 is the launcher's unexported LAUNCH_GRACE_MS; the 30 s are for the test itself.
   const room = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS) + 30_000;
   const wrong = [];
   let found = 0;
-  for (const file of (await readdir(directory)).filter((name) => name.endsWith(".test.mjs"))) {
+  for (const file of (await readdir(directory)).filter((name) => name.endsWith(suffix))) {
     const source = await readFile(new URL(file, directory), "utf8");
     const starts = [...source.matchAll(/^[ \t]*(?:await )?(?:t\.)?test(?:\.\w+)?\(/gm)].map(({index}) => index);
     for (const [order, start] of starts.entries()) {
       const block = source.slice(start, starts[order + 1]);
       const where = `${file}:${source.slice(0, start).split("\n").length}`;
-      // What stands between the test's name and its function's arrow: the options, on one line or many.
-      const options = /\(\s*(["'`])(?:\\.|(?!\1)[^\\])*\1([^]*?)=>/.exec(block)?.[2];
-      if (options === undefined) { wrong.push(`${where} does not read as test(name, options, () => …)`); continue; }
+      // The test's name, and what stands between it and its function's arrow: the options, on one line or many.
+      const parsed = /\(\s*(["'`])((?:\\.|(?!\1)[^\\])*)\1([^]*?)=>/.exec(block);
+      if (parsed === null) { wrong.push(`${where} does not read as test(name, options, () => …)`); continue; }
+      const [, , name, options] = parsed;
+      if (!select(name)) continue;
       found += 1;
       if (/\btimeout:\s*[\d.]/.test(options)) wrong.push(`${where} has a fixed timeout; use chromeTimeout(ms) of tests/unit/load.mjs`);
-      if (!/\b(?:detectBrowser|launchStudioBrowser|renderRecipe)\(/.test(block)) continue;
+      if (inBody && [...block.matchAll(/\btimeout:\s*([\d_.]+)/g)].some(([, ms]) => Number(ms.replaceAll("_", "")) !== 0)) {
+        wrong.push(`${where} waits with a fixed timeout in its body; give the wait timeout: 0 and wrap it in withinLoad`);
+      }
+      if (!startsChrome(block)) continue;
       if (!/\btimeout:/.test(options)) wrong.push(`${where} starts Chrome under the runner's fixed 120 s; give it chromeTimeout(ms)`);
       const base = /\btimeout: chromeTimeout\(([\d_]+)\)/.exec(options)?.[1].replaceAll("_", "");
       if (base && chromeTimeout(Number(base), {load: 0, cores: 8}) < room) wrong.push(`${where} has less than ${room} ms on an idle machine`);
     }
   }
+  return {wrong, found};
+}
+
+// Issue #91: 17 of the 19 integration files gave their tests a fixed timeout, and one of them stopped the gate.
+test("no integration test has a fixed timeout, and one that starts Chrome in its body leaves room for a retried launch", async () => {
+  const {wrong, found} = await timeoutProblems(new URL("../integration/", import.meta.url), ".test.mjs", {
+    startsChrome: (block) => /\b(?:detectBrowser|launchStudioBrowser|renderRecipe)\(/.test(block),
+  });
   assert.deepEqual(wrong, []);
   assert.ok(found >= 130, `found ${found} tests; the search no longer finds them`);
+});
+
+// Issue #92: the 12 [browser] tests of tests/web, the web:browser suite, still had fixed timeouts after #91. Every one
+// starts Chrome, by that suite's convention.
+test("no [browser] test in tests/web has a fixed timeout, and each leaves room for a retried launch", async () => {
+  const {wrong, found} = await timeoutProblems(new URL("../web/", import.meta.url), ".test.ts", {
+    select: (name) => name.startsWith("[browser] "),
+    startsChrome: () => true,
+    inBody: true,
+  });
+  assert.deepEqual(wrong, []);
+  assert.ok(found >= 12, `found ${found} [browser] tests; the search no longer finds them`);
 });

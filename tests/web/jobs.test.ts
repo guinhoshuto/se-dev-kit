@@ -16,6 +16,7 @@ import {promisify} from 'node:util';
 import {detectBrowser} from '../../src/capture/browser';
 import {detectMediaTooling} from '../../src/capture/media';
 import {lacksProprietaryCodecs} from '../../src/validation/doctor';
+import {chromeTimeout, eventually} from '../unit/load.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -114,7 +115,7 @@ test('execution budgets refuse a job without a valid creation time', () => {
 test('hosted workers have a deterministic provider-safe Sandbox name', () => {
   assert.equal(hostedSandboxName('job_ABC-123'), 'sws-job_ABC-123');
 });
-test('[browser] local worker runs the real browser and publishes verified screenshots and test reports', {timeout: 120_000}, async () => {
+test('[browser] local worker runs the real browser and publishes verified screenshots and test reports', {timeout: chromeTimeout(120_000)}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sws-worker-test-'));
   try {
     const store = new LocalStore(join(root, 'store'));
@@ -140,7 +141,7 @@ test('[browser] local worker runs the real browser and publishes verified screen
 const LOCATION_MEDIA_WIDGET = 'window.addEventListener("onWidgetLoad",({detail})=>{const list=Array.isArray(detail.fieldData.gallery)?detail.fieldData.gallery:[];document.querySelector("#gallery").replaceChildren(...list.map(value=>{const url=new URL(value,window.location.href);const image=document.createElement("img");image.addEventListener("load",()=>{image.dataset.width=String(image.naturalWidth);});image.src=["http:","https:"].includes(url.protocol)?url.href:"";return image;}));});';
 const PNG_3X2 = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAEElEQVR4nGM4YVMBQQxwFgBbBAjpVFBn5QAAAABJRU5ErkJggg==';
 
-test('[browser] a job loads the widget files a media array names, in a widget that resolves media against its location', {timeout: 120_000}, async () => {
+test('[browser] a job loads the widget files a media array names, in a widget that resolves media against its location', {timeout: chromeTimeout(120_000)}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sws-worker-media-'));
   try {
     const store = new LocalStore(join(root, 'store'));
@@ -163,7 +164,7 @@ test('[browser] a job loads the widget files a media array names, in a widget th
 });
 
 // The hosted Sandbox's Chromium could not decode H.264 (SDK-20); the local Studio runs the system Chrome, which can.
-test('[browser] a local job plays an H.264 MP4 the widget loads, in a test and in a render', {timeout: 120_000}, async t => {
+test('[browser] a local job plays an H.264 MP4 the widget loads, in a test and in a render', {timeout: chromeTimeout(120_000)}, async t => {
   const [browser, tooling] = await Promise.all([detectBrowser(), detectMediaTooling({})]);
   if (!browser.executablePath || lacksProprietaryCodecs(browser)) {t.skip('Needs the system Google Chrome; a Chromium build has no H.264.'); return;}
   if (!tooling.ffmpegPath) {t.skip('FFmpeg is optional and is not installed.'); return;}
@@ -194,7 +195,7 @@ test('[browser] a local job plays an H.264 MP4 the widget loads, in a test and i
 });
 
 // verify-hosted checks production with this scenario: it must pass whichever way fields reach the widget.
-test('[browser] the verify-hosted verification scenario passes with reload and with event', {timeout: 240_000}, async () => {
+test('[browser] the verify-hosted verification scenario passes with reload and with event', {timeout: chromeTimeout(240_000)}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sws-verification-modes-'));
   try {
     const store = new LocalStore(join(root, 'store'));
@@ -528,7 +529,7 @@ test('a second worker for the same pass waits for the first one\'s result instea
 
 // SDK-42: the job shows why its worker waits (limits.test.ts covers the worker's wait itself). The render
 // job names no recipe, so once the machine is free the worker stops at that, before any browser starts.
-test('[browser] a local job waits while the machine check says busy, with the reason as its progress, and runs once it is free', {timeout: 90_000}, async () => {
+test('[browser] a local job waits while the machine check says busy, with the reason as its progress, and runs once it is free', {timeout: chromeTimeout(90_000)}, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'sws-machine-job-')));
   const saved = {MACHINE_CHECK: process.env.MACHINE_CHECK, RENDER_SLOT_DIR: process.env.RENDER_SLOT_DIR};
   let running: Promise<Job> | undefined;
@@ -541,11 +542,11 @@ test('[browser] a local job waits while the machine check says busy, with the re
     const key = `projects/${created.projectId}/jobs/${created.id}.json`;
     running = runJob(created, revision(), store);
     // The editor and the client poll the job record for its progress.
-    let seen: Job | null = null;
-    for (const deadline = Date.now() + 30_000; Date.now() < deadline; await new Promise(done => setTimeout(done, 200))) {
-      seen = await readJson<Job>(store, key);
-      if (seen && (seen.progress.startsWith('Waiting for the machine') || seen.status !== 'running')) break;
-    }
+    const seen: Job | null = await eventually(async () => {
+      const current = await readJson<Job>(store, key);
+      assert.ok(current && (current.progress.startsWith('Waiting for the machine') || current.status !== 'running'), `progress so far: ${current?.progress}`);
+      return current;
+    }, 'the job\'s waiting progress', 30_000);
     assert.equal(seen?.status, 'running', seen?.error);
     assert.equal(seen?.progress, 'Waiting for the machine: the game (Client-Mac-Shipping) is open');
     await new Promise(done => setTimeout(done, 1500));
@@ -581,7 +582,7 @@ window.addEventListener("onWidgetUpdate",e=>setFont(e.detail.fieldData.font));`,
 }
 const artifactJson = async (store: ObjectStore, done: Job, name: string) => JSON.parse(Buffer.from((await store.get(done.artifacts.find(item => item.name.endsWith(name))!.key))!.body).toString());
 
-test('[browser] the local runJob renders Google Fonts in two passes, and re-renders from the lock without upstream', {timeout: 240_000}, async () => {
+test('[browser] the local runJob renders Google Fonts in two passes, and re-renders from the lock without upstream', {timeout: chromeTimeout(240_000)}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sws-local-fonts-'));
   try {
     const store = new LocalStore(join(root, 'store'));
@@ -608,7 +609,7 @@ test('[browser] the local runJob renders Google Fonts in two passes, and re-rend
   } finally {await rm(root, {recursive: true, force: true});}
 });
 
-test('[browser] a test job whose scenario switches googleFont through updateFields discovers the font and passes', {timeout: 240_000}, async () => {
+test('[browser] a test job whose scenario switches googleFont through updateFields discovers the font and passes', {timeout: chromeTimeout(240_000)}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sws-local-font-test-'));
   try {
     const store = new LocalStore(join(root, 'store'));
