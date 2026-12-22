@@ -153,6 +153,49 @@ Each render manifest in the folder becomes a section, every image and video unde
 
 Start a recipe ID with a letter: the review code takes the ID's initials, and `01-first-look` gives `0FL-01`, which the vault's review kit and `entrega.py` do not cite (se-auto-inc-bar, 2026-11-13).
 
+## Motion against a reference
+
+A widget that recreates a reference video is measured against it before a preview or a render reaches the owner, in every phase of its motion: entrance, growth, swap, exit. Checking times and audio does not replace this: on 2026-12-20 Gift Box Alerts reached the owner twice with the box rising 29 px before it opened, where the reference grows in place.
+
+`track-diff` pairs frames by absolute time and stretches a render of another shape to the reference's size (`ASPECT_DIFFERS`), so cut one clip per phase from each video first:
+
+- Both clips start on the same moment of the motion, have the same frame count and fps, and stop before the next phase starts.
+- Crop the reference to the render's width and height, with the element at the same place and size. Scale it first when the element's size differs.
+
+Follow the element with two seeds per clip, because neither measures both properties:
+
+- Position: `box:`, the same size on both sides. On a flat face it reads the scale up to 5% wrong.
+- Scale: `color:` of the element's main surface, each side with its own colour. The mask's centre moves as the element grows, so it gives no position. A colour that also appears elsewhere in the frame needs a tighter crop, the same size on both sides.
+
+Look at each track's `overlay-*.png` before trusting it. The `video-extractor` skill explains the seeds.
+
+```sh
+EXTRACTOR=~/dev/firulas/video-extractor/bin/video-extractor
+
+ffmpeg -ss <start> -i <reference.mp4> -frames:v <n> -vf crop=<w>:<h>:<x>:<y> -an -c:v libx264 -crf 12 growth-reference.mp4
+ffmpeg -ss <start> -i <render.mp4> -frames:v <n> -an -c:v libx264 -crf 12 growth-render.mp4
+
+"$EXTRACTOR" track growth-reference.mp4 --seed "box:<x>,<y>,<w>,<h>@0" --out growth-box-reference --json --no-wait
+"$EXTRACTOR" track growth-render.mp4 --seed "box:<x>,<y>,<w>,<h>@0" --out growth-box-render --json --no-wait
+"$EXTRACTOR" track-diff growth-box-reference growth-box-render --json > growth-position.json
+
+"$EXTRACTOR" track growth-reference.mp4 --seed "color:#<RRGGBB>~25@0" --out growth-color-reference --json --no-wait
+"$EXTRACTOR" track growth-render.mp4 --seed "color:#<RRGGBB>~25@0" --out growth-color-render --json --no-wait
+"$EXTRACTOR" track-diff growth-color-reference growth-color-render --json > growth-scale.json
+
+node "$SKILL_DIR/scripts/motion-verdict.mjs" growth:position=growth-position.json growth:scale=growth-scale.json
+```
+
+One `motion-verdict.mjs` call takes every phase, each with both properties, and prints a Markdown table; it exits with 1 when a row is `BLOCKED` and 2 when a file or an argument is wrong. A row is `OK` within this tolerance:
+
+- The largest residual is at most 3 px of position, at the reference clip's size, and 0.03 of scale, where 1 is the element's size in the first frame. When the reference's largest step between two consecutive frames is larger, that step is the limit: a render sampled a fraction of a frame apart differs by up to that much on a fast move.
+- The render runs at most 1 frame early or late. An element that holds its position has no offset, which does not block.
+- At least half of the frames were compared. A property that could not be measured blocks.
+
+A constant displacement does not count, since the residual leaves it out. On the growth of that widget, the version with the jump read 27.9 px against a limit of 3 and the approved one 0; on its drop, the approved one read 13.1 px against a limit of 28.3, where a flat 3 px would have blocked it.
+
+`BLOCKED` holds the preview: fix the widget, render, and measure again, and never raise the tolerance. A deliberate departure from the reference is the owner's decision, asked with the numbers. The table goes into the report that accompanies the preview.
+
 ## Plan a large batch
 
 A local job has no daily quota and no video length, frame-rate, or variant cap beyond the revision limits below. The machine is the limit:
