@@ -1,0 +1,158 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "position: 3, scale: 0.03",
+      "to": "position: 30, scale: 0.03",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the floor holds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "position: 3, scale: 0.03",
+      "to": "position: 3, scale: 0.3",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the floor holds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "Math.max(FLOOR[property], largestStep(frames, property))",
+      "to": "FLOOR[property]",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the approved drop"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "Math.max(FLOOR[property], largestStep(frames, property))",
+      "to": "largestStep(frames, property)",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the floor holds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "residual > limit",
+      "to": "false",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the jump before"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "MAX_OFFSET = 1",
+      "to": "MAX_OFFSET = 3",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "more than one frame"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "Math.abs(offset) > MAX_OFFSET",
+      "to": "offset > MAX_OFFSET",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "more than one frame"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "offset !== null && Math.abs(offset) > MAX_OFFSET",
+      "to": "offset === null || Math.abs(offset) > MAX_OFFSET",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the jump before"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "if (residual === null) reasons.push(`not measured: ${measure.reason ?? 'no reason given'}`);",
+      "to": "if (residual === null) ;",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "not measured"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "if (measure.frames < total * MIN_COMPARED)",
+      "to": "if (false)",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "under half"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "diff.paired + diff.not_paired;",
+      "to": "diff.paired;",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "under half"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "frame.present && keys",
+      "to": "keys",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "a step needs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "Math.hypot(...keys.map(key => after[key] - before[key]))",
+      "to": "Math.abs(after[keys[0]] - before[keys[0]])",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "a step needs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "return blocked ? 1 : 0;",
+      "to": "return 0;",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the command prints"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "process.exitCode = 2;",
+      "to": "process.exitCode = 1;",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "a wrong argument"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "if (files[property]) throw",
+      "to": "if (false) throw",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "a wrong argument"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "if (!files[property]) throw",
+      "to": "if (false) throw",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "a wrong argument"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "if (!valid) throw",
+      "to": "if (false) throw",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "a wrong argument"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/motion-verdict.mjs",
+      "from": "realpathSync(resolve(process.argv[1]))",
+      "to": "resolve(process.argv[1])",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "linked skill folder"
+    },
+    {
+      "file": "skills/se-widget-studio/references/studio-workflow.md",
+      "from": "at most 3 px of position",
+      "to": "at most 5 px of position",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the section names"
+    },
+    {
+      "file": "skills/se-widget-studio/references/studio-workflow.md",
+      "from": "and 0.03 of scale",
+      "to": "and 0.05 of scale",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the section names"
+    },
+    {
+      "file": "skills/se-widget-studio/references/studio-workflow.md",
+      "from": "runs at most 1 frame early",
+      "to": "runs at most 2 frame early",
+      "test": "tests/unit/motion-verdict.test.mjs",
+      "name": "the section names"
+    }
+  ]
+}
