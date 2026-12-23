@@ -202,6 +202,13 @@
       "to": ": > \"$profile/Local State\"",
       "test": "tests/unit/browser-lifecycle.test.mjs",
       "name": "^a launch that runs out of time names the profile even when"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "const callLog = settled ?",
+      "to": "const callLog = settled && error !== OUTER_DEADLINE ?",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that settles only after the deadline names its profile"
     }
   ]
 }

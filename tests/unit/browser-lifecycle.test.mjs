@@ -354,6 +354,26 @@ test("a launch whose Playwright timeout comes first names its profile from the c
   assert.deepEqual((await readdir(temporary.directory)).sort(), [...temporary.foreign].sort(), "another browser's folders survive");
 });
 
+// On a real Chrome at load 15 to 26, a gate's hint said the launch finished and that no folder of it was named (#97).
+test("a launch that settles only after the deadline names its profile from the error it settles with", {timeout: underLoad(90_000), skip: process.platform === "win32"}, async (t) => {
+  const temporary = await playwrightTemporary(t, "launch-late-settle");
+  const directory = await mkdtemp(join(tmpdir(), "sws-launch-late-"));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  // The main process exits at 2 s, after Playwright's own timeout (1 s), and a helper holds its stderr until 8 s, past
+  // this module's deadline (6 s): ps finds no child, and Playwright's launch rejects only during the cleanup wait. That
+  // wait ends as soon as it does, so its limit is far above what is needed. On a machine so loaded that the order
+  // changes, the first error or the command line names the profile, and the hint is the same.
+  const fake = join(directory, "fake-chrome");
+  await writeFile(fake, "#!/bin/sh\nsleep 8 &\nexec sleep 2\n", {mode: 0o755});
+  await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: 60_000})), (error) => {
+    assert.equal(error.code, "BROWSER_LAUNCH_TIMEOUT");
+    assert.match(error.hint, /The process this launch started was killed; Playwright's launch finished after \d+ ms; (?:already gone|removed) playwright_chromiumdev_profile-\S+\.$/);
+    return true;
+  });
+  assert.deepEqual(await temporary.own(), [], "no folder of this launch is left");
+  assert.deepEqual((await readdir(temporary.directory)).sort(), [...temporary.foreign].sort(), "another browser's folders survive");
+});
+
 test("removeLaunchFolders checks and removes one resolved path, so a link before a `..` cannot reach outside", async (t) => {
   const temporary = await mkdtemp(join(tmpdir(), "sws-remove-dotdot-"));
   const outside = await mkdtemp(join(tmpdir(), "sws-remove-dotdot-outside-"));
