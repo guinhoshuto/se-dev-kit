@@ -195,6 +195,13 @@
       "to": "folders: playwrightFolders(browser)}",
       "test": "tests/unit/browser-lifecycle.test.mjs",
       "name": "^a launch under a relative TMPDIR"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "echo > \"$profile/Local State\"",
+      "to": ": > \"$profile/Local State\"",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time names the profile even when"
     }
   ]
 }

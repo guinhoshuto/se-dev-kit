@@ -1,0 +1,74 @@
+{
+  "mutations": [
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "viewport: pageViewport(thumbnail)",
+      "to": "viewport: {width, height}",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's page is never shorter than MIN_PAGE_HEIGHT"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "height:${height}px;object-fit",
+      "to": "height:100%;object-fit",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's page is never shorter than MIN_PAGE_HEIGHT"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "      clip: {x: 0, y: 0, width, height},\n",
+      "to": "",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's page is never shorter than MIN_PAGE_HEIGHT"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "height: Math.max(size.height, MIN_PAGE_HEIGHT)",
+      "to": "height: MIN_PAGE_HEIGHT",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail taller than MIN_PAGE_HEIGHT keeps its own viewport"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "timeout: 0\n",
+      "to": "timeout: 30_000\n",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's screenshot has no fixed Playwright timeout"
+    },
+    {
+      "file": "src/capture/load-deadline.ts",
+      "from": "const now = read();",
+      "to": "const now = began;",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's screenshot that answers after its limit"
+    },
+    {
+      "file": "src/capture/load-deadline.ts",
+      "from": "if (limit > granted) {",
+      "to": "if (limit !== granted) {",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's screenshot that never answers"
+    },
+    {
+      "file": "src/capture/load-deadline.ts",
+      "from": "Math.ceil(ms * Math.max(1, load / cores))",
+      "to": "ms",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's screenshot that never answers"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "    await atomic.commit();\n  } finally {\n    await page.close();\n  }\n}\n\n/** A sheet cell",
+      "to": "    await atomic.commit();\n  } finally {\n  }\n}\n\n/** A sheet cell",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's screenshot that never answers"
+    },
+    {
+      "file": "src/capture/load-deadline.ts",
+      "from": "    clearTimeout(timer);\n",
+      "to": "",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^withinLoad passes on the promise's own error"
+    }
+  ]
+}
