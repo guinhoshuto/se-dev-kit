@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSnapshot,safeKey} from '../../lib/schema';
+import {SCENARIO_MAX_STEPS,SCENARIO_MAX_WAIT_MS} from '../../src/validation/scenario-limits';
 const input = {schemaVersion:1,name:'Example',widget:{html:'<div></div>',css:'',js:'',fields:{}}};
 test('full snapshots default omitted catalogs to empty, without mutating input', () => {
   const result = parseSnapshot(input); assert.deepEqual(result.themes,[]); assert.equal(result.widget.viewport.width,430); assert.ok(!('themes' in input));
@@ -27,6 +28,19 @@ test('the import refuses a scene id the capture job would refuse, with the rule 
   const recipe = {schemaVersion:1,id:'fields',name:'Fields',scenes:['f-font-name'],matrix:{viewports:[{id:'Wide_1',width:320,height:240}]}};
   assert.throws(() => parseSnapshot({...input,scenes:[scene('f-font-name')],recipes:[recipe]}),
     /recipes\.0\.matrix\.viewports\.0\.id: Invalid viewport id "Wide_1"\./);
+});
+// #98: four scenarios of 121 to 200 steps passed `validate` and failed here. Both read the same constants now
+// (tests/unit/scenario-limits.test.mjs covers `validate`); the messages below hold the numbers written out.
+const importScenario = (steps: unknown[]) => parseSnapshot({...input,scenarios:[{schemaVersion:1,id:'long',name:'Long',steps}]}).scenarios[0]!.steps.length;
+const wait = (ms: number) => ({action:'wait',ms});
+test('the import takes a scenario of 100 steps and refuses one more', () => {
+  const steps = (count: number) => Array.from({length:count},() => wait(0));
+  assert.equal(importScenario(steps(SCENARIO_MAX_STEPS)),SCENARIO_MAX_STEPS);
+  assert.throws(() => importScenario(steps(SCENARIO_MAX_STEPS + 1)),{status:422,message:'Scenarios are limited to 100 steps.'});
+});
+test('the import takes 30 seconds of scenario waits and refuses one millisecond more', () => {
+  assert.equal(importScenario([wait(SCENARIO_MAX_WAIT_MS - 1),wait(1)]),2);
+  assert.throws(() => importScenario([wait(SCENARIO_MAX_WAIT_MS),wait(1)]),{status:422,message:'Scenario waits must not exceed 30 seconds.'});
 });
 // The video caps, which apply only on Vercel, are in limits.test.ts.
 test('caps raster work before execution', () => {

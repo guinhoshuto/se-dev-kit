@@ -1,0 +1,130 @@
+{
+  "mutations": [
+    {
+      "file": "src/validation/project.ts",
+      "from": "diagnostics.push(...scenarioLimitDiagnostics(project));",
+      "to": "void scenarioLimitDiagnostics;",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "a scenario of 101 steps"
+    },
+    {
+      "file": "src/validation/project.ts",
+      "from": "diagnostics.push(...scenarioLimitDiagnostics(project));",
+      "to": "void scenarioLimitDiagnostics;",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "the validate command prints"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "value.steps.length > SCENARIO_MAX_STEPS",
+      "to": "value.steps.length >= SCENARIO_MAX_STEPS",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "a scenario of exactly 100 steps"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "waitMs > SCENARIO_MAX_WAIT_MS",
+      "to": "waitMs >= SCENARIO_MAX_WAIT_MS",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "a scenario of exactly 100 steps"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "step.action === \"wait\" ? step.ms : 0",
+      "to": "step.action === \"wait\" ? step.ms : 1",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "only wait steps count"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "status: \"error\",\n        code: \"SCENARIO_STEPS_LIMIT\"",
+      "to": "status: \"warning\",\n        code: \"SCENARIO_STEPS_LIMIT\"",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "a scenario of 101 steps"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "status: \"error\",\n        code: \"SCENARIO_STEPS_LIMIT\"",
+      "to": "status: \"warning\",\n        code: \"SCENARIO_STEPS_LIMIT\"",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "the validate command prints"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "status: \"error\",\n        code: \"SCENARIO_WAIT_LIMIT\"",
+      "to": "status: \"warning\",\n        code: \"SCENARIO_WAIT_LIMIT\"",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "a scenario that waits 30001 ms"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "SCENARIO_MAX_STEPS = 100;",
+      "to": "SCENARIO_MAX_STEPS = 101;",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "a scenario of 101 steps"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "SCENARIO_MAX_WAIT_MS = 30_000;",
+      "to": "SCENARIO_MAX_WAIT_MS = 30_001;",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "a scenario that waits 30001 ms"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "const waitMs = scenarioWaitMs(value.steps);",
+      "to": "if (found.length > 0) return found;\n    const waitMs = scenarioWaitMs(value.steps);",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "a scenario over both limits"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "return project.scenarios.flatMap(",
+      "to": "return project.scenarios.slice(0, 1).flatMap(",
+      "test": "tests/unit/scenario-limits.test.mjs",
+      "name": "every scenario over a limit"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "SCENARIO_MAX_STEPS = 100;",
+      "to": "SCENARIO_MAX_STEPS = 101;",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes a scenario of 100 steps"
+    },
+    {
+      "file": "src/validation/scenario-limits.ts",
+      "from": "SCENARIO_MAX_WAIT_MS = 30_000;",
+      "to": "SCENARIO_MAX_WAIT_MS = 31_000;",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 30 seconds"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "scenario.steps.length <= SCENARIO_MAX_STEPS",
+      "to": "scenario.steps.length <= SCENARIO_MAX_STEPS + 1",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes a scenario of 100 steps"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "scenario.steps.length <= SCENARIO_MAX_STEPS",
+      "to": "scenario.steps.length < SCENARIO_MAX_STEPS",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes a scenario of 100 steps"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "scenarioWaitMs(scenario.steps) <= SCENARIO_MAX_WAIT_MS",
+      "to": "scenarioWaitMs(scenario.steps) <= SCENARIO_MAX_WAIT_MS + 1",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 30 seconds"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "scenarioWaitMs(scenario.steps) <= SCENARIO_MAX_WAIT_MS",
+      "to": "scenarioWaitMs(scenario.steps) < SCENARIO_MAX_WAIT_MS",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 30 seconds"
+    }
+  ]
+}

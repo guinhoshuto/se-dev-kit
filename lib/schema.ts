@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {fieldUpdateSchema, fixtureSchema, jsonObjectSchema, jsonValueSchema, readySchema, recipeSchema, scenarioSchema, sceneSchema, themeSchema} from '../src/config/schemas';
+import {SCENARIO_MAX_STEPS, SCENARIO_MAX_WAIT_MS, scenarioWaitMs} from '../src/validation/scenario-limits';
 import type {WidgetSnapshot} from './model';
 import {HttpError} from './errors';
 import {hostedLimits} from './limits';
@@ -48,8 +49,8 @@ export function parseSnapshot(input: unknown): WidgetSnapshot {
     if (scene.fixture) assert(snapshot.fixtures.some(t => t.id === scene.fixture),`Unknown fixture: ${scene.fixture}`);
   }
   for (const scenario of snapshot.scenarios) {
-    assert(scenario.steps.length <= 100,'Scenarios are limited to 100 steps.');
-    assert(scenario.steps.reduce((sum,s) => sum + (s.action === 'wait' ? s.ms : 0),0) <= 30000,'Scenario waits must not exceed 30 seconds.');
+    assert(scenario.steps.length <= SCENARIO_MAX_STEPS,`Scenarios are limited to ${SCENARIO_MAX_STEPS} steps.`);
+    assert(scenarioWaitMs(scenario.steps) <= SCENARIO_MAX_WAIT_MS,`Scenario waits must not exceed ${SCENARIO_MAX_WAIT_MS / 1000} seconds.`);
   }
   for (const recipe of snapshot.recipes) {
     const matrix = recipe.matrix;
