@@ -100,6 +100,10 @@ await seEditor.setField('Mystery items', '$10[$5 FEE], $20', 'Custom widget 1')
 
 The value lives in the open tab until a Save: neither call clicks it. Saving needs the owner's request: say what is about to be saved (each label, old and new), then follow [Save once, then reload the same tab](#save-once-then-reload-the-same-tab), and confirm with `readField` after the reload, loading both scripts again. Without a Save, closing the tab drops the values. A tab that does not close through the extension still holds them, and a Save there would keep them: tell the owner to close it. Report it as a real StreamElements change, separate from any Studio simulation; the overlay's link and its key stay out of the report.
 
+## Add a layer to an overlay
+
+**A widget added to an overlay that has others lands in front of them all.** Double-click its row in Layers to rename it, then drag the row with the mouse, in small steps, down to its place: the list has no context menu. Done through Ego on 2026-12-23, on a test overlay of seven layers (se-sunday-groove): its order, sizes and code read back right after one Save.
+
 ## Report
 
 Name the product note and the overlay's editor link (never the OBS link, which carries the key), each widget with what happened to each tab (`written` or `already new`), the two commits, the Save's answer, the result of the check after the reload, and how many tabs the task opened and how many it [closed](#close-the-tabs). Report it as a real StreamElements change, separate from any Studio simulation.
