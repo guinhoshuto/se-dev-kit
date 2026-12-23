@@ -3,6 +3,9 @@
 What the Studio does not do yet, or does differently from StreamElements, and what to do instead. Each item names the evidence. Read this before planning marketing media; remove an item when its fix ships.
 
 - **Workspace size.** The hosted Studio limits each workspace to 100 projects. A local Studio has no project cap (`lib/projects.ts`, `createProject`).
+- **The first animation starts before OBS paints the page.** A widget's first message then shows up halfway through its entrance; the Studio does not reproduce it. Paint the element first at an opacity too low to see (`.003`), wait three `requestAnimationFrame` calls with a time limit (a hidden source draws no frame), and only then start the entrance. Later entrances need no wait. With it, the entrance came out whole in 5 of 6 OBS recordings, and the one that failed ran on a loaded machine (se-paper-chat `bbccc20`, OBS 32.2.2 at 60 fps, 2026-12-22).
+- **OBS turns a half-transparent white gray.** With the source's default blending, a white shape that fades in or out looks gray for a few frames, which the Studio does not show. Setting the source's blending method to "sRGB Off" in OBS gives the Studio's look; the widget cannot fix it without changing its own (se-paper-chat, 2026-12-22).
+- **A resized layer keeps the old size on the page's body in the StreamElements editor.** Content anchored to the body's height left the view until the next reload. Anchor the widget's root to the window with `position: fixed; inset: 0`, not `height: 100vh` (se-paper-chat `a41288c`, 2026-12-22).
 
 ## Capture
 
