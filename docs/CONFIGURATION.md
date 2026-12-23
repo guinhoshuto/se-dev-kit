@@ -147,6 +147,8 @@ Scenarios execute deterministic actions and DOM assertions:
 
 Supported actions are `dispatch`, `updateFields`, `wait`, and `assert`. Every scenario receives a fresh browser context and iframe.
 
+A scenario takes at most 100 steps, and its `wait` steps at most 30,000 ms in all: the Studio import refuses one over either limit with HTTP 422. `validate` reports it first, as the error `SCENARIO_STEPS_LIMIT` or `SCENARIO_WAIT_LIMIT` with the scenario's ID and count, and `dev`, which starts only without validation errors, does not start; `test` still runs it.
+
 ## Recipes
 
 Recipes expand cross products of scenes, themes, backgrounds, viewports, and cameras:
