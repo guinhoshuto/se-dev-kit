@@ -56,6 +56,14 @@
 // nothing big, waited about 4 h in the queue on the 3 GiB floor, 562 times "below the floor of 3.0 GiB", and gave up;
 // run directly with 2.9 GiB free, it passed in about 2 min, 2165 of 2165.
 //
+// Giving up after the limit (HAR-620, 2026-12-24), `run`, `hold` and whoever imports acquireRenderSlot end with the command
+// that asks again, ready to paste, on the last line: the `cd`, the options given and RENDER_SLOT_SINCE=<ms>, the moment it
+// first came. That variable keeps the place in the queue, and the limit counts anew from the new start; it leaves the
+// environment as it is read, so a pack that takes the slot piece by piece does not go back to it, and the command of `run`
+// never gets it. `vez` never prints it: its caller reads its last line. One that cedes does not count, against the limit,
+// the time a product that came after it had the turn (ahead in the queue, holding the slot, its baton and the gap after
+// it), and says both: on 2026-12-22 a render gave up after 240 minutes that were mostly its own courtesy.
+//
 // `node render-slot.ts hold --rotulo <label> --max <minutes>` (HAR-109, 2026-10-09) holds the slot for a
 // heavy task that is not one shell command: an E2E driven step by step through an MCP (Chrome, the SE
 // Widget Studio), which could only wait for the machine and let another session start a render in the
@@ -265,11 +273,22 @@ export type SlotOptions = {
   atOnce?: boolean;
   /** How often a hold that cedes at once looks at the queue while it holds. Default: AT_ONCE_CHECK_MS. */
   atOnceCheckMs?: number;
+  /** The command that asks for the slot again, for whoever gives up at the limit. Default: the one of this process. */
+  relaunch?: string[];
+  /** What `run` keeps of its cessions from one acquire to the next, as it gives the slot back and asks again. */
+  cession?: Cession;
 };
+/**
+ * The turns one that cedes gave to products (HAR-620): since when it waits, how long those turns took (never against its
+ * limit), the pids it ceded to, and the pids that were ahead of it by place, whose holds are no cession.
+ */
+export type Cession = {from: number; ms: number; to: Set<number>; ahead: Set<number>};
 
 export const HELD_ENV = 'RENDER_SLOT_HELD';
 /** `run` cedes its turn with RENDER_SLOT_CEDE=1 in its environment (HAR-301), and takes it out of its command's. */
 export const CEDE_ENV = 'RENDER_SLOT_CEDE';
+/** The place in the queue of whoever gave up and asks again (HAR-620): when it first came, in ms since the epoch. */
+export const SINCE_ENV = 'RENDER_SLOT_SINCE';
 /**
  * How long one that cedes leaves a free slot after a product ticket ahead went away (HAR-301): the hop of `vez`
  * from one slice of its wait to the next, and from its turn to its baton. Never the 20 s of a busy `run`.
@@ -385,6 +404,32 @@ export const currentCommand = () => {
   const script = process.env.npm_lifecycle_event;
   const base = script ? `npm run ${script}` : path.basename(process.argv[1] ?? 'node');
   return (args ? `${base}${script ? ' --' : ''} ${args}` : base).slice(0, 200);
+};
+
+/** `text` as one word of the shell, quoted only when it needs it. */
+const shellWord = (text: string) => (/^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`);
+
+/** The command that asks again in the place of `since`, in this folder, with the variables of the slot it was given. */
+const relaunchLine = (since: number, words: string[]) => {
+  const dir = process.env.RENDER_SLOT_DIR;
+  // `run` reads the mark of a chain that cedes from its environment; a hold says --ceder.
+  const cede = process.env[CEDE_ENV] === '1';
+  return [`cd ${shellWord(process.cwd())} &&`, ...(dir ? [`RENDER_SLOT_DIR=${shellWord(dir)}`] : []), `${SINCE_ENV}=${Math.floor(since)}`,
+    ...(cede ? [`${CEDE_ENV}=1`] : []), ...words.map(shellWord)].join(' ');
+};
+
+/** This process again, for whoever imports acquireRenderSlot: its npm script, or its file with the flags of node. */
+const thisCommand = () => {
+  // Never `npm run <script> -- <args>`: the argv already has the script's own arguments, which npm would add again.
+  return ['node', ...process.execArgv, ...process.argv.slice(1)];
+};
+
+/** RENDER_SLOT_SINCE, which leaves the environment as it is read; undefined without it or when it is no moment to keep. */
+const takeSince = () => {
+  const asked = process.env[SINCE_ENV];
+  delete process.env[SINCE_ENV];
+  const at = asked === undefined || asked.trim() === '' ? NaN : Number(asked);
+  return at >= bootTimeMs() && at <= Date.now() ? at : undefined;
 };
 
 const alive = (pid: number) => {
@@ -970,6 +1015,13 @@ const makeSlotDir = (dir: string) => {
   }
 };
 
+/** Whether the slot is with a product this waiter ceded to: one of its cessions, or one that came after it and took it. */
+const heldByCession = (owner: SlotOwner | null, cession: Cession) => owner !== null && owner.cede !== true
+  && (cession.to.has(owner.pid) || (Date.parse(owner.startedAt) >= cession.from && !cession.ahead.has(owner.pid)));
+
+/** The end of a refusal at the limit: the command alone on the last line (HAR-620). */
+const askAgain = (relaunch: string) => ` To ask again in the same place of the queue:\n${relaunch}`;
+
 /**
  * Waits for the machine-wide render slot, in the order of the queue, and takes it. The slot is
  * released by `release()`, on exit, and on SIGINT/SIGTERM. Nested calls in the same process and
@@ -990,12 +1042,17 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
   const body = `${JSON.stringify({protocol: PROTOCOL, pid: process.pid, repo, command: options.command, fila: FILA, ...(cede ? {cede: true} : {})})}\n`;
   // One that cedes: when it last saw a live product ticket ahead of it in the turn (HAR-301).
   let productAheadAt = -Infinity;
-  // One that cedes: the product pids it has written a "cede" for in the history, one line each.
-  const cededTo = new Set<number>();
   const started = Date.now();
   // The place in the queue: when this waiter first came, never before the last boot nor after now.
-  const {since} = options;
+  const again = options.since === undefined ? takeSince() : undefined;
+  const since = options.since ?? again;
   const arrival = since !== undefined && since >= bootTimeMs() && since <= started ? Math.floor(since) : started;
+  const cession: Cession = options.cession ?? {from: again === undefined ? arrival : started, ms: 0, to: new Set(), ahead: new Set()};
+  // One that cedes: the product pids it has written a "cede" for in the history, one line each.
+  const cededTo = cession.to;
+  const cededBefore = cession.ms;
+  // Whether the round before this one found the turn with a product it ceded to: the time since then is no wait of its own.
+  let ceding = false;
   let said = '';
   let warnedBlocked = false;
   // Typed with `as`: assigned only in the closures below, a `string | null` declared as null narrows to null in the
@@ -1049,6 +1106,7 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
       // A round far later than the last one means this process slept (a sleep of the Mac). So did the
       // other waiters: their silence means nothing until they have had a minute to touch their tickets.
       if (now - lastRound > TICKET_FRESH_MS) awakeSince = now;
+      if (ceding) cession.ms += now - lastRound;
       lastRound = now;
       if (ticket !== null) touchTicket(queue, ticket, body);
       const ahead = ticketsAhead(queue, ticket === null ? null : {name: ticket, cede}, now - awakeSince >= TICKET_FRESH_MS);
@@ -1061,6 +1119,7 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
           recordSlotEvent(dir, {evento: 'cede', pid: process.pid, rotulo: options.command, repo, bilhete: ticket, cede: true, a: {pid: waiting.pid, rotulo: waiting.command}});
         }
       }
+      if (cede) for (const waiting of ahead) if (waiting.enqueuedAt < arrival) cession.ahead.add(waiting.pid);
       const next = ahead[0];
       // One that cedes leaves the free slot to a product on its way (HAR-301): for the short gap after a product
       // ticket ahead went away (the hop of `vez`), and while the baton of a `vez` at its turn holds, for its `run`.
@@ -1075,6 +1134,7 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
         cededTo.add(baton.pid);
         recordSlotEvent(dir, {evento: 'cede', pid: process.pid, rotulo: options.command, repo, bilhete: ticket, cede: true, a: {pid: baton.pid, rotulo: `${VEZ_PREFIX}${baton.label}`}});
       }
+      ceding = cede && (leavesIt || (next !== undefined && cededTo.has(next.pid)) || heldByCession(readOwner(dir), cession));
       let waitingFor: string;
       let wayOut: string;
       if (next === undefined && !leavesIt) {
@@ -1153,10 +1213,14 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
         waitingFor = `${slot}, with ${queued}`;
         wayOut = 'Run again when they are done; a waiter whose pid is gone leaves the queue automatically.';
       }
-      if (Date.now() - started > waitLimitMs) {
+      if (Date.now() - started - (cession.ms - cededBefore) > waitLimitMs) {
         // The whole wait, from when it first came (THB-28, 2026-10-24): `run` hands a waiter that gave the slot back
         // only what is left of its limit, and 82716657 read "Gave up after 57 minutes" at the end of a 4-hour wait.
-        throw new RenderSlotError('RENDER_SLOT_TIMEOUT', `Gave up after ${Math.round((waitLimitMs + started - arrival) / 60_000)} minutes waiting for the render slot (${dir}), ${waitingFor}.`, wayOut);
+        const waited = Math.round((waitLimitMs + started - cession.from - cededBefore) / 60_000);
+        const ceded = cession.ms > 0 ? `, besides ${Math.round(cession.ms / 60_000)} it ceded to product jobs` : '';
+        // `vez` (take false) says no command: its caller reads its last line.
+        const relaunch = take ? askAgain(relaunchLine(arrival, options.relaunch ?? thisCommand())) : '';
+        throw new RenderSlotError('RENDER_SLOT_TIMEOUT', `Gave up after ${waited} minutes${ceded} waiting for the render slot (${dir}), ${waitingFor}.`, `${wayOut}${relaunch}`);
       }
       await sleep(roundMs);
     }
@@ -1337,8 +1401,12 @@ export const worktreeChanges = (before: WorktreeState, after: WorktreeState): st
 const takeSlotToRun = async (options: SlotOptions & RunOptions): Promise<SlotHandle> => {
   const {backoffMs = BUSY_BACKOFF_MS, checkTimeoutMs = CHECK_TIMEOUT_MS, lightDisk = false, ...slotOptions} = options;
   const log = slotOptions.log ?? ((message: string) => console.log(message));
-  const since = slotOptions.since ?? Date.now();
+  const again = slotOptions.since === undefined ? takeSince() : undefined;
+  const since = slotOptions.since ?? again ?? Date.now();
   const waitLimitMs = slotOptions.waitLimitMs ?? WAIT_LIMIT_MS;
+  // The limit counts from the moment it first came or, asked again with RENDER_SLOT_SINCE, from this start (HAR-620).
+  const cession: Cession = {from: again === undefined ? since : Date.now(), ms: 0, to: new Set(), ahead: new Set()};
+  const waitedMs = () => Date.now() - cession.from - cession.ms;
   let gaveBack = 0;
   let said = '';
   let saidSince = 0;
@@ -1348,11 +1416,11 @@ const takeSlotToRun = async (options: SlotOptions & RunOptions): Promise<SlotHan
   for (;;) {
     let slot: SlotHandle;
     try {
-      slot = await acquireRenderSlot({...slotOptions, since, waitLimitMs: Math.max(0, waitLimitMs - (Date.now() - since))});
+      slot = await acquireRenderSlot({...slotOptions, since, cession, waitLimitMs: Math.max(0, waitLimitMs - waitedMs())});
     } catch (error) {
       if (diskFull(error)) {
         const full = diskFullError(error);
-        const waited = Date.now() - since;
+        const waited = waitedMs();
         if (waited >= waitLimitMs || slotOptions.wait === false) throw full;
         if (full.detail !== diskSaid) log(`${full.detail} Asking again in ${backoffMs / 1000} s, in the place it first came (${new Date(since).toISOString()}).`);
         diskSaid = full.detail;
@@ -1368,9 +1436,10 @@ const takeSlotToRun = async (options: SlotOptions & RunOptions): Promise<SlotHan
     if (busy === null) return slot;
     slot.release();
     gaveBack += 1;
-    const waited = Date.now() - since;
+    const waited = waitedMs();
     if (slotOptions.wait === false || waited >= waitLimitMs) {
-      throw new RenderSlotError(slotOptions.wait === false ? 'RENDER_SLOT_BUSY' : 'RENDER_SLOT_TIMEOUT', `The machine is busy outside the render slot (${busy}): gave the slot back ${gaveBack}× since ${new Date(since).toISOString()}.`, 'Run again once it is free; python3 ~/obsidian/AI/scripts/maquina_livre.py says what keeps it busy.');
+      const relaunch = slotOptions.wait === false ? '' : askAgain(relaunchLine(since, slotOptions.relaunch ?? thisCommand()));
+      throw new RenderSlotError(slotOptions.wait === false ? 'RENDER_SLOT_BUSY' : 'RENDER_SLOT_TIMEOUT', `The machine is busy outside the render slot (${busy}): gave the slot back ${gaveBack}× since ${new Date(since).toISOString()}.`, `Run again once it is free; python3 ~/obsidian/AI/scripts/maquina_livre.py says what keeps it busy.${relaunch}`);
     }
     if (busy !== said) {
       log(`The machine is busy outside the render slot: ${busy}. Gave the slot back; asking again in ${backoffMs / 1000} s, in the place it first came (${new Date(since).toISOString()}).`);
@@ -1408,6 +1477,7 @@ export const runCommand = async (command: string[], options: Partial<SlotOptions
     console.error(`render-slot run --repo: ${guarded.message}`);
     return EXIT_USAGE;
   }
+  const relaunch = ['node', fileURLToPath(import.meta.url), 'run', ...(repo === undefined ? [] : ['--repo', path.resolve(repo)]), ...(options.lightDisk === true ? ['--light-disk'] : []), '--', ...command];
   let child: ChildProcess | null = null;
   const forwarded = new Set<NodeJS.Signals>();
   // Registered before the slot's own handlers: while waiting, a signal leaves the queue (the 'exit'
@@ -1422,7 +1492,7 @@ export const runCommand = async (command: string[], options: Partial<SlotOptions
   try {
     let slot: SlotHandle;
     try {
-      slot = await takeSlotToRun({command: command.join(' ').slice(0, 200), log: (message) => console.error(message), ...runOptions, cede: options.cede ?? process.env[CEDE_ENV] === '1'});
+      slot = await takeSlotToRun({command: command.join(' ').slice(0, 200), log: (message) => console.error(message), relaunch, ...runOptions, cede: options.cede ?? process.env[CEDE_ENV] === '1'});
     } catch (error) {
       return gaveUp(error);
     }
@@ -1444,6 +1514,7 @@ export const runCommand = async (command: string[], options: Partial<SlotOptions
       // The mark of a chain that cedes stays with this run: a test of the slot that a chain runs is no chain (HAR-301).
       const env: NodeJS.ProcessEnv = {...process.env};
       delete env[CEDE_ENV];
+      delete env[SINCE_ENV];
       const started = spawn(program, args, {stdio: 'inherit', detached: true, env});
       child = started;
       if (started.pid !== undefined) recordCommandGroup(options.dir ?? slotDir(), started.pid);
@@ -1484,6 +1555,7 @@ export const holdSlot = async (label: string, maxMinutes: number, options: Parti
     console.error(refusal);
     return EXIT_USAGE;
   }
+  const relaunch = ['node', fileURLToPath(import.meta.url), 'hold', '--rotulo', label, '--max', String(maxMinutes), ...(options.cede === true ? ['--ceder', ...(options.atOnce === true ? ['--na-hora'] : [])] : [])];
   let stop: ((why: string) => void) | null = null;
   // While waiting, a signal (what `release` sends) leaves the queue: the 'exit' handlers take the ticket out.
   const onSignal = (signal: NodeJS.Signals) => {
@@ -1494,7 +1566,7 @@ export const holdSlot = async (label: string, maxMinutes: number, options: Parti
   try {
     let slot: SlotHandle;
     try {
-      slot = await acquireRenderSlot({command: `${HOLD_PREFIX}${label}`, log: (message) => console.error(message), ...options});
+      slot = await acquireRenderSlot({command: `${HOLD_PREFIX}${label}`, log: (message) => console.error(message), relaunch, ...options});
     } catch (error) {
       return gaveUp(error);
     }
@@ -1811,9 +1883,149 @@ const localSince = (ms: number, now: number) => {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} (${Math.max(0, Math.floor((now - ms) / 60_000))} min ago)`;
 };
 
+/** "12 min", "2 h 16 min". */
+const duration = (ms: number) => {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+};
+
+/** When the holder is expected to let go: the end its job's state line says, or the median of its past holds. */
+export type Forecast = {end: number | null; source: 'state' | 'history'; text: string; holds?: number; medianMs?: number; maxMs?: number};
+/** The history says something of a holder from this many holds on, of this long or more. */
+const FORECAST_HOLDS = 3;
+const FORECAST_MIN_S = 60;
+
+/** The end in the last line of a chain's estado.txt (cadeia_planos.py), «fim ~21:12», «… de amanhã» or «… de 2026-12-24», written at `writtenMs`; null without one. */
+export const stateEnd = (line: string, writtenMs: number): number | null => {
+  const [, hour, minute, tomorrow, year, month, day] = /\bfim ~(\d{2}):(\d{2})(?: de (?:(amanhã)|(\d{4})-(\d{2})-(\d{2})))?/.exec(line) ?? [];
+  if (hour === undefined || minute === undefined) return null;
+  const at = new Date(writtenMs);
+  if (year !== undefined && month !== undefined && day !== undefined) at.setFullYear(Number(year), Number(month) - 1, Number(day));
+  else if (tomorrow !== undefined) at.setDate(at.getDate() + 1);
+  at.setHours(Number(hour), Number(minute), 0, 0);
+  return at.getTime();
+};
+
+/** The clock of `ms`, with the day when it is not today's. */
+const clock = (ms: number, now: number) => {
+  const [day = '', time = ''] = localTime(ms).split(' ');
+  return localTime(now).startsWith(day) ? time.slice(0, 5) : `${day} ${time.slice(0, 5)}`;
+};
+
+/** The forecast of a holder (HAR-620): its job's state line while that end is ahead, else its past holds, else null. */
+const forecastOf = (owner: SlotOwner, state: string | null, dir: string, now: number): Forecast | null => {
+  if (state !== null) {
+    let end: number | null = null;
+    try { end = stateEnd(lastLogLine(state) ?? '', statSync(state).mtimeMs); } catch { /* gone meanwhile */ }
+    if (end !== null && end > now) return {end, source: 'state', text: `ends about ${clock(end, now)}, by the state of its job`};
+  }
+  const holds = slotHistory(dir, now - HISTORY_DAYS * DAY_MS)
+    .filter((event) => event.evento === 'solta' && event.repo === owner.repo && event.rotulo === owner.command && (event.segundos ?? 0) >= FORECAST_MIN_S)
+    .map((event) => event.segundos ?? 0).sort((a, b) => a - b);
+  if (holds.length < FORECAST_HOLDS) return null;
+  const middle = Math.floor(holds.length / 2);
+  const median = holds.length % 2 === 1 ? holds[middle] ?? 0 : ((holds[middle - 1] ?? 0) + (holds[middle] ?? 0)) / 2;
+  const [medianMs, maxMs] = [median * 1000, (holds[holds.length - 1] ?? 0) * 1000];
+  const past = `${holds.length} holds in ${HISTORY_DAYS} days, median ${duration(medianMs)}, the longest ${duration(maxMs)}`;
+  const end = Date.parse(owner.startedAt) + medianMs;
+  return end > now
+    ? {end, source: 'history', text: `ends about ${clock(end, now)}, by its ${past}`, holds: holds.length, medianMs, maxMs}
+    : {end: null, source: 'history', text: `no end in sight: already past the median of its ${past}`, holds: holds.length, medianMs, maxMs};
+};
+
+/** A holder whose command uses less CPU than this, in %, with a log that has not grown for this long, is idle (HAR-620). */
+const IDLE_CPU = 1;
+export const IDLE_MS = 10 * 60_000;
+
+/** Since when a holder is idle, or null: the newest of its log, of when it took the slot and of the last wake of the Mac. */
+export const idleSince = ({cpu, logMs, startedMs, wakeMs, now}: {cpu: number | null; logMs: number | null; startedMs: number; wakeMs: number | null; now: number}): number | null => {
+  if (cpu === null || cpu >= IDLE_CPU || logMs === null || wakeMs === null) return null;
+  const since = Math.max(logMs, startedMs, wakeMs);
+  return now - since >= IDLE_MS ? since : null;
+};
+
+/** The entries looked at around a job's log, for something new. */
+const AROUND_MAX = 400;
+/** The newest write in the folder of a log: its files and folders and those one level under it. A program that writes beside
+ * its log opens and closes the file each time: on 2026-12-24 a holder at 0% of CPU, its log quiet for 14 min, had written its
+ * obs.json 4 s before. Null when nothing can be read; Infinity past `max` entries. */
+export const newestAround = (file: string, max = AROUND_MAX): number | null => {
+  let newest: number | null = null;
+  let seen = 0;
+  let folders = [path.dirname(file)];
+  for (const level of [0, 1]) {
+    const under: string[] = [];
+    for (const folder of folders) {
+      let names: string[] = [];
+      try { names = readdirSync(folder); } catch { continue; }
+      for (const name of names) {
+        seen += 1;
+        if (seen > max) return Infinity; // not all of it was looked at: never idle
+        try {
+          const entry = statSync(path.join(folder, name));
+          newest = Math.max(newest ?? 0, entry.mtimeMs);
+          if (level === 0 && entry.isDirectory()) under.push(path.join(folder, name));
+        } catch { /* gone meanwhile */ }
+      }
+    }
+    folders = under;
+  }
+  return newest;
+};
+
+/** A tree that drives a browser that is not its child (ego-browser, a Chrome MCP): the work and the CPU are there. */
+const OUTSIDE_BROWSER = /ego-browser|chrome-devtools-mcp|claude-in-chrome|playwright\S*mcp|mcp\S*(?:chrome|playwright)/i;
+
+/** The CPU in % (ps, which decays in about a minute) of the holder's whole tree, its command's group included; null when ps says nothing, or when the tree drives a browser from outside. */
+const holderCpu = (owner: SlotOwner) => {
+  const listed = spawnSync('ps', ['-A', '-ww', '-o', 'pid=,ppid=,pgid=,pcpu=,command='], {encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: {...process.env, LC_ALL: 'C'}});
+  const commands = new Map<number, string>();
+  const rows = (listed.stdout ?? '').split('\n').map((line) => {
+    const fields = line.trim().split(/\s+/);
+    const numbers = fields.slice(0, 4).map(Number);
+    commands.set(numbers[0] ?? 0, fields.slice(4).join(' '));
+    return numbers;
+  });
+  const tree = new Set<number>();
+  let cpu = 0;
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [pid = 0, ppid = 0, pgid = 0, used = 0] of rows) {
+      if (pid === 0 || tree.has(pid) || !(pid === owner.pid || tree.has(ppid) || (owner.commandPgid !== undefined && pgid === owner.commandPgid))) continue;
+      tree.add(pid);
+      cpu += used;
+      grew = true;
+    }
+  }
+  if ([...tree].some((pid) => OUTSIDE_BROWSER.test(commands.get(pid) ?? ''))) return null;
+  return tree.size === 0 || Number.isNaN(cpu) ? null : cpu;
+};
+
+/** What `status` says of the holder besides who it is (HAR-620). A `hold` is never idle: holding is all it does. */
+const aboutHold = (owner: SlotOwner, parents: Map<number, number>, dir: string, now: number) => {
+  const startedMs = Date.parse(owner.startedAt);
+  const file = jobFile(owner.pid, parents, 'log');
+  let log: {path: string; at: number} | null = null;
+  try { if (file !== null) log = {path: file, at: statSync(file).mtimeMs}; } catch { /* gone meanwhile */ }
+  let idle: {sinceMs: number; log: string} | null = null;
+  const wrote = log === null ? 0 : Math.max(log.at, newestAround(log.path) ?? 0);
+  if (log !== null && !owner.command.startsWith(HOLD_PREFIX) && now - Math.max(wrote, startedMs) >= IDLE_MS) {
+    const since = idleSince({cpu: holderCpu(owner), logMs: wrote, startedMs, wakeMs: readBoot('/usr/sbin/sysctl', ['-n', 'kern.waketime'], parseSysctlBoot), now});
+    if (since !== null) idle = {sinceMs: since, log: log.path};
+  }
+  return {heldMs: Math.max(0, now - startedMs), forecast: forecastOf(owner, jobFile(owner.pid, parents, 'estado'), dir, now), idle, log};
+};
+
+/** The lines of `status` for aboutHold; a hold of under a minute with no forecast has none. */
+const holdLines = (owner: SlotOwner, {heldMs, forecast, idle}: ReturnType<typeof aboutHold>, now: number) => [
+  ...(heldMs < 60_000 && forecast === null ? [] : [`    held for ${duration(heldMs)}; ${forecast === null ? 'no forecast' : forecast.text}`]),
+  ...(idle === null ? [] : [`    idle: under ${IDLE_CPU}% of CPU and nothing new in ${idle.log} nor beside it for ${duration(now - idle.sinceMs)}. Ending a process of another session is Guilherme's call: ! kill ${alive(owner.pid) ? owner.pid : `-- -${owner.commandPgid}`}`]),
+];
+
 /**
  * `render-slot status` (HAR-167): who holds the slot and who waits in the queue, each with the pid, the
- * repo, the command, since when, the Claude Code session and the last line of its job's log and state file. Read only.
+ * repo, the command, since when, the Claude Code session and the last line of its job's log and state file; of the
+ * holder, also for how long, until when and whether it is idle (HAR-620). Read only.
  */
 export const slotStatus = (dir = slotDir(), now = Date.now()) => {
   const parents = processTable();
@@ -1837,7 +2049,7 @@ export const slotStatus = (dir = slotDir(), now = Date.now()) => {
     lines.push(`The render slot (${dir}) is ${describeSlotHolder(null)}.`);
   } else {
     const [head, ...log] = about(owner.pid, Date.parse(owner.startedAt), owner.repo, owner.command);
-    lines.push(`The render slot (${dir}) is held by ${head}${owner.cede === true ? ', which cedes its turn' : ''}.`, ...log);
+    lines.push(`The render slot (${dir}) is held by ${head}${owner.cede === true ? ', which cedes its turn' : ''}.`, ...log, ...holdLines(owner, aboutHold(owner, parents, dir, now), now));
     if (!alive(owner.pid) && typeof owner.commandPgid === 'number') lines.push(`  Its pid is gone, but its command still runs in process group ${owner.commandPgid}.`);
     if (newerProtocol(owner)) lines.push(`  Written by render-slot protocol ${owner.protocol}, while this copy speaks ${PROTOCOL}: update this copy from ~/obsidian/AI/scripts/render-slot.ts.`);
   }
@@ -1853,7 +2065,7 @@ export const slotStatus = (dir = slotDir(), now = Date.now()) => {
 };
 
 /** `render-slot status --json`: what `status` says, as one JSON document for the job band. Read only. */
-export const slotStatusJson = (dir = slotDir()) => {
+export const slotStatusJson = (dir = slotDir(), now = Date.now()) => {
   const parents = processTable();
   const about = (pid: number, since: number, repo: string, command: string, cede: boolean) =>
     ({pid, repo, command, since, session: sessionAbove(pid, parents), job: nearestJob(pid, parents), cede});
@@ -1863,7 +2075,7 @@ export const slotStatusJson = (dir = slotDir()) => {
   return {
     free: state === undefined,
     baton: baton === null ? null : {...baton, until: baton.at + BATON_MS},
-    holder: owner === null ? null : about(owner.pid, Date.parse(owner.startedAt), owner.repo, owner.command, owner.cede === true),
+    holder: owner === null ? null : {...about(owner.pid, Date.parse(owner.startedAt), owner.repo, owner.command, owner.cede === true), ...aboutHold(owner, parents, dir, now)},
     queue: renderSlotQueue(dir).map((ticket, index) => ({
       position: index + 1,
       ...about(ticket.pid, ticket.enqueuedAt, ticket.repo, ticket.command, ticket.cede),
