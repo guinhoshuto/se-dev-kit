@@ -56,13 +56,17 @@
 // nothing big, waited about 4 h in the queue on the 3 GiB floor, 562 times "below the floor of 3.0 GiB", and gave up;
 // run directly with 2.9 GiB free, it passed in about 2 min, 2165 of 2165.
 //
-// Giving up after the limit (HAR-620, 2026-12-24), `run`, `hold` and whoever imports acquireRenderSlot end with the command
-// that asks again, ready to paste, on the last line: the `cd`, the options given and RENDER_SLOT_SINCE=<ms>, the moment it
-// first came. That variable keeps the place in the queue, and the limit counts anew from the new start; it leaves the
-// environment as it is read, so a pack that takes the slot piece by piece does not go back to it, and the command of `run`
-// never gets it. `vez` never prints it: its caller reads its last line. One that cedes does not count, against the limit,
-// the time a product that came after it had the turn (ahead in the queue, holding the slot, its baton and the gap after
-// it), and says both: on 2026-12-22 a render gave up after 240 minutes that were mostly its own courtesy.
+// Giving up after the limit (HAR-620, 2026-12-24), `run` and `hold` end with the command that asks again, ready to paste,
+// on the last line: the `cd`, the options given and RENDER_SLOT_SINCE=<ms>, the moment it first came. That variable keeps
+// the place in the queue, and the limit counts anew from the new start; it leaves the environment as it is read, so a pack
+// that takes the slot piece by piece does not go back to it, and the command of `run` never gets it. `vez` never prints it:
+// its caller reads its last line. A `run` or a `hold` that cedes does not count, against the limit, the time a product that
+// came after it had the turn (ahead in the queue, holding the slot, its baton and the gap after it), and says both: on
+// 2026-12-22 a render gave up after 240 minutes that were mostly its own courtesy.
+// Whoever imports acquireRenderSlot gets neither unless it asks (`cededApart`, `relaunch`): its limit is time on the clock,
+// and its error ends with the hint, which it may add to. The pack of the background-creator (scripts/pack-slot.ts, its issue
+// #41) stops ceding when a wait of 30 minutes that cedes reaches its limit: with the ceded time off it, the pack ceded for as
+// long as products came, and its own sentence went after the command, on the same line (2026-12-24, before the copy got there).
 //
 // `node render-slot.ts hold --rotulo <label> --max <minutes>` (HAR-109, 2026-10-09) holds the slot for a
 // heavy task that is not one shell command: an E2E driven step by step through an MCP (Chrome, the SE
@@ -273,14 +277,19 @@ export type SlotOptions = {
   atOnce?: boolean;
   /** How often a hold that cedes at once looks at the queue while it holds. Default: AT_ONCE_CHECK_MS. */
   atOnceCheckMs?: number;
-  /** The command that asks for the slot again, for whoever gives up at the limit. Default: the one of this process. */
+  /**
+   * true (`run` and `hold`, HAR-620): the turns it cedes to products do not count against waitLimitMs. Default: they do, for
+   * whoever imports acquireRenderSlot and counts on the clock to stop ceding.
+   */
+  cededApart?: boolean;
+  /** The command that asks for the slot again (`run` and `hold`): at the limit, the error carries its line. Default: none. */
   relaunch?: string[];
   /** What `run` keeps of its cessions from one acquire to the next, as it gives the slot back and asks again. */
   cession?: Cession;
 };
 /**
- * The turns one that cedes gave to products (HAR-620): since when it waits, how long those turns took (never against its
- * limit), the pids it ceded to, and the pids that were ahead of it by place, whose holds are no cession.
+ * The turns one that cedes gave to products (HAR-620): since when it waits, how long those turns took (with `cededApart`,
+ * off its limit; else always 0), the pids it ceded to, and the pids that were ahead of it by place, whose holds are no cession.
  */
 export type Cession = {from: number; ms: number; to: Set<number>; ahead: Set<number>};
 
@@ -364,13 +373,16 @@ export class RenderSlotError extends Error {
   readonly code: string;
   readonly detail: string;
   readonly hint: string;
+  /** The command that asks again in the same place, for whoever gave `relaunch` and reached the limit (HAR-620): never in the message. */
+  readonly relaunch: string | null;
 
-  constructor(code: string, detail: string, hint: string) {
+  constructor(code: string, detail: string, hint: string, relaunch: string | null = null) {
     super(`${detail} ${hint}`);
     this.name = 'RenderSlotError';
     this.code = code;
     this.detail = detail;
     this.hint = hint;
+    this.relaunch = relaunch;
   }
 }
 
@@ -416,12 +428,6 @@ const relaunchLine = (since: number, words: string[]) => {
   const cede = process.env[CEDE_ENV] === '1';
   return [`cd ${shellWord(process.cwd())} &&`, ...(dir ? [`RENDER_SLOT_DIR=${shellWord(dir)}`] : []), `${SINCE_ENV}=${Math.floor(since)}`,
     ...(cede ? [`${CEDE_ENV}=1`] : []), ...words.map(shellWord)].join(' ');
-};
-
-/** This process again, for whoever imports acquireRenderSlot: its npm script, or its file with the flags of node. */
-const thisCommand = () => {
-  // Never `npm run <script> -- <args>`: the argv already has the script's own arguments, which npm would add again.
-  return ['node', ...process.execArgv, ...process.argv.slice(1)];
 };
 
 /** RENDER_SLOT_SINCE, which leaves the environment as it is read; undefined without it or when it is no moment to keep. */
@@ -1019,9 +1025,6 @@ const makeSlotDir = (dir: string) => {
 const heldByCession = (owner: SlotOwner | null, cession: Cession) => owner !== null && owner.cede !== true
   && (cession.to.has(owner.pid) || (Date.parse(owner.startedAt) >= cession.from && !cession.ahead.has(owner.pid)));
 
-/** The end of a refusal at the limit: the command alone on the last line (HAR-620). */
-const askAgain = (relaunch: string) => ` To ask again in the same place of the queue:\n${relaunch}`;
-
 /**
  * Waits for the machine-wide render slot, in the order of the queue, and takes it. The slot is
  * released by `release()`, on exit, and on SIGINT/SIGTERM. Nested calls in the same process and
@@ -1106,7 +1109,7 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
       // A round far later than the last one means this process slept (a sleep of the Mac). So did the
       // other waiters: their silence means nothing until they have had a minute to touch their tickets.
       if (now - lastRound > TICKET_FRESH_MS) awakeSince = now;
-      if (ceding) cession.ms += now - lastRound;
+      if (ceding && options.cededApart === true) cession.ms += now - lastRound;
       lastRound = now;
       if (ticket !== null) touchTicket(queue, ticket, body);
       const ahead = ticketsAhead(queue, ticket === null ? null : {name: ticket, cede}, now - awakeSince >= TICKET_FRESH_MS);
@@ -1218,9 +1221,8 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
         // only what is left of its limit, and 82716657 read "Gave up after 57 minutes" at the end of a 4-hour wait.
         const waited = Math.round((waitLimitMs + started - cession.from - cededBefore) / 60_000);
         const ceded = cession.ms > 0 ? `, besides ${Math.round(cession.ms / 60_000)} it ceded to product jobs` : '';
-        // `vez` (take false) says no command: its caller reads its last line.
-        const relaunch = take ? askAgain(relaunchLine(arrival, options.relaunch ?? thisCommand())) : '';
-        throw new RenderSlotError('RENDER_SLOT_TIMEOUT', `Gave up after ${waited} minutes${ceded} waiting for the render slot (${dir}), ${waitingFor}.`, `${wayOut}${relaunch}`);
+        const relaunch = options.relaunch === undefined ? null : relaunchLine(arrival, options.relaunch);
+        throw new RenderSlotError('RENDER_SLOT_TIMEOUT', `Gave up after ${waited} minutes${ceded} waiting for the render slot (${dir}), ${waitingFor}.`, wayOut, relaunch);
       }
       await sleep(roundMs);
     }
@@ -1251,7 +1253,8 @@ const gaveUp = (error: unknown) => {
     return EXIT_DISK_FULL;
   }
   if (!(error instanceof RenderSlotError)) throw error;
-  console.error(error.message);
+  // The command alone on the last line, ready to paste (HAR-620); `vez` gives none, because its caller reads its last line.
+  console.error(error.relaunch === null ? error.message : `${error.message} To ask again in the same place of the queue:\n${error.relaunch}`);
   return EXIT_GAVE_UP;
 };
 
@@ -1416,7 +1419,7 @@ const takeSlotToRun = async (options: SlotOptions & RunOptions): Promise<SlotHan
   for (;;) {
     let slot: SlotHandle;
     try {
-      slot = await acquireRenderSlot({...slotOptions, since, cession, waitLimitMs: Math.max(0, waitLimitMs - waitedMs())});
+      slot = await acquireRenderSlot({...slotOptions, since, cession, cededApart: true, waitLimitMs: Math.max(0, waitLimitMs - waitedMs())});
     } catch (error) {
       if (diskFull(error)) {
         const full = diskFullError(error);
@@ -1428,7 +1431,7 @@ const takeSlotToRun = async (options: SlotOptions & RunOptions): Promise<SlotHan
         continue;
       }
       if (!(error instanceof RenderSlotError) || gaveBack === 0) throw error;
-      throw new RenderSlotError(error.code, `${error.detail} It had given the slot back ${gaveBack}× since ${new Date(since).toISOString()}, the machine busy outside it: ${said}.`, error.hint);
+      throw new RenderSlotError(error.code, `${error.detail} It had given the slot back ${gaveBack}× since ${new Date(since).toISOString()}, the machine busy outside it: ${said}.`, error.hint, error.relaunch);
     }
     if (slot.inherited) return slot;
     const {busy, note} = await checkMachine(slotOptions.dir ?? slotDir(), checkTimeoutMs, lightDisk);
@@ -1438,8 +1441,8 @@ const takeSlotToRun = async (options: SlotOptions & RunOptions): Promise<SlotHan
     gaveBack += 1;
     const waited = waitedMs();
     if (slotOptions.wait === false || waited >= waitLimitMs) {
-      const relaunch = slotOptions.wait === false ? '' : askAgain(relaunchLine(since, slotOptions.relaunch ?? thisCommand()));
-      throw new RenderSlotError(slotOptions.wait === false ? 'RENDER_SLOT_BUSY' : 'RENDER_SLOT_TIMEOUT', `The machine is busy outside the render slot (${busy}): gave the slot back ${gaveBack}× since ${new Date(since).toISOString()}.`, `Run again once it is free; python3 ~/obsidian/AI/scripts/maquina_livre.py says what keeps it busy.${relaunch}`);
+      const relaunch = slotOptions.wait === false || slotOptions.relaunch === undefined ? null : relaunchLine(since, slotOptions.relaunch);
+      throw new RenderSlotError(slotOptions.wait === false ? 'RENDER_SLOT_BUSY' : 'RENDER_SLOT_TIMEOUT', `The machine is busy outside the render slot (${busy}): gave the slot back ${gaveBack}× since ${new Date(since).toISOString()}.`, `Run again once it is free; python3 ~/obsidian/AI/scripts/maquina_livre.py says what keeps it busy.`, relaunch);
     }
     if (busy !== said) {
       log(`The machine is busy outside the render slot: ${busy}. Gave the slot back; asking again in ${backoffMs / 1000} s, in the place it first came (${new Date(since).toISOString()}).`);
@@ -1566,7 +1569,7 @@ export const holdSlot = async (label: string, maxMinutes: number, options: Parti
   try {
     let slot: SlotHandle;
     try {
-      slot = await acquireRenderSlot({command: `${HOLD_PREFIX}${label}`, log: (message) => console.error(message), relaunch, ...options});
+      slot = await acquireRenderSlot({command: `${HOLD_PREFIX}${label}`, log: (message) => console.error(message), relaunch, cededApart: true, ...options});
     } catch (error) {
       return gaveUp(error);
     }
