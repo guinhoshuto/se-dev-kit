@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {execFile, spawn} from 'node:child_process';
 import {existsSync, realpathSync} from 'node:fs';
 import {lstat, mkdir, readdir, readFile, realpath, writeFile} from 'node:fs/promises';
+import {Socket} from 'node:net';
 import {homedir, platform} from 'node:os';
 import {basename, dirname, extname, isAbsolute, join, posix, relative, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -33,6 +34,22 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 function fail(message) {throw new Error(message);}
 function check(condition, message) {if (!condition) fail(message);}
 function isLoopback(origin) {return ['127.0.0.1', '[::1]', 'localhost'].includes(new URL(origin).hostname);}
+
+/**
+ * Lets a request whose connection was reset reject instead of ending the process. Node's fetch marks a connection's type
+ * of service just before it writes a request, in a socket event outside the promise it returns, and on macOS that call
+ * throws EINVAL once the peer has reset the connection: `stop` died so, with a Node stack and no answer, when the Studio
+ * it had signalled closed between the connection and the first bytes of the version poll (#107). The mark is best effort,
+ * so its failure is dropped here, as Node itself does on Windows, and the write that follows reports the reset. Node
+ * 24.22.3 (undici 7.30.2) does this itself; 22 has no such method.
+ */
+const markTypeOfService = Socket.prototype.setTypeOfService;
+if (markTypeOfService) Socket.prototype.setTypeOfService = function setTypeOfService(value) {
+  try {return markTypeOfService.call(this, value);} catch (error) {
+    if (error?.syscall !== 'setTypeOfService') throw error;
+    return this;
+  }
+};
 
 const notRunning = origin => `No Studio is running at ${origin}. Start the local Studio in the Studio checkout with \`npm run serve\` (run \`npm run build\` first after a change to the checkout), keep it running in the background, and run this command again. Nothing was changed.`;
 /** Whether a connection was refused or reset, as one to a Studio that is not running. */
