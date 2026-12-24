@@ -185,14 +185,17 @@ async function launchOnce(executablePath: string, options: {headed?: boolean; la
     launching.then((late) => late.close()).catch(() => undefined);
     if (error !== OUTER_DEADLINE && !(error instanceof errors.TimeoutError)) throw error;
     const killed = await killLaunchedBrowser(marker);
-    // The profile this launch made, named by the killed process's command line or, when Playwright's own timeout came
-    // first and its process is gone, by the call log of that error. The artifacts folder is named by neither. Known
-    // limit: when Chrome's main process has already exited and a helper still holds its stderr, our deadline comes
-    // first, the ps finds no child and there is no call log, so the profile is not named and may be left behind.
-    const profiles = new Set([...killed.map((child) => child.command), error instanceof Error ? error.message : ""].flatMap(userDataDirs));
     const started = Date.now();
     const settled = await settlesWithin(launching, options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);
-    throw launchTimeout({settled, waitedMs: Date.now() - started, ...await removeLaunchFolders([...profiles], temporary)});
+    const waitedMs = Date.now() - started;
+    // The profile this launch made, named by the killed process's command line or, when that process is gone, by the
+    // call log of the error Playwright's launch failed with: its own timeout before our deadline, or a failure during
+    // the wait above, once the helper that held Chrome's stderr let go (#97). The artifacts folder is named by neither.
+    // Known limit: when the ps finds no child and the launch is still pending as the wait ends, nothing names the
+    // profile and it may be left behind.
+    const callLog = settled ? await launching.then(() => "", (error: unknown) => error instanceof Error ? error.message : "") : "";
+    const profiles = new Set([...killed.map((child) => child.command), callLog].flatMap(userDataDirs));
+    throw launchTimeout({settled, waitedMs, ...await removeLaunchFolders([...profiles], temporary)});
   } finally {
     clearTimeout(deadline);
   }

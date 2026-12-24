@@ -37,7 +37,8 @@ import {compileVariantTutorial, EMULATE_MENU, stillFrameIndex, tutorialCamera, t
 import type {TutorialTimeline} from "../tutorial/timeline.js";
 import {videoWidgetEvents} from "../tutorial/preview.js";
 import {DEFAULT_FIXED_TIME, DEFAULT_SEED} from "../scenarios/state.js";
-import {closeStudioBrowser, closeTimeoutDetail, launchStudioBrowser, type BrowserDetection, type FontRoute} from "./browser.js";
+import {closeStudioBrowser, closeTimeoutDetail, launchStudioBrowser, pageViewport, type BrowserDetection, type FontRoute} from "./browser.js";
+import {withinLoad, type LoadDeadlineOptions} from "./load-deadline.js";
 import {FontsMissingError, type FontResolver} from "../fonts/resolver.js";
 import {hashFile, hashJson, sha256} from "./hash.js";
 import {assertRecipeMatrixCardinality, expandRecipe} from "./matrix.js";
@@ -566,24 +567,48 @@ function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-async function renderThumbnail(
+/** How long a thumbnail's screenshot may take on an idle machine; the load per core stretches it. */
+export const THUMBNAIL_SCREENSHOT_MS = 30_000;
+
+/**
+ * Scales the image at `sourcePath` into a thumbnail. Chrome never answers the screenshot of an idle page that is too
+ * short (MIN_PAGE_HEIGHT, #97), so a short thumbnail is drawn at the top of a taller page and its screenshot clipped.
+ */
+export async function renderThumbnail(
   browser: Browser,
   sourcePath: string,
   outputRoot: string,
   target: string,
   thumbnail: NonNullable<RecipeDefinition["outputs"]>["thumbnails"],
-  temporaryFiles: TemporaryFiles
+  temporaryFiles: TemporaryFiles,
+  {limitMs = THUMBNAIL_SCREENSHOT_MS, read}: {limitMs?: number; read?: LoadDeadlineOptions["read"]} = {}
 ): Promise<void> {
   if (!thumbnail) return;
-  const page = await browser.newPage({viewport: {width: thumbnail.width, height: thumbnail.height}, deviceScaleFactor: 1});
+  const {width, height} = thumbnail;
+  const page = await browser.newPage({viewport: pageViewport(thumbnail), deviceScaleFactor: 1});
   try {
     const extension = sourcePath.endsWith(".jpg") ? "jpeg" : "png";
     const data = (await readFile(sourcePath)).toString("base64");
-    await page.setContent(`<!doctype html><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}img{display:block;width:100%;height:100%;object-fit:${thumbnail.fit ?? "contain"}}</style><img alt="" src="data:image/${extension};base64,${data}">`);
+    await page.setContent(`<!doctype html><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}img{display:block;width:100%;height:${height}px;object-fit:${thumbnail.fit ?? "contain"}}</style><img alt="" src="data:image/${extension};base64,${data}">`);
     await page.locator("img").evaluate(async (image) => (image as HTMLImageElement).decode());
     const atomic = await createAtomicTarget(outputRoot, target, temporaryFiles);
     const type = thumbnail.format ?? "png";
-    await page.screenshot({path: atomic.temporaryPath, type, ...(type === "jpeg" ? {quality: 88} : {})});
+    // withinLoad keeps the deadline: Playwright's own is fixed, whatever the machine's load.
+    const screenshot = page.screenshot({
+      path: atomic.temporaryPath,
+      type,
+      ...(type === "jpeg" ? {quality: 88} : {}),
+      clip: {x: 0, y: 0, width, height},
+      timeout: 0
+    });
+    await withinLoad(screenshot, limitMs, {
+      read,
+      expired: (grantedMs, began, now) => new StudioError(
+        "THUMBNAIL_TIMEOUT",
+        `Chrome did not answer the ${width}x${height} thumbnail's screenshot within ${grantedMs / 1000} s (load ${began.load.toFixed(1)} when the wait began, ${now.load.toFixed(1)} when it ended, ${now.cores} cores).`,
+        "The machine may be busy with another render: check for running headless Chrome, wait, and retry."
+      )
+    });
     await atomic.commit();
   } finally {
     await page.close();

@@ -6,6 +6,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import test from "node:test";
 
 import {CLEANUP_TIMEOUT_MS, closeStudioBrowser, closeTimeoutDetail, launchFolders, LAUNCH_TIMEOUT_MS, launchStudioBrowser, removeLaunchFolders, REPRODUCIBLE_RASTER_ARGS} from "../../dist/capture/browser.js";
+import {underLoad} from "./load.mjs";
 
 const alive = (pid) => {
   try {
@@ -296,22 +297,43 @@ test("a close that runs out of time waits for Playwright's own cleanup and says 
   assert.match(closeTimeoutDetail(result), /^killed PID \d+ after \d+ ms; Playwright's close finished after \d+ ms; already gone playwright-artifacts-\S+, playwright_chromiumdev_profile-\S+$/);
 });
 
-test("a launch that runs out of time removes the profile of the Chrome it killed and says so, and leaves another browser's", {timeout: 30_000, skip: process.platform === "win32"}, async (t) => {
-  const temporary = await playwrightTemporary(t, "launch-cleanup");
+/**
+ * A browser that hangs at start and ignores SIGTERM, keeps its stderr open past a kill, and writes into its profile as
+ * Chrome does, so Playwright's removal at its own timeout does not get rid of it. `gap` is the seconds between the
+ * loop's `mkdir` and its write.
+ */
+async function profileWritingBrowser(t, {gap}) {
   const {directory, holder} = await holderDirectory(t, "sws-launch-held-");
-  // Hangs at start and ignores SIGTERM, keeps its stderr open past a kill, and writes into its profile as Chrome does,
-  // so Playwright's removal at its own timeout does not get rid of it.
   const fake = join(directory, "fake-chrome");
-  await writeFile(fake, `#!/bin/sh\ntrap '' TERM\nfor a in "$@"; do case "$a" in --user-data-dir=*) profile="\${a#--user-data-dir=}";; esac; done\n${holder}\nwhile :; do mkdir -p "$profile"; : > "$profile/Local State"; sleep 0.2; done\n`, {mode: 0o755});
+  // The write is an `echo`, not a `:`: `:` is a POSIX special builtin, and in /bin/sh a failed redirection on one ends
+  // the whole shell. Playwright's removal between the `mkdir` and the write then ended this browser, no child was left
+  // for `ps` to find, and the hint named no folder (#97).
+  await writeFile(fake, `#!/bin/sh\ntrap '' TERM\nfor a in "$@"; do case "$a" in --user-data-dir=*) profile="\${a#--user-data-dir=}";; esac; done\n${holder}\nwhile :; do mkdir -p "$profile"; ${gap ? `sleep ${gap}; ` : ""}echo > "$profile/Local State"; sleep 0.2; done\n`, {mode: 0o755});
+  return fake;
+}
+
+/** Launches that browser until the launch runs out of time: the hint names the profile, and only that one is gone. */
+async function assertProfileRemoved(t, {gap}) {
+  const temporary = await playwrightTemporary(t, "launch-cleanup");
+  const fake = await profileWritingBrowser(t, {gap});
   const started = Date.now();
   await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: 500})), (error) => {
     assert.equal(error.code, "BROWSER_LAUNCH_TIMEOUT");
     assert.match(error.hint, /The process this launch started was killed; Playwright's launch still pending after \d+ ms; removed playwright_chromiumdev_profile-\S+\.$/);
     return true;
   });
-  assert.ok(Date.now() - started < 15_000, `the launch failed after ${Date.now() - started} ms`);
+  assert.ok(Date.now() - started < underLoad(15_000), `the launch failed after ${Date.now() - started} ms`);
   assert.deepEqual(await temporary.own(), [], "no folder of this launch is left");
   assert.deepEqual((await readdir(temporary.directory)).sort(), [...temporary.foreign].sort(), "another browser's folders survive");
+}
+
+test("a launch that runs out of time removes the profile of the Chrome it killed and says so, and leaves another browser's", {timeout: 30_000, skip: process.platform === "win32"}, async (t) => {
+  await assertProfileRemoved(t, {gap: 0});
+});
+
+// With 2 s between the two, Playwright's removal, at 1 s, lands there instead of only on a loaded machine (#97).
+test("a launch that runs out of time names the profile even when Playwright removed it between the browser's mkdir and its write", {timeout: underLoad(30_000), skip: process.platform === "win32"}, async (t) => {
+  await assertProfileRemoved(t, {gap: 2});
 });
 
 test("a launch whose Playwright timeout comes first names its profile from the call log", {timeout: 30_000, skip: process.platform === "win32"}, async (t) => {
@@ -324,6 +346,26 @@ test("a launch whose Playwright timeout comes first names its profile from the c
   const fake = join(directory, "fake-chrome");
   await writeFile(fake, `#!/bin/sh\nexec '${process.execPath}' '${join(directory, "silent-chrome.mjs")}' "$@"\n`, {mode: 0o755});
   await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, launchRetries: 0})), (error) => {
+    assert.equal(error.code, "BROWSER_LAUNCH_TIMEOUT");
+    assert.match(error.hint, /The process this launch started was killed; Playwright's launch finished after \d+ ms; (?:already gone|removed) playwright_chromiumdev_profile-\S+\.$/);
+    return true;
+  });
+  assert.deepEqual(await temporary.own(), [], "no folder of this launch is left");
+  assert.deepEqual((await readdir(temporary.directory)).sort(), [...temporary.foreign].sort(), "another browser's folders survive");
+});
+
+// On a real Chrome at load 15 to 26, a gate's hint said the launch finished and that no folder of it was named (#97).
+test("a launch that settles only after the deadline names its profile from the error it settles with", {timeout: underLoad(90_000), skip: process.platform === "win32"}, async (t) => {
+  const temporary = await playwrightTemporary(t, "launch-late-settle");
+  const directory = await mkdtemp(join(tmpdir(), "sws-launch-late-"));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  // The main process exits at 2 s, after Playwright's own timeout (1 s), and a helper holds its stderr until 8 s, past
+  // this module's deadline (6 s): ps finds no child, and Playwright's launch rejects only during the cleanup wait. That
+  // wait ends as soon as it does, so its limit is far above what is needed. On a machine so loaded that the order
+  // changes, the first error or the command line names the profile, and the hint is the same.
+  const fake = join(directory, "fake-chrome");
+  await writeFile(fake, "#!/bin/sh\nsleep 8 &\nexec sleep 2\n", {mode: 0o755});
+  await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: 60_000})), (error) => {
     assert.equal(error.code, "BROWSER_LAUNCH_TIMEOUT");
     assert.match(error.hint, /The process this launch started was killed; Playwright's launch finished after \d+ ms; (?:already gone|removed) playwright_chromiumdev_profile-\S+\.$/);
     return true;
