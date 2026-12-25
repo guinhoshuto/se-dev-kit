@@ -308,23 +308,23 @@ test("a close that runs out of time waits for Playwright's own cleanup and says 
 
 /**
  * A browser that hangs at start and ignores SIGTERM, keeps its stderr open past a kill, and writes into its profile as
- * Chrome does, so Playwright's removal at its own timeout does not get rid of it. `gap` is the seconds between the
- * loop's `mkdir` and its write.
+ * Chrome does, so Playwright's removal at its own timeout does not get rid of it. With `removedOnce`, the profile is
+ * gone once between the loop's `mkdir` and its write.
  */
-async function profileWritingBrowser(t, {gap}) {
+async function profileWritingBrowser(t, {removedOnce}) {
   const {directory, holder} = await holderDirectory(t, "sws-launch-held-");
   const fake = join(directory, "fake-chrome");
   // The write is an `echo`, not a `:`: `:` is a POSIX special builtin, and in /bin/sh a failed redirection on one ends
   // the whole shell. Playwright's removal between the `mkdir` and the write then ended this browser, no child was left
   // for `ps` to find, and the hint named no folder (#97).
-  await writeFile(fake, `#!/bin/sh\ntrap '' TERM\nfor a in "$@"; do case "$a" in --user-data-dir=*) profile="\${a#--user-data-dir=}";; esac; done\n${holder}\nwhile :; do mkdir -p "$profile"; ${gap ? `sleep ${gap}; ` : ""}echo > "$profile/Local State"; sleep 0.2; done\n`, {mode: 0o755});
+  await writeFile(fake, `#!/bin/sh\ntrap '' TERM\nfor a in "$@"; do case "$a" in --user-data-dir=*) profile="\${a#--user-data-dir=}";; esac; done\n${holder}\nwhile :; do mkdir -p "$profile"; ${removedOnce ? '[ "$removed" ] || { rm -rf "$profile"; removed=1; }; ' : ""}echo > "$profile/Local State"; sleep 0.2; done\n`, {mode: 0o755});
   return fake;
 }
 
 /** Launches that browser until the launch runs out of time: the hint names the profile, and only that one is gone. */
-async function assertProfileRemoved(t, {gap}) {
+async function assertProfileRemoved(t, {removedOnce}) {
   const temporary = await playwrightTemporary(t, "launch-cleanup");
-  const fake = await profileWritingBrowser(t, {gap});
+  const fake = await profileWritingBrowser(t, {removedOnce});
   const started = Date.now();
   await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: 500})), (error) => {
     assert.equal(error.code, "BROWSER_LAUNCH_TIMEOUT");
@@ -338,12 +338,13 @@ async function assertProfileRemoved(t, {gap}) {
 }
 
 test("a launch that runs out of time removes the profile of the Chrome it killed and says so, and leaves another browser's", {timeout: 30_000, skip: process.platform === "win32"}, async (t) => {
-  await assertProfileRemoved(t, {gap: 0});
+  await assertProfileRemoved(t, {removedOnce: false});
 });
 
-// With 2 s between the two, Playwright's removal, at 1 s, lands there instead of only on a loaded machine (#97).
-test("a launch that runs out of time names the profile even when Playwright removed it between the browser's mkdir and its write", {timeout: underLoad(30_000), skip: process.platform === "win32"}, async (t) => {
-  await assertProfileRemoved(t, {gap: 2});
+// On a loaded machine Playwright's removal lands there (#97). The fake removes the profile itself: a removal awaited from
+// Playwright, at 1 s, missed the gap whenever the fake started later than that, and the test then proved nothing (#108).
+test("a launch that runs out of time names the profile even when it was removed between the browser's mkdir and its write", {timeout: underLoad(30_000), skip: process.platform === "win32"}, async (t) => {
+  await assertProfileRemoved(t, {removedOnce: true});
 });
 
 test("a launch whose Playwright timeout comes first names its folders", {timeout: 30_000, skip: process.platform === "win32"}, async (t) => {
