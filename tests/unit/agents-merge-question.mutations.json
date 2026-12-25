@@ -2,14 +2,20 @@
   "mutations": [
     {
       "file": "AGENTS.md",
-      "from": ", and never cites the push: the push is not an option of that question, because its permission box asks the owner already, and a question that also offers it asks twice (#84). With the yes:",
-      "to": ". With the yes:",
+      "from": "In Orca the `git push` opens no permission box: a push the question left out goes out with no yes at all.",
+      "to": "The `git push` opens its permission box everywhere.",
       "test": "tests/unit/agents-merge-question.test.mjs"
     },
     {
       "file": "AGENTS.md",
-      "from": "and never cites the push: the push is not an option of that question, because",
-      "to": "and offers the push too: the push is an option of that question, because",
+      "from": "There the question carries the push with the merge,",
+      "to": "There the question never cites the push,",
+      "test": "tests/unit/agents-merge-question.test.mjs"
+    },
+    {
+      "file": "AGENTS.md",
+      "from": "In a terminal the permission box is the yes, and the question leaves the push out:",
+      "to": "In a terminal the question carries the push too:",
       "test": "tests/unit/agents-merge-question.test.mjs"
     },
     {
@@ -20,14 +26,14 @@
     },
     {
       "file": "AGENTS.md",
-      "from": "and a question that also offers it asks twice (#84)",
-      "to": "and a question that also offers it is fine (#84)",
+      "from": "a question that also offers it asks twice (#84)",
+      "to": "a question that also offers it is fine (#84)",
       "test": "tests/unit/agents-merge-question.test.mjs"
     },
     {
       "file": "AGENTS.md",
-      "from": "its permission box being the owner's yes",
-      "to": "the question being the owner's yes",
+      "from": "`git push origin <sha>:refs/heads/main`), which closes the issue.",
+      "to": "`git push origin <sha>:refs/heads/main`, its permission box being the owner's yes), which closes the issue.",
       "test": "tests/unit/agents-merge-question.test.mjs"
     },
     {
