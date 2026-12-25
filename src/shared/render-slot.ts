@@ -1349,8 +1349,9 @@ export type RunOptions = {backoffMs?: number; checkTimeoutMs?: number; repo?: st
 /** The worktree `run --repo` guards: its HEAD and, for each path `git status --porcelain` lists, the sha256 of its content ("" when gone). */
 export type WorktreeState = {head: string; dirty: Record<string, string>};
 
+/** Reads only. Without --no-optional-locks a `git status` rewrites the index, and one killed midway leaves a 0-byte index.lock that blocks every commit and merge of that worktree (HAR-665). */
 const git = (dir: string, args: string[]) => {
-  const result = spawnSync('git', ['-C', dir, ...args], {encoding: 'buffer', maxBuffer: 64 * 1024 * 1024});
+  const result = spawnSync('git', ['--no-optional-locks', '-C', dir, ...args], {encoding: 'buffer', maxBuffer: 64 * 1024 * 1024});
   if (result.status !== 0) throw new Error(String(result.stderr ?? result.error?.message ?? `git exited ${result.status}`).trim() || `git ${args[0]} failed`);
   return result.stdout;
 };
