@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile, spawn, type ChildProcess} from 'node:child_process';
 import {readFile, writeFile} from 'node:fs/promises';
+import {Socket} from 'node:net';
 import {join, resolve} from 'node:path';
 import {promisify} from 'node:util';
+import '../../skills/se-widget-studio/scripts/studio-client.mjs';
 import {temporaryDirectory} from './temporary';
+import {typeOfService} from './type-of-service';
 
 // `studio-client.mjs stop` (#67): on 2026-11-30 a session ran `active` and `kill -TERM` in one shell command, `active`
 // counted one job, and another session's render died with the server. Each test starts a fake Studio as the local one
@@ -15,13 +18,17 @@ const script = resolve('skills/se-widget-studio/scripts/studio-client.mjs');
 const failure = (pattern: RegExp) => (error: {stderr?: string}) => {assert.match(error.stderr ?? '', pattern); return true;};
 
 // The child: GET /api/v1/version answers; GET /api/v1/active-jobs counts one job ("one"), none ("zero" and
-// "stubborn", which also ignores SIGTERM), or answers 503 ("broken").
+// "stubborn", which also ignores SIGTERM, and "last-answer", which ends after the first answer that follows it), or
+// answers 503 ("broken").
 const SERVER = `import {createServer} from 'node:http';
 import {writeFileSync} from 'node:fs';
 const [mode, info] = process.argv.slice(2);
 if (mode === 'stubborn') process.on('SIGTERM', () => {});
+let ending = false;
+if (mode === 'last-answer') process.on('SIGTERM', () => {ending = true;});
 const server = createServer((request, response) => {
   response.setHeader('Content-Type', 'application/json');
+  if (ending) response.on('finish', () => process.exit(0));
   if (request.url === '/api/v1/version') return response.end('{}');
   if (request.url === '/api/v1/active-jobs' && mode !== 'broken') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: mode === 'one' ? 1 : 0}));
   response.statusCode = 503; response.end('{}');
@@ -35,7 +42,7 @@ spawn(process.execPath, [fileURLToPath(new URL('server.mjs', import.meta.url)), 
 setInterval(() => {}, 1 << 30);
 `;
 
-type Mode = 'one' | 'zero' | 'broken' | 'stubborn';
+type Mode = 'one' | 'zero' | 'broken' | 'stubborn' | 'last-answer';
 type Studio = {parent: ChildProcess; pids: number[]; origin: string; pidFile: string; folder: string};
 
 const runs = (pid: number) => {try {process.kill(pid, 0); return true;} catch {return false;}};
@@ -101,6 +108,30 @@ test('stop sends SIGTERM to the recorded process and its children at zero active
     assert.deepEqual(studio.pids.map(runs), [false, false]);
     assert.equal(await answers(studio.origin), false);
   } finally {await endStudio(studio);}
+});
+
+test('stop ends with its answer when setTypeOfService throws EINVAL on its requests, before and after SIGTERM', async () => {
+  const studio = await startStudio('last-answer');
+  try {
+    const {env, failures} = await typeOfService(studio.folder, 'fails');
+    const {stdout, stderr} = await stop(studio.pidFile, studio.origin, {...env, SE_WIDGET_STUDIO_STOP_MS: '15000'});
+    assert.deepEqual(JSON.parse(stdout), {origin: studio.origin, running: false, stopped: studio.pids});
+    assert.equal(stderr, '');
+    // The job count, before any signal, and the version poll, after both.
+    assert.deepEqual([...new Set(await failures())], [0, 2]);
+  } finally {await endStudio(studio);}
+});
+
+test('stop works on a Node whose sockets have no setTypeOfService', async () => {
+  const studio = await startStudio('last-answer');
+  try {
+    const {stdout} = await stop(studio.pidFile, studio.origin, {...(await typeOfService(studio.folder, 'absent')).env, SE_WIDGET_STUDIO_STOP_MS: '15000'});
+    assert.deepEqual(JSON.parse(stdout), {origin: studio.origin, running: false, stopped: studio.pids});
+  } finally {await endStudio(studio);}
+});
+
+test('the client drops only the system error of setTypeOfService, never a wrong argument', {skip: !('setTypeOfService' in Socket.prototype) && 'this Node has no setTypeOfService'}, () => {
+  assert.throws(() => (new Socket() as Socket & {setTypeOfService(value: unknown): void}).setTypeOfService('high'), {code: 'ERR_INVALID_ARG_TYPE'});
 });
 
 test('stop refuses a PID file whose process does not run, is not the Studio\'s, or is an ancestor of the command', async () => {

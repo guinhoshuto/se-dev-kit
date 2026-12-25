@@ -7,6 +7,7 @@ import {mkdir, readdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {fakeMachineCheck} from './fake-machine-check';
 import {temporaryDirectory} from './temporary';
+import {typeOfService} from './type-of-service';
 
 // `run` polls a job it already submitted: a poll that loses the connection is asked again, up to 5 in a row, and
 // the 6th names the job and the `download --job` command instead of "No Studio is running" (#59). `download --job`
@@ -53,12 +54,12 @@ async function studio({poll, artifact = (_count, request, response) => {response
   await writeFile(access, JSON.stringify({schemaVersion: 1, purpose: 'se-widget-studio-access', origin: `http://127.0.0.1:${address.port}`, projectId: 'project-test', token, editorUrl: `/p/project-test#key=${token}`}), {mode: 0o600});
   const check = await fakeMachineCheck(root, 'unused');
   await rm(check.busy);
-  const env = {...process.env, MACHINE_CHECK: check.script, SE_WIDGET_STUDIO_MACHINE_POLL_MS: '100', SE_WIDGET_STUDIO_JOB_POLL_MS: '50'};
+  const env: NodeJS.ProcessEnv = {...process.env, MACHINE_CHECK: check.script, SE_WIDGET_STUDIO_MACHINE_POLL_MS: '100', SE_WIDGET_STUDIO_JOB_POLL_MS: '50'};
   const cli = (...args: string[]) => new Promise<{code: number; stdout: string; stderr: string}>(done => {
     execFile(process.execPath, [script, ...args], {env}, (error, stdout, stderr) => done({code: error ? Number(error.code ?? 1) : 0, stdout, stderr}));
   });
   return {
-    root, access, requests,
+    root, access, requests, env,
     polls: () => polls,
     artifactReads: () => requests.filter(line => line.includes('/artifacts/')).length,
     run: (output: string, kind = 'render', selection = 'stills') => cli('run', '--access', access, '--kind', kind, '--selection', selection, '--output-dir', output),
@@ -83,6 +84,19 @@ for (const [code, drop] of [['ECONNRESET', reset], ['UND_ERR_SOCKET', ((_count, 
     } finally {await fake.close();}
   });
 }
+
+test('run asks again after a poll whose reset connection makes setTypeOfService throw EINVAL', async () => {
+  const fake = await studio({poll: (count, request, response) => count === 1 ? reset(count, request, response) : serve(completed())(count, request, response)});
+  try {
+    const {env, failures} = await typeOfService(fake.root, 'fails');
+    Object.assign(fake.env, env);
+    const result = await fake.run(join(fake.root, 'output'));
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stderr, /The poll of job job-test failed \(ECONNRESET\); asking again in 0\.05 s \(1\/5\)\./);
+    assert.equal(fake.polls(), 2);
+    assert.ok((await failures()).length >= fake.requests.length, 'a request of run did not meet the failure');
+  } finally {await fake.close();}
+});
 
 test('run starts the count of lost polls again after a poll that answers', async () => {
   // Six lost polls, never two in a row, then the job completes: a count that never starts again gives up at the 6th.

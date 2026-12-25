@@ -69,6 +69,34 @@
       "to": "",
       "test": "tests/web/skill-client-stop.test.ts",
       "name": "^the skill stops the local Studio"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (markTypeOfService) Socket.prototype",
+      "to": "if (false) Socket.prototype",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop ends with its answer when setTypeOfService throws"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (markTypeOfService) Socket.prototype",
+      "to": "if (true) Socket.prototype",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop works on a Node whose sockets have no setTypeOfService"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (error?.syscall !== 'setTypeOfService') throw error;",
+      "to": "throw error;",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^stop ends with its answer when setTypeOfService throws"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (error?.syscall !== 'setTypeOfService') throw error;",
+      "to": "",
+      "test": "tests/web/skill-client-stop.test.ts",
+      "name": "^the client drops only the system error"
     }
   ]
 }

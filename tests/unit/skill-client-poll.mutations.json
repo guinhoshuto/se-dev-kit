@@ -83,6 +83,13 @@
       "to": "if (false) fail(`The Studio at ${access.origin} stopped answering while the artifacts",
       "test": "tests/web/skill-client-poll.test.ts",
       "name": "^a connection lost while an artifact downloads"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (markTypeOfService) Socket.prototype",
+      "to": "if (false) Socket.prototype",
+      "test": "tests/web/skill-client-poll.test.ts",
+      "name": "^run asks again after a poll whose reset connection"
     }
   ]
 }
