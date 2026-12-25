@@ -101,6 +101,33 @@ export const CLEANUP_TIMEOUT_MS = 5_000;
 const PLAYWRIGHT_FOLDER = /^(?:playwright-artifacts-|playwright_chromiumdev_profile-)[^/]+$/;
 const OUTER_DEADLINE = Symbol("launch deadline");
 
+/** By launch marker, who takes the paths of the folders Playwright made for that launch, once it has made them. */
+const awaitingFolders = new Map<string, (folders: string[]) => void>();
+type PrepareToLaunch = (options: {args?: string[]}, ...rest: unknown[]) => Promise<{tempDirectories: string[]}>;
+let watchedServer: unknown;
+
+/**
+ * Hands each launch the folders Playwright makes for it, from the server method that makes them (`_prepareToLaunch` of
+ * the in-process BrowserType, playwright-core 1.54). Playwright races that method against the launch's timeout and owns
+ * the folders only after it: on a loaded machine the timeout comes first, the launch fails at once, and the folders
+ * appear later with no process, no error and no cleanup that names them (#108). Internal, like `playwrightFolders`:
+ * tests/unit/browser-lifecycle.test.mjs pins it.
+ */
+function watchLaunchFolders(): void {
+  const server = (chromium as unknown as {_toImpl?: () => unknown})._toImpl?.() as {_prepareToLaunch?: PrepareToLaunch} | undefined;
+  const prepare = server?._prepareToLaunch;
+  if (!server || !prepare || server === watchedServer) return;
+  watchedServer = server;
+  server._prepareToLaunch = (options, ...rest) => {
+    const prepared = prepare.call(server, options, ...rest);
+    const marker = options.args?.find((arg) => arg.startsWith(`${BROWSER_MARKER}=`)) ?? "";
+    const take = awaitingFolders.get(marker);
+    awaitingFolders.delete(marker);
+    if (take) prepared.then(({tempDirectories}) => take(tempDirectories), () => take([]));
+    return prepared;
+  };
+}
+
 const execFileAsync = promisify(execFile);
 
 /**
@@ -169,6 +196,10 @@ async function launchOnce(executablePath: string, options: {headed?: boolean; la
   );
   // Resolved now: a relative TMPDIR names the folders against this launch's working directory, not a later close's.
   const temporary = resolve(tmpdir());
+  watchLaunchFolders();
+  let folders: string[] | undefined;
+  const made = new Promise<string[]>((take) => awaitingFolders.set(marker, take));
+  void made.then((paths) => { folders = paths; });
   const launching = chromium.launch({executablePath, headless: !options.headed, args: [marker, ...REPRODUCIBLE_RASTER_ARGS], timeout});
   let deadline: NodeJS.Timeout | undefined;
   try {
@@ -184,26 +215,18 @@ async function launchOnce(executablePath: string, options: {headed?: boolean; la
     // A launch that settles after the deadline must not leave its browser running.
     launching.then((late) => late.close()).catch(() => undefined);
     if (error !== OUTER_DEADLINE && !(error instanceof errors.TimeoutError)) throw error;
-    const killed = await killLaunchedBrowser(marker);
+    await killLaunchedBrowser(marker);
     const started = Date.now();
-    const settled = await settlesWithin(launching, options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);
+    // Playwright's launch may have failed while it still makes the folders, so the wait is for both.
+    const settled = await settlesWithin(Promise.allSettled([launching, made]), options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);
     const waitedMs = Date.now() - started;
-    // The profile this launch made, named by the killed process's command line or, when that process is gone, by the
-    // call log of the error Playwright's launch failed with: its own timeout before our deadline, or a failure during
-    // the wait above, once the helper that held Chrome's stderr let go (#97). The artifacts folder is named by neither.
-    // Known limit: when the ps finds no child and the launch is still pending as the wait ends, nothing names the
-    // profile and it may be left behind.
-    const callLog = settled ? await launching.then(() => "", (error: unknown) => error instanceof Error ? error.message : "") : "";
-    const profiles = new Set([...killed.map((child) => child.command), callLog].flatMap(userDataDirs));
-    throw launchTimeout({settled, waitedMs, ...await removeLaunchFolders([...profiles], temporary)});
+    // Folders that come only after the wait go as soon as they are made. Known limit: a process that exits before
+    // then leaves them behind.
+    if (!folders) void made.then((late) => removeLaunchFolders(late, temporary));
+    throw launchTimeout({settled, waitedMs, ...await removeLaunchFolders(folders ?? [], temporary)});
   } finally {
     clearTimeout(deadline);
   }
-}
-
-/** The `--user-data-dir` values in a command line or a Playwright call log. A path with a space ends at it. */
-function userDataDirs(text: string): string[] {
-  return [...text.matchAll(/(?:^|\s)--user-data-dir=(\S+)/g)].map((match) => match[1]!);
 }
 
 /** Whether `promise` settles, either way, within `ms`. */
@@ -325,7 +348,7 @@ export async function closeStudioBrowser(browser: Browser, options: {timeoutMs?:
   const closed = await settlesWithin(closing, options.timeoutMs ?? CLOSE_TIMEOUT_MS);
   const record = launched.get(browser);
   if (closed || !record) return {closed, elapsedMs: Date.now() - started, killed: []};
-  const killed = (await killLaunchedBrowser(record.marker)).map((child) => child.pid);
+  const killed = await killLaunchedBrowser(record.marker);
   const elapsedMs = Date.now() - started;
   const settled = await settlesWithin(closing, options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);
   const waitedMs = Date.now() - started - elapsedMs;
@@ -338,8 +361,8 @@ export function closeTimeoutDetail(result: BrowserCloseResult): string {
   return result.cleanup ? `${killed}; ${describeCleanup("close", result.cleanup)}` : killed;
 }
 
-/** SIGKILLs the process group of this process's child Chrome that carries `marker`, and says which, with its command line. POSIX only. */
-async function killLaunchedBrowser(marker: string): Promise<{pid: number; command: string}[]> {
+/** SIGKILLs the process group of this process's child Chrome that carries `marker`, and says which. POSIX only. */
+async function killLaunchedBrowser(marker: string): Promise<number[]> {
   let listing: string;
   try {
     ({stdout: listing} = await execFileAsync("ps", ["-axww", "-o", "pid=,ppid=,command="], {maxBuffer: 32 * 1024 * 1024}));
@@ -348,9 +371,9 @@ async function killLaunchedBrowser(marker: string): Promise<{pid: number; comman
   }
   const found = listing.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-    return match && Number(match[2]) === process.pid && ` ${match[3]} `.includes(` ${marker} `) ? [{pid: Number(match[1]), command: match[3]!}] : [];
+    return match && Number(match[2]) === process.pid && ` ${match[3]} `.includes(` ${marker} `) ? [Number(match[1])] : [];
   });
-  for (const {pid} of found) {
+  for (const pid of found) {
     // Playwright starts Chrome as the leader of its own process group, which holds its helpers too.
     try {
       process.kill(-pid, "SIGKILL");

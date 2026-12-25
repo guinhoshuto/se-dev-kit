@@ -65,7 +65,7 @@
     },
     {
       "file": "src/capture/browser.ts",
-      "from": "...await removeLaunchFolders([...profiles], temporary)})",
+      "from": "...await removeLaunchFolders(folders ?? [], temporary)})",
       "to": "removed: [], gone: [], failed: [], skipped: []})",
       "test": "tests/unit/browser-lifecycle.test.mjs",
       "name": "^a launch that runs out of time removes the profile"
@@ -121,14 +121,14 @@
     },
     {
       "file": "src/capture/browser.ts",
-      "from": "const settled = await settlesWithin(launching, options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);",
-      "to": "const settled = await launching.then(() => true, () => true);",
+      "from": "const settled = await settlesWithin(Promise.allSettled([launching, made]), options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);",
+      "to": "const settled = await Promise.allSettled([launching, made]).then(() => true);",
       "test": "tests/unit/browser-lifecycle.test.mjs",
       "name": "^a launch that runs out of time removes the profile"
     },
     {
       "file": "src/capture/browser.ts",
-      "from": "const settled = await settlesWithin(launching, options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);",
+      "from": "const settled = await settlesWithin(Promise.allSettled([launching, made]), options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS);",
       "to": "const settled = false;",
       "test": "tests/unit/browser-lifecycle.test.mjs",
       "name": "^a launch fails with BROWSER_LAUNCH_TIMEOUT only when"
@@ -177,13 +177,6 @@
     },
     {
       "file": "src/capture/browser.ts",
-      "from": "error instanceof Error ? error.message : \"\"",
-      "to": "\"\"",
-      "test": "tests/unit/browser-lifecycle.test.mjs",
-      "name": "^a launch whose Playwright timeout comes first names its profile from the call log"
-    },
-    {
-      "file": "src/capture/browser.ts",
       "from": "const temporary = resolve(tmpdir());",
       "to": "const temporary = tmpdir();",
       "test": "tests/unit/browser-lifecycle.test.mjs",
@@ -205,10 +198,52 @@
     },
     {
       "file": "src/capture/browser.ts",
-      "from": "const callLog = settled ?",
-      "to": "const callLog = settled && error !== OUTER_DEADLINE ?",
+      "from": "Promise.allSettled([launching, made])",
+      "to": "launching",
       "test": "tests/unit/browser-lifecycle.test.mjs",
-      "name": "^a launch that settles only after the deadline names its profile"
+      "name": "^a launch that runs out of time while Playwright still makes its folders"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "take(tempDirectories)",
+      "to": "take(tempDirectories.slice(1))",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time while Playwright still makes its folders"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "take(tempDirectories)",
+      "to": "take(tempDirectories.slice(0, 1))",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch still pending as the wait ends, with no process"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "awaitingFolders.get(marker)",
+      "to": "[...awaitingFolders.values()].at(-1)",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time while Playwright still makes its folders"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "    if (!folders) void made.then((late) => removeLaunchFolders(late, temporary));\n",
+      "to": "",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch whose folders are not made yet as the wait ends"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "removeLaunchFolders(late, temporary)",
+      "to": "removeLaunchFolders(late, tmpdir())",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch whose folders are not made yet as the wait ends"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": ", () => take([]));",
+      "to": ");",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch whose folders cannot be made"
     }
   ]
 }
