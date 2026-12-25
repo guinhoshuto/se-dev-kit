@@ -5,6 +5,7 @@ import {tmpdir} from "node:os";
 import {basename, dirname, isAbsolute, join, relative} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import test from "node:test";
+import {chromium} from "playwright-core";
 
 import {CLEANUP_TIMEOUT_MS, closeStudioBrowser, closeTimeoutDetail, launchFolders, LAUNCH_TIMEOUT_MS, launchStudioBrowser, removeLaunchFolders, REPRODUCIBLE_RASTER_ARGS} from "../../dist/capture/browser.js";
 import {underLoad} from "./load.mjs";
@@ -417,12 +418,28 @@ function slowFolders(t, which, ms) {
   return slow;
 }
 
+/** Holds Playwright's launch until `count` launches have asked for one, so that all of them await their folders at once. */
+function launchTogether(t, count) {
+  const launch = chromium.launch;
+  let asked = 0;
+  let release;
+  const all = new Promise((resolve) => { release = resolve; });
+  chromium.launch = async (options) => {
+    asked += 1;
+    if (asked === count) release();
+    await all;
+    return launch.call(chromium, options);
+  };
+  t.after(() => { chromium.launch = launch; });
+}
+
 test("a launch that runs out of time while Playwright still makes its folders waits for them and removes both, and leaves those of a launch beside it", {timeout: underLoad(60_000), skip: process.platform === "win32"}, async (t) => {
   const temporary = await playwrightTemporary(t, "launch-slow-folders");
   const [hung, working] = [await flakyBrowser(t, 99), await flakyBrowser(t, 0)];
   const slow = slowFolders(t, "playwright-artifacts-", 1_500);
+  launchTogether(t, 2);
   const [failed, beside] = await temporary.within(() => Promise.allSettled([
-    launchStudioBrowser({browserPath: hung.fake, launchTimeoutMs: 300, launchRetries: 0, cleanupTimeoutMs: 60_000}),
+    launchStudioBrowser({browserPath: hung.fake, launchTimeoutMs: 300, launchRetries: 0, cleanupTimeoutMs: 20_000}),
     launchStudioBrowser({browserPath: working.fake, launchTimeoutMs: 20_000, launchRetries: 0})
   ]));
   assert.equal(slow.made, 2);
