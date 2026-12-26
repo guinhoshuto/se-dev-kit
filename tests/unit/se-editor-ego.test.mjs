@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, chmodSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, chmodSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
-import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt, axisNumber} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {commitWidget} from '../../skills/se-widget-studio/scripts/se-editor-default.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
 function fixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'se-ego-contract-'));
@@ -33,19 +35,158 @@ test('publication pins release identity, exact zip SHA and explicit geometry', (
   assert.throws(() => editorURL('https://streamelements.com/overlay/0123456789abcdef01234567/secret'), /INVALID_EDITOR_URL/);
   assert.ok(folder);
 });
+test('a create takes one layer beside its name or a list, and both become the same list', (t) => {
+  const {folder, spec, git} = fixture(t);
+  const {layers: [name], repo, to, geometry: box, ...common} = spec;
+  const layer = {name, repo, to, geometry: box};
+  assert.deepEqual(request(spec), request({...common, layers: [layer]}));
+  assert.deepEqual(request(spec).layers, [{name, repo: realpathSync(folder), to, geometry: box}]);
+  // Two shapes in one request, or two names with one layer's keys, say nothing about which layer is which.
+  for (const mixed of [{...spec, layers: [layer]}, {...common, dir: 'widgets', layers: [layer]}, {...common, layers: [layer, 'Another']}]) {
+    assert.throws(() => request(mixed), /^Error: CREATE_LAYER_FORMS_MIXED$/);
+  }
+  const list = (...layers) => () => request({...common, layers});
+  assert.throws(() => request({...spec, layers: ['one', 'two']}), /^Error: INVALID_LAYER_NAMES$/);
+  assert.throws(list(layer, layer), /^Error: INVALID_LAYER_NAMES$/);
+  assert.throws(list({...layer, name: ' '}), /^Error: INVALID_LAYER_NAMES$/);
+  assert.throws(list({...layer, date: {}}), /^Error: INVALID_LAYER_REQUEST$/, 'a misspelt key is never dropped in silence');
+  assert.throws(list({...layer, dir: '../widgets'}), /^Error: INVALID_LAYER_REQUEST$/);
+  // A real layer sits past the left edge; a size is at least 1.
+  assert.equal(list({...layer, geometry: {...box, left: -12}})().layers[0].geometry.left, -12);
+  for (const wrong of [{width: 0}, {height: -1}, {left: 0.5}, {top: undefined}]) assert.throws(list({...layer, geometry: {...box, ...wrong}}), /^Error: EXPLICIT_GEOMETRY_REQUIRED$/);
+  // DATA is checked against the fields file of the layer's folder at its commit, in either layout.
+  mkdirSync(join(folder, 'widgets')); writeFileSync(join(folder, 'widgets', 'widget.json'), '{"title": {"type": "text", "value": "Chat"}}');
+  git('add', '.'); git('commit', '-qm', 'widgets'); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const inside = {...layer, to: 'HEAD', dir: 'widgets'};
+  assert.deepEqual(list({...inside, data: {title: 'Hi'}})().layers[0].data, {title: 'Hi'});
+  assert.throws(list({...inside, data: {tilte: 'Hi'}}), /^Error: DATA_THEME_KEY_NOT_IN_FIELDS$/);
+  assert.throws(list({...inside, data: ['Hi']}), /^Error: DATA_THEME_INVALID$/);
+  assert.throws(list({...inside, data: {title: 'x'.repeat(256 * 1024)}}), /^Error: DATA_THEME_INVALID$/);
+  assert.throws(list({...layer, data: {}}), /^Error: DATA_FIELDS_INVALID$/, 'no fields file at the root');
+});
+const DASHBOARD = 'https://streamelements.com/dashboard/overlays';
+const CREATE = 'https://streamelements.com/overlay/new/editor?er=1';
+/** The task's page on an empty account's dashboard and on the creation page, whose address never becomes an overlay's. */
+function creationPage(spec, {phase = () => undefined} = {}) {
+  const state = {visits: [], starts: [], linkClicks: 0, redirect: false, ambiguous: false};
+  const shown = (textContent) => ({textContent, getClientRects: () => [1], getAttribute: () => null, setAttribute: () => {}});
+  const link = {...shown('New overlay'), tagName: 'A', href: CREATE, target: '_blank', rel: 'noopener noreferrer', click: () => { state.linkClicks += 1; }};
+  let location;
+  const start = {...shown('Start'), click: () => state.starts.push([location.href, phase()])};
+  const document = {
+    body: {}, createTreeWalker: () => ({nextNode: () => false}), querySelector: () => start,
+    querySelectorAll: (selector) => {
+      if (selector === '#account') return [shown(spec.destination.text)];
+      if (selector.startsWith('[data-') || selector.includes('href*=') || selector.startsWith('input')) return [];
+      if (location.href !== DASHBOARD) return [start];
+      return selector === 'button' ? [shown('All0')] : state.ambiguous ? [link, link] : [link];
+    }
+  };
+  const page = {
+    goto: async (url) => { state.visits.push([url, phase()]); location = new URL(state.redirect && url === CREATE ? spec.defaultPage : url); },
+    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, location, arg, NodeFilter: {}})
+  };
+  return {state, link, page};
+}
+const quick = {intervalMs: 1, accountMs: 20, listMs: 20, controlMs: 20, addressMs: 20};
+/** A create envelope whose code no browser step of these tests reaches past Start. */
+function createEnvelope(folder, spec) {
+  const code = {tabs: {}, upload: []};
+  for (const tab of ['html', 'css', 'js', 'fields']) {
+    const text = tab === 'fields' ? '{}' : tab;
+    code.upload.push(join(folder, 'upload-' + tab)); writeFileSync(code.upload.at(-1), text);
+    code.tabs[tab] = {file: 'upload-' + tab, new: tabHash(tab, text)};
+  }
+  const envelope = {version: 2, request: request(spec), codes: {'code-1': code}, layers: [{name: 'Custom widget', code: 'code-1'}]};
+  privateJSON(join(folder, 'request.json'), spec); privateJSON(join(folder, 'plan.json'), envelope);
+  return {envelope, config: {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)}};
+}
+test('create navigates the unique noopener link in the task page and fences an uncertain Start', async (t) => {
+  const {folder, spec} = fixture(t);
+  const {config} = createEnvelope(folder, spec);
+  const phase = () => checkpointAt(join(folder, 'checkpoint.json')).phase;
+  const {state, link, page} = creationPage(spec, {phase});
+  const apply = () => runEgo({options: quick, taskSpace: async () => ({page: (label) => label === 'p1' ? page : undefined})}, config);
+  link.href = CREATE.replace('.com/', '.com.invalid/');
+  assert.equal((await apply()).error, 'INVALID_CREATE_LINK');
+  assert.deepEqual(state.visits, [[DASHBOARD, 'planned']]);
+  link.href = CREATE;
+  state.ambiguous = true;
+  assert.equal((await apply()).error, 'INVALID_CREATE_LINK');
+  state.ambiguous = false;
+  state.redirect = true;
+  const changed = await apply();
+  assert.deepEqual([changed.stage, changed.error], ['OPEN_CREATE', 'CREATE_TARGET_CHANGED']);
+  assert.deepEqual(state.starts, []);
+  assert.equal(phase(), 'planned');
+  state.redirect = false;
+  const lost = await apply();
+  assert.deepEqual([lost.stage, lost.error], ['START_CREATE', 'CREATE_ID_UNCERTAIN_RECONCILE']);
+  assert.equal(state.linkClicks, 0);
+  assert.deepEqual(state.visits.slice(-2), [[DASHBOARD, 'planned'], [CREATE, 'planned']]);
+  assert.deepEqual(state.starts, [[CREATE, 'create-intent']], 'the intent is on disk before the one click');
+  assert.equal(phase(), 'create-intent');
+  const count = state.visits.length;
+  assert.equal((await apply()).error, 'CREATE_ID_UNCERTAIN_RECONCILE');
+  assert.equal(state.visits.length, count);
+  assert.equal(state.starts.length, 1);
+});
+test('a create plan has one code plan per widget and binds each layer, and a plan of an earlier version opens nothing', async (t) => {
+  const {folder, spec, git} = fixture(t);
+  const tabs = {html: '<p></p>', css: 'p {}', js: 'onWidgetLoad();', fields: '{"limit": {"type": "number", "value": 5}}'};
+  const files = {'index.html': '<b></b>', 'style.css': 'b {}', 'script.js': 'start();', 'fields.json': '{"title": {"type": "text", "label": "Title", "value": "Hi"}}'};
+  mkdirSync(join(folder, 'widgets', 'bar'), {recursive: true});
+  for (const [file, text] of Object.entries(files)) { writeFileSync(join(folder, file), text); writeFileSync(join(folder, 'widgets', 'bar', file), text + '\n'); }
+  git('add', '.'); git('commit', '-qm', 'widgets'); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const {repo, layers: _name, to: _to, geometry: box, ...common} = spec;
+  const to = git('rev-parse', 'HEAD');
+  const layer = (name, extra) => ({name, repo, to, geometry: box, ...extra});
+  const input = {...common, layers: [layer('Root'), layer('Bar', {dir: 'widgets/bar', data: {title: 'A'}}), layer('Bar 2', {dir: 'widgets/bar'})]};
+  const out = join(folder, 'publication'); mkdirSync(out);
+  privateJSON(join(out, 'request.json'), input);
+  let finished = 0;
+  const {page, state} = creationPage(spec);
+  const runtime = {options: quick, defaultWidget: async ({out: base}) => ({repo: base, commit: commitWidget(tabs, base, 'fixture')}),
+    taskSpace: async () => ({page: () => page, finish: async () => { finished += 1; }})};
+  const result = await runEgo(runtime, {action: 'plan', input: join(out, 'request.json'), folder: out});
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(finished, 1);
+  assert.deepEqual(state.starts, []);
+  const all = ['html', 'css', 'js', 'fields'];
+  assert.deepEqual(result.layers, [
+    {name: 'Root', commit: to, dir: undefined, geometry: box, data: undefined, changedTabs: all},
+    {name: 'Bar', commit: to, dir: 'widgets/bar', geometry: box, data: ['title'], changedTabs: all},
+    {name: 'Bar 2', commit: to, dir: 'widgets/bar', geometry: box, data: undefined, changedTabs: all}]);
+  const envelope = JSON.parse(readFileSync(result.plan, 'utf8'));
+  assert.equal(result.approval, digest(envelope));
+  assert.deepEqual(envelope.layers, [{name: 'Root', code: 'code-1'},
+    {name: 'Bar', code: 'code-2', dataHash: digest({title: 'A'}), fieldsHash: tabHash('fields', files['fields.json'])}, {name: 'Bar 2', code: 'code-2'}]);
+  assert.deepEqual(Object.values(envelope.codes).map((code) => code.tabs.js.old), [tabHash('js', tabs.js), tabHash('js', tabs.js)], 'both start from the default widget');
+  assert.deepEqual(Object.values(envelope.codes).map((code) => code.tabs.js.new), [tabHash('js', 'start();'), tabHash('js', 'start();\n')]);
+
+  const unopened = {taskSpace: () => assert.fail('must not open UI')};
+  const apply = (changed) => {
+    writeFileSync(result.plan, JSON.stringify(changed));
+    return runEgo(unopened, {action: 'apply', input: join(out, 'request.json'), folder: out, approve: digest(changed)});
+  };
+  assert.equal((await apply({...envelope, version: 1})).error, 'CREATE_PLAN_OUTDATED');
+  const moved = structuredClone(envelope); moved.layers[1].dataHash = digest({title: 'B'});
+  assert.equal((await apply(moved)).error, 'DATA_THEME_CHANGED');
+  git('update-ref', '-d', 'refs/remotes/origin/main');
+  assert.equal((await apply(envelope)).error, 'RELEASE_NOT_ON_FETCHED_ORIGIN', 'each layer\'s commit is checked again');
+});
 test('create uncertain allocation and altered authorized plan stop before another UI action', async (t) => {
   const {folder, spec} = fixture(t);
-  const input = join(folder, 'request.json'); privateJSON(input, spec);
-  const envelope = {request: request(spec), code: {}, layers: spec.layers};
-  privateJSON(join(folder, 'plan.json'), envelope);
+  const {config} = createEnvelope(folder, spec);
   privateJSON(join(folder, 'checkpoint.json'), {phase: 'create-intent'});
   const runtime = {taskSpace: async () => ({page: () => ({}), spaceId: 42})};
-  let result = await runEgo(runtime, {action: 'apply', input, folder, approve: digest(envelope)});
+  let result = await runEgo(runtime, config);
   assert.equal(result.error, 'CREATE_ID_UNCERTAIN_RECONCILE');
-  result = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input, folder, approve: 'wrong'});
+  const unopened = {taskSpace: () => assert.fail('must not open UI')};
+  result = await runEgo(unopened, {...config, approve: 'wrong'});
   assert.equal(result.error, 'PLAN_APPROVAL_HASH_MISMATCH');
   writeFileSync(spec.zip, 'changed');
-  result = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input, folder, approve: digest(envelope)});
+  result = await runEgo(unopened, config);
   assert.equal(result.error, 'ZIP_CHANGED');
 });
 test('all upload tabs are hash checked before dispatch; FIELDS normalize formatting', (t) => {
@@ -764,4 +905,9 @@ test('publish: export needs no vault or approval, keeps DATA private and refuses
   assert.doesNotMatch(JSON.stringify(printed), /private/);
   assert.equal(readFileSync(join(out, 'layer-1', 'data.json'), 'utf8'), '{"private":true}');
   assert.equal(run().printed.error, 'NEW_EXPORT_FOLDER_REQUIRED');
+});
+
+test('a size or position reads as shown, with or without its thousands separators, and nothing else reads as a number', () => {
+  assert.deepEqual(['0', '-12', '1000', '1,000', '-1,234,567'].map(axisNumber), [0, -12, 1000, 1000, -1234567]);
+  assert.deepEqual(['', '1,00', '1,0000', ',100', '12.5', '1 000', 'auto', '1,000px'].map(axisNumber), Array(8).fill(null));
 });

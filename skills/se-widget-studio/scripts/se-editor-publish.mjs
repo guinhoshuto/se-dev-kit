@@ -8,7 +8,7 @@ import {planNote, noteBinding, vaultEditPlan} from './se-editor-product-note.mjs
 import {privateJSON, readJSON, digest} from './se-editor-transaction.mjs';
 const ego = fileURLToPath(new URL('./se-editor-ego.mjs', import.meta.url));
 export function prepare({input, vault, scope, draft}) {
-  const note = planNote({vault, scope, product: input.product, repository: input.noteRepository || input.repo, draft});
+  const note = planNote({vault, scope, product: input.product, repository: input.noteRepository || input.repo || input.layers?.[0]?.repo, draft});
   if (note.link && input.editor && note.link !== input.editor.replace(/\/$/, '')) throw new Error('NOTE_EDITOR_DIFFERS_RECONCILE');
   if (note.link && input.mode === 'create') return {ok: true, state: 'reuse-existing-overlay', editor: note.link, note: note.path, next: 'Plan update with the existing editor and its from commit; do not create another overlay.'};
   return {note, request: {...input, noteBinding: noteBinding(note)}};

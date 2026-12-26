@@ -35,8 +35,29 @@ test("the reference creates a product overlay from the default code with the upd
     assert.ok(create.includes(step), `the create section never says ${step}`);
   }
   assert.match(create, /\bSave\b[^.]*\bonce\b|\bone Save\b/);
-  const link = "(references/se-editor-update.md#create-a-product-overlay)";
+  const link = "[Create a product overlay](references/se-editor-update.md#create-a-product-overlay)";
   assert.ok(readFileSync(resolve(skill, "SKILL.md"), "utf8").includes(link), `SKILL.md never links ${link}`);
+});
+
+test("the Ego reference names every code a create can stop with, and shows its request and how it resumes", () => {
+  const ego = readFileSync(resolve(skill, "references/se-editor-ego.md"), "utf8");
+  const source = readFileSync(resolve(skill, "scripts/se-editor-ego.mjs"), "utf8");
+  const create = source.slice(source.indexOf("const LAYER_KEYS"), source.indexOf("const exportFiles"));
+  const codes = new Set([...create.matchAll(/(?:new Error\(|error: )'([A-Z_]+)'/g)].map(([, code]) => code));
+  assert.ok(codes.size > 15, `only ${codes.size} codes found in the create code`);
+  const failures = ego.slice(ego.indexOf("## Failures and resumption"));
+  assert.deepEqual([...codes].filter((code) => code !== "INVALID_REQUEST" && !failures.includes(`\`${code}\``)), []);
+  const section = ego.slice(ego.indexOf("## Create\n"), ego.indexOf("## Field\n"));
+  const example = JSON.parse(/```json\n([\s\S]*?)```/.exec(section)[1]);
+  assert.deepEqual([example.mode, example.layers.map((layer) => Object.keys(layer).sort().join())],
+    ["create", ["data,geometry,name,repo,to", "data,dir,geometry,name,repo,to"]]);
+  assert.match(section, /To resume, run the same `apply`; it never allocates a second overlay/);
+  assert.match(section, /`create` never touches an overlay that already has layers: \[Add a layer to an overlay\]/);
+});
+
+test("before a worker does editor work, SKILL.md has the session check that the browser answers", () => {
+  // On 2026-12-23 an agent opened with the browser closed spent 80,789 tokens and 30 minutes and did nothing.
+  assert.match(readFileSync(resolve(skill, "SKILL.md"), "utf8"), /Before you start a subagent or worker for editor work, check in this session that the browser answers/);
 });
 
 test("after New overlay the create steps read the tab context again and keep the tab group's tab open", () => {

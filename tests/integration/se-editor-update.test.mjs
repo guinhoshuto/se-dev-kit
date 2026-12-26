@@ -1121,47 +1121,24 @@ test('label fallback measures one exact visible leaf and refuses absent, ambiguo
   assert.equal((await session.call("seEditor.labels(['Absent'])")).labels[0].status, 'not found');
 });
 
-import {runEgo, request as publicationRequest} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
 import {privateJSON} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
-test('create resumes the checkpointed ID and verifies name, geometry and persisted code without reallocating', {timeout: chromeTimeout(60_000)}, async (t) => {
-  const session = await fixture(t, [widget('Custom widget')]);
+
+// The editor saves an overlay's name by itself and says so (2026-12-26): a "Saved!" already on screen at the click, gone
+// 1 s later, is not this Save's, which the page keeps only 2.5 s after the click.
+test('Ego transaction takes no "Saved!" that was on screen before its Save click for that Save', {timeout: chromeTimeout(120_000)}, async (t) => {
+  const session = await fixture(t, [widget('minimal')], {options: {savedAfterMs: 2500}});
   if (!session) return;
-  const folder = join(root, 'create-resume'); await mkdir(folder);
-  const repo = join(root, 'widget');
-  execFileSync('git', ['-C', repo, 'update-ref', 'refs/remotes/origin/main', plan.to]);
-  const zip = join(folder, 'delivery.zip'); await writeFile(zip, 'fixture delivery');
-  const spec = publicationRequest({mode: 'create', noteBinding: {product: 'Fixture', proposalHash: 'a'.repeat(64)}, product: 'Fixture', name: '[WIDGET] Fixture', repo, to: plan.to,
-    zip, defaultPage: EDITOR, layers: ['Custom widget'], geometry: {width: 720, height: 600, left: 0, top: 10},
-    destination: {selector: '#account', text: 'Fixture account'}});
-  // Only configured-ID resumption is exercised: actual allocation/menu selectors need authenticated UI validation.
-  await session.page.addInitScript((spec) => document.addEventListener('DOMContentLoaded', () => {
-    const name = document.createElement('input'); name.setAttribute('aria-label', 'Overlay name'); name.value = spec.name;
-    document.body.append(name);
-    const button = document.createElement('button'); button.textContent = 'Position, size and style'; document.body.append(button);
-    for (const key of Object.keys(spec.geometry)) {
-      const label = document.createElement('label'); label.textContent = key[0].toUpperCase() + key.slice(1); label.htmlFor = 'geo-' + key;
-      const input = document.createElement('input'); input.id = label.htmlFor; input.value = spec.geometry[key];
-      document.body.append(label, input);
-    }
-  }), spec);
+  const page = adapter(session.page);
   const code = {...plan, labels: ['Speed']};
-  const envelope = {request: spec, code, layers: spec.layers};
-  const input = join(folder, 'request.json'); privateJSON(input, spec);
-  privateJSON(join(folder, 'plan.json'), envelope);
-  privateJSON(join(folder, 'checkpoint.json'), {phase: 'configured', editor: EDITOR});
-  let finishes = 0;
-  const runtime = {taskSpace: async () => ({page: () => adapter(session.page), finish: async () => { finishes += 1; }})};
-  const result = await runEgo(runtime, {action: 'apply', input, folder, approve: digest(envelope)});
-  assert.equal(result.ok, true, JSON.stringify(result)); assert.equal(result.state, 'saved-and-reopened');
-  assert.equal(result.editor, EDITOR); assert.equal(finishes, 1);
-  assert.ok(Object.values(result.hashes['Custom widget']).every((tab) => tab.startsWith('NEW ')));
-  const receipt = JSON.parse(readFileSync(result.receipt, 'utf8'));
-  assert.deepEqual(receipt.verified, {name: true, geometry: true, tabs: true});
-  assert.equal(receipt.noteProposalHash, spec.noteBinding.proposalHash);
-  const verified = await runEgo(runtime, {action: 'verify', input, folder, approve: digest(envelope)});
-  assert.equal(verified.state, 'verified-without-save'); assert.equal(verified.editor, EDITOR);
-  assert.equal((await session.state()).saves, 0, 'read-only receipt recovery does not click Save');
-  assert.equal(finishes, 2);
+  const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(page, code, ['minimal'])};
+  await session.page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', '<div id="earlier">Saved!</div>');
+    document.querySelector('#save').addEventListener('click', () => setTimeout(() => document.querySelector('#earlier').remove(), 1000));
+  });
+  const result = await applyTransaction(page, envelope, {phase: 'planned'}, () => {}, {confirmMs: 10_000});
+  assert.equal(result.state, 'saved-and-reopened');
+  assert.equal((await session.state()).saveClicks, 1);
 });
 
 // The editor renders its layer list and toolbar a while after the page loads (2026-12-05: a lookup 270 ms after the

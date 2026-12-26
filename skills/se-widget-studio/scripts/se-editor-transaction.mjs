@@ -135,14 +135,15 @@ export async function observe(page, plan, names, options) {
 /**
  * Clicks the one visible Save control, watching from that moment for the overlay's PUT: a Resource Timing observer keeps
  * the status of each response under `/kappa/v2/overlays/` (an observer still gets entries once the page's Resource
- * Timing buffer is full). Only statuses are kept, never a URL.
+ * Timing buffer is full). Only statuses are kept, never a URL. A "Saved!" already on screen (an overlay's name saves by
+ * itself on Enter and shows one) belongs to an earlier save: `stale` says so to saveConfirmed().
  */
 export async function saveButton(page) {
   return page.evaluate(() => {
     const found = [...document.querySelectorAll('button')].filter((el) => el.getClientRects().length
       && (el.textContent.trim() === 'Save' || el.getAttribute('aria-label') === 'Save'));
     if (found.length !== 1 || found[0].disabled) return {ok: false};
-    const watch = {statuses: []};
+    const watch = {statuses: [], stale: /saved!/i.test(document.body.innerText)};
     try {
       new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) if (entry.name.includes('/kappa/v2/overlays/')) watch.statuses.push(entry.responseStatus);
@@ -157,7 +158,8 @@ export async function saveButton(page) {
  * Waits after the Save click, polled from Node and bounded, until the editor confirms the save: the overlay's PUT
  * answered 200, or "Saved!" shows. On 2026-12-05 a navigation right after the click aborted the save before it reached
  * the server (#72), so nothing navigates or rereads before one of them. With neither, it stops and leaves the page as it
- * is: a navigation could still abort a save on its way, and Save is never clicked again.
+ * is: a navigation could still abort a save on its way, and Save is never clicked again. A "Saved!" that was on screen at
+ * the click counts only after it was seen gone.
  */
 export async function saveConfirmed(page, {confirmMs = 30_000, intervalMs = 200} = {}) {
   const end = Date.now() + confirmMs;
@@ -168,6 +170,11 @@ export async function saveConfirmed(page, {confirmMs = 30_000, intervalMs = 200}
       let saved = false;
       while (!saved && walker.nextNode()) {
         saved = walker.currentNode.data.trim() === 'Saved!' && walker.currentNode.parentElement.getClientRects().length > 0;
+      }
+      const watch = window.__seEditorSave;
+      if (watch?.stale) {
+        watch.stale = saved;
+        saved = false;
       }
       return {put, saved};
     }).catch(() => null); // A page busy for a moment is asked again.
@@ -200,7 +207,20 @@ export async function reconcile(page, envelope, checkpoint, persist, options) {
   if (!matched) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
   return {ok: true, state: 'already-applied', hashes: observed.scans, matched};
 }
-/** Persist save intent BEFORE dispatch. Re-entry can only verify, never issue another Save. */
+/** The one Save: its intent persisted BEFORE the click, the editor's confirmation, then the editor reopened. */
+export async function saveOnce(page, editor, checkpoint, persist, options) {
+  checkpoint.phase = 'save-intent';
+  persist(checkpoint);
+  let receipt;
+  try { receipt = await saveButton(page); } catch { /* A lost receipt still waits for the editor's confirmation. */ }
+  if (receipt && !receipt.ok) throw new Error('SAVE_BUTTON_MISSING_OR_AMBIGUOUS');
+  const confirmation = await saveConfirmed(page, options);
+  // Ordinary navigation; never accept an unsaved-changes dialog or force a reload.
+  await page.goto(editor);
+  await target(page, editor);
+  return confirmation;
+}
+/** Re-entry past a save intent can only verify, never issue another Save. */
 export async function applyTransaction(page, envelope, checkpoint, persist, options) {
   validateUploads(envelope.code);
   await target(page, envelope.editor);
@@ -221,15 +241,7 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
   if (!confirmed(scans, envelope.code, envelope.layers)) throw new Error('PRE_SAVE_HASH_MISMATCH');
   const measured = await labels(page, envelope.layers);
   await target(page, envelope.editor);
-  checkpoint.phase = 'save-intent';
-  persist(checkpoint);
-  let receipt;
-  try { receipt = await saveButton(page); } catch { /* A lost receipt still waits for the editor's confirmation. */ }
-  if (receipt && !receipt.ok) throw new Error('SAVE_BUTTON_MISSING_OR_AMBIGUOUS');
-  const confirmation = await saveConfirmed(page, options);
-  // Ordinary navigation; never accept an unsaved-changes dialog or force a reload.
-  await page.goto(envelope.editor);
-  await target(page, envelope.editor);
+  const confirmation = await saveOnce(page, envelope.editor, checkpoint, persist, options);
   const after = await observe(page, envelope.code, envelope.layers, options);
   const matched = confirmed(after.scans, envelope.code, envelope.layers);
   if (!matched) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
@@ -466,6 +478,222 @@ export async function verifyData(page, envelope, checkpoint, persist, source, op
   settleData(checkpoint, persist, state);
   return {ok: true, state: 'verified-without-save', layer: data.layer, layers: layerReport(state, data, checkpoint)};
 }
+/**
+ * Polls a page function from Node (page timers stall in a background tab) until `accept` takes its value; past the
+ * deadline it throws `error`. A page busy for a moment, or between two documents, is asked again.
+ */
+export async function until(page, probe, argument, {ms, error, intervalMs = 200, accept = Boolean}) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = await page.evaluate(probe, argument).catch(() => null);
+    if (accept(value)) return value;
+    if (Date.now() >= end) throw new Error(error);
+    await sleep(intervalMs);
+  }
+}
+const UI_CONTROL = 'UI_CONTROL_MISSING_OR_AMBIGUOUS';
+/** A page action (click, fill, press) whose failure is this named stop, never Ego's own message. */
+export async function acting(action, error = UI_CONTROL) {
+  try { return await action; } catch { throw new Error(error); }
+}
+// The one shown, enabled element of `selector` whose text, aria-label, or `title` element's text is exactly `text`. It is
+// marked with an attribute, so that Ego's own pointer and keyboard, which take a selector, reach that element.
+const MARK = 'data-se-editor-target';
+let marks = 0;
+const markOne = ({selector, title, text, mark, id}) => {
+  const found = [...document.querySelectorAll(selector)].filter((el) => el.getClientRects().length && (text === undefined
+    || (title ? el.querySelector(title)?.textContent.trim() === text : el.textContent.trim() === text || el.getAttribute('aria-label') === text)));
+  if (found.length !== 1 || found[0].disabled) return false;
+  for (const old of document.querySelectorAll(`[${mark}]`)) old.removeAttribute(mark);
+  found[0].setAttribute(mark, id);
+  return true;
+};
+/** Waits for the first of these controls that the page shows exactly once: {index, selector}. Missing or ambiguous stops. */
+export async function control(page, choices, {controlMs = 5_000, intervalMs = 200} = {}) {
+  const end = Date.now() + controlMs;
+  for (;;) {
+    for (const [index, choice] of choices.entries()) {
+      const id = String(marks += 1);
+      if (await page.evaluate(markOne, {...choice, mark: MARK, id}).catch(() => false)) return {index, selector: `[${MARK}="${id}"]`};
+    }
+    if (Date.now() >= end) throw new Error(UI_CONTROL);
+    await sleep(intervalMs);
+  }
+}
+const sameNames = (rows, names) => JSON.stringify(rows.map((row) => row.name)) === JSON.stringify(names);
+const selectedOnly = (rows, index) => rows.every((row, at) => row.selected === (at === index));
+/**
+ * The layer list, top to bottom, as {name, selected}, once `accept` takes it; `error` past the deadline. A closed Layers
+ * section, whose list leaves the page, is opened once by its header and never read as an empty list.
+ */
+export async function listed(page, accept, error, {layersMs = 10_000, intervalMs = 200} = {}) {
+  const end = Date.now() + layersMs;
+  let opened = false;
+  for (;;) {
+    const probe = await call(page, 'seEditor.ready', []).catch(() => null);
+    if (probe?.closed && !probe.hidden && !opened) opened = (await call(page, 'seEditor.showLayers').catch(() => null))?.clicked === true;
+    const rows = probe && !probe.closed ? await page.evaluate(() => globalThis.seEditor.core.layerRows()
+      .map((row) => ({name: row.name, selected: row.marked()}))).catch(() => null) : null;
+    if (rows && accept(rows)) return rows;
+    if (Date.now() >= end) throw new Error(probe?.hidden ? 'EDITOR_NOT_READY' : error);
+    await sleep(intervalMs);
+  }
+}
+const ROW_NAME = 'li[data-editor-action="Select widget"] > span';
+/**
+ * Adds one Custom widget to an overlay whose layers are `before` (top to bottom) and names it. The menu opens only on a
+ * real pointer click, and its item is clicked ONCE: a lost answer waits for the new row, never clicks again. The new
+ * layer lands on top of the list, selected.
+ */
+export async function addLayer(page, name, before, options = {}) {
+  await listed(page, (rows) => sameNames(rows, before), 'LAYER_LIST_CHANGED', options);
+  // The toolbar's button: the empty overlay's own reads "Add Widget".
+  await acting(page.click((await control(page, [{selector: 'button', text: 'Add widget'}], options)).selector));
+  const item = {selector: '[role="menuitem"]', title: 'span.font-bold', text: 'Custom widget'};
+  const menu = await control(page, [{selector: 'input[aria-label="Search widgets"]'}, item,
+    {selector: 'button, [role="menuitem"], [role="tab"]', text: 'Static / Custom'}], options);
+  if (menu.index === 0) await acting(page.fill(menu.selector, 'Custom widget'));
+  if (menu.index === 2) await acting(page.click(menu.selector));
+  await sleep(options.intervalMs ?? 200); // The menu filters its items a moment after the search text or the category.
+  const {selector} = await control(page, [item], options);
+  try { await page.click(selector); } catch { /* A lost answer still waits for the new row. */ }
+  const rows = await listed(page, (now) => now.length === before.length + 1 && sameNames(now.slice(1), before) && selectedOnly(now, 0), 'LAYER_NOT_ADDED', options);
+  if (rows[0].name === name) return;
+  await acting(page.dblclick((await control(page, [{selector: ROW_NAME.replace(' >', '[data-selected] >')}], options)).selector));
+  const input = await control(page, [{selector: 'input[aria-label="Layer name"]'}], options);
+  await acting(page.fill(input.selector, name));
+  await acting(page.press(input.selector, 'Enter'));
+  await listed(page, (now) => sameNames(now, [name, ...before]), 'LAYER_RENAME_UNCONFIRMED', options);
+}
+/** Selects a layer by its row's name, with no click on one already selected (a second click on a name renames it). */
+export async function selectLayer(page, name, options = {}) {
+  const chosen = (rows) => {
+    const at = rows.findIndex((row) => row.name === name);
+    return at >= 0 && selectedOnly(rows, at);
+  };
+  const rows = await listed(page, (now) => now.filter((row) => row.name === name).length === 1, 'LAYER_MISSING_OR_AMBIGUOUS', options);
+  if (chosen(rows)) return;
+  await acting(page.click((await control(page, [{selector: ROW_NAME, text: name}], options)).selector));
+  await listed(page, chosen, 'LAYER_MISSING_OR_AMBIGUOUS', options);
+}
+export const AXES = ['width', 'height', 'left', 'top'];
+const AXIS = 'data-se-editor-axis';
+/** A size or position as the panel shows it, `1000` or `1,000`; null for anything else (`1,00`). */
+export const axisNumber = (text) => (/^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text) ? Number(text.replaceAll(',', '')) : null);
+// The four inputs of the selected layer's "Position, size and style" section, marked by axis, as the texts they show;
+// null while the section is closed (`open` clicks its header) or any axis has no single shown, editable text input in it.
+// Three builds name an input differently: by its aria-label, by a <label for>, by a visible letter next to it.
+const readAxes = ({open, axis}) => {
+  const title = 'Position, size and style';
+  const shown = (el) => el.getClientRects().length > 0;
+  const headers = [...document.querySelectorAll(`[data-editor-action="${title} toggle expand state"], button[aria-expanded]`)]
+    .filter((el) => shown(el) && el.textContent.trim() === title);
+  if (headers.length !== 1) return null;
+  if (headers[0].getAttribute('aria-expanded') !== 'true') {
+    if (open) headers[0].click();
+    return null;
+  }
+  const panel = document.getElementById(headers[0].getAttribute('aria-controls'));
+  if (!panel) return null;
+  const editable = (root) => [...root.querySelectorAll('input')].filter((el) => shown(el) && el.type === 'text' && !el.readOnly && !el.disabled);
+  const leaves = [...panel.querySelectorAll('span, div, label')].filter((el) => !el.children.length && shown(el));
+  const inputs = [['Width', 'W'], ['Height', 'H'], ['Left', 'X'], ['Top', 'Y']].map(([label, letter]) => {
+    const all = editable(panel);
+    const named = all.filter((el) => el.getAttribute('aria-label') === label);
+    if (named.length) return named;
+    const labels = [...panel.querySelectorAll('label[for]')].filter((el) => shown(el) && el.textContent.trim() === label);
+    if (labels.length) return labels.flatMap((el) => all.filter((input) => input.id === el.htmlFor));
+    return leaves.filter((el) => el.textContent.trim() === letter).flatMap((el) => {
+      let near = el.parentElement;
+      while (near !== panel && !near.querySelector('input')) near = near.parentElement;
+      return editable(near);
+    });
+  });
+  if (inputs.some((found) => found.length !== 1) || new Set(inputs.flat()).size !== 4) return null;
+  return Object.fromEntries(inputs.map(([input], index) => {
+    const key = ['width', 'height', 'left', 'top'][index];
+    input.setAttribute(axis, key);
+    return [key, input.value];
+  }));
+};
+/**
+ * The selected layer's width, height, left and top: written when `write`, one axis at a time with the keyboard's Tab to
+ * commit it, and always read back equal to `spec` in the open section. The editor may draw the panel again a moment after
+ * the layer is selected, which drops the marked input or what was typed in it: that axis is marked and written again, up
+ * to `attempts` times. Writing the same number twice is harmless, and nothing is saved yet.
+ */
+export async function geometry(page, spec, write, {geometryMs = 5_000, intervalMs = 200, attempts = 3} = {}) {
+  const error = 'GEOMETRY_UNCONFIRMED';
+  const read = (accept) => until(page, readAxes, {axis: AXIS}, {ms: geometryMs, intervalMs, error,
+    accept: (axes) => axes !== null && AXES.every((key) => axisNumber(axes[key]) !== null) && accept(axes)});
+  await page.evaluate(readAxes, {axis: AXIS, open: true}).catch(() => null);
+  if (write) {
+    for (const key of AXES) {
+      const input = `[${AXIS}="${key}"]`;
+      const written = (axes) => axisNumber(axes[key]) === spec[key];
+      for (let left = attempts; !written(await read(Boolean)); left -= 1) {
+        if (!left) throw new Error(error);
+        try {
+          await page.fill(input, String(spec[key]));
+          await page.press(input, 'Tab');
+          await read(written);
+        } catch { /* The next pass marks the inputs shown now. */ }
+      }
+    }
+  }
+  await read((axes) => AXES.every((key) => axisNumber(axes[key]) === spec[key]));
+}
+async function opened(page, name, options) {
+  if (!(await openLayer(page, name, options)).custom) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');
+}
+/** Writes a layer's four code tabs from its own plan, then its DATA when it has one; Done fills every other field's default. */
+export async function writeLayer(page, {name, code, data}, options) {
+  validateUploads(code);
+  requireOK(await call(page, 'seEditor.use', code), 'PLAN_REFUSED');
+  requireOK(await call(page, 'seEditor.attach'), 'UPLOAD_REFUSED');
+  await acting(page.setInputFiles('#se-editor-update-files', code.upload), 'UPLOAD_REFUSED');
+  requireOK(await call(page, 'seEditor.files'), 'UPLOAD_HASH_MISMATCH');
+  await opened(page, name, options);
+  requireOK(await call(page, 'seEditor.apply'), 'WRITE_REFUSED');
+  requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+  if (!data) return;
+  await opened(page, name, options);
+  requireOK(await call(page, 'seEditor.writeData', data.themeText), 'DATA_WRITE_REFUSED');
+  requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+}
+/**
+ * Reads an overlay's layers back: the list is exactly `layers` (given from the bottom to the top), and each one holds its
+ * code, DATA when it has one, and geometry. A difference throws `stop`, with the layer and the part in `keys`. `measure`
+ * also measures the labels, with a closed group opened and closed again; `before`, those of that measure, only reads.
+ */
+export async function readLayers(page, layers, {stop, measure = false, before, ...options}) {
+  const differs = (name, part) => { throw Object.assign(new Error(stop), {keys: [`${name}: ${part}`]}); };
+  await listed(page, (rows) => sameNames(rows, layers.map((layer) => layer.name).reverse()), stop, options);
+  const hashes = {};
+  const measured = {};
+  for (const {name, code, data, geometry: box} of layers) {
+    requireOK(await call(page, 'seEditor.use', code), 'PLAN_REFUSED');
+    const matched = confirmed(await scanLayers(page, [name]), code, [name]);
+    if (!matched) differs(name, 'code');
+    hashes[name] = matched[name];
+    if (measure || before) Object.assign(measured, await labels(page, [name], before ? {toggle: false, before} : {}));
+    if (data) {
+      await opened(page, name, options);
+      const read = requireOK(await call(page, 'seEditor.readData', themeSpec(data)), 'DATA_UNREADABLE');
+      requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+      if (read.fieldsHash !== data.fieldsHash || !holdsTheme(read)) differs(name, 'data');
+    }
+    await selectLayer(page, name, options);
+    await geometry(page, box, false, options);
+  }
+  return {hashes, labels: measured};
+}
+/** What a create's receipt says of each layer, all of it from the approved plan: the read-back proved the page equal to it. */
+export const receiptLayers = (envelope) => envelope.request.layers.map(({name, to, dir, geometry: box}, index) => {
+  const {code, dataHash} = envelope.layers[index];
+  return {name, to, ...(dir ? {dir} : {}), geometry: box,
+    hashes: Object.fromEntries(TABS.map((tab) => [tab, envelope.codes[code].tabs[tab].new])), ...(dataHash ? {dataHash} : {})};
+});
 export const readJSON = (path) => JSON.parse(readFileSync(path, 'utf8'));
 export function privateJSON(path, value, exclusive = false) {
   writeFileSync(path, JSON.stringify(value, null, 2) + '\n', {mode: 0o600, flag: exclusive ? 'wx' : 'w'});

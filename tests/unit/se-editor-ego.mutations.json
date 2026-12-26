@@ -254,7 +254,7 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
-      "from": "if (Object.keys(parsed).some((key) => !Object.hasOwn(fields, key))) throw new Error('DATA_THEME_KEY_NOT_IN_FIELDS');",
+      "from": "if (Object.keys(theme).some((key) => !Object.hasOwn(fields, key))) throw new Error('DATA_THEME_KEY_NOT_IN_FIELDS');",
       "to": "",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^data mode: the request"
@@ -447,6 +447,97 @@
       "to": "false",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^publish: an update plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "!named && (Object.keys(beside).length || layers.some((layer) => typeof layer === 'string'))",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create takes one layer beside"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "Object.keys(value).some((key) => !LAYER_KEYS.includes(key))",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create takes one layer beside"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "(['width', 'height'].includes(key) && value.geometry[key] < 1)",
+      "to": "value.geometry[key] < 0",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create takes one layer beside"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "  release(repo, layer.to);\n  layerData(layer);\n",
+      "to": "  release(repo, layer.to);\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create takes one layer beside"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "Buffer.byteLength(themeText) > THEME_BYTES",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create takes one layer beside"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "envelope?.request.mode === 'create' && envelope.version !== 2",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create plan has one code plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "for (const {repo, to} of spec.mode === 'create' ? spec.layers : [spec])",
+      "to": "for (const {repo, to} of spec.mode === 'create' ? [] : [spec])",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create plan has one code plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "digest(data.theme) !== approved.dataHash",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create plan has one code plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "from[dir] ??= commitUnder(base.repo, dir);",
+      "to": "from[dir] ??= base.commit;",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create plan has one code plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (!keys.has(widget)) {",
+      "to": "{",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a create plan has one code plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "  checkpoint.phase = 'create-intent';\n  persist(checkpoint);\n",
+      "to": "  checkpoint.phase = 'create-intent';\n",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^create navigates"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (href !== CREATE_LINK) throw new Error('INVALID_CREATE_LINK');",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^create navigates"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "\\d{1,3}(?:,\\d{3})+",
+      "to": "[\\d,]+",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^a size or position reads"
     }
   ]
 }

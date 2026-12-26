@@ -1,6 +1,6 @@
 # Ego publication
 
-Publish through the real StreamElements UI with Ego, never an unofficial mutation API. Read the installed `ego-browser skill` and check the machine before the first browser operation. Use Node 24. Inputs, uploads, plan, checkpoint, `result.json` and evidence belong in the task's `.cache/` directory; keep them private and out of git. Nothing reads authentication inputs or OBS links. Update and create never read DATA. In [Data](#data) mode only key names, key counts and hashes leave the page. [Export](#export) transfers raw tabs directly to private local files. Page-script source, widget source and a theme's text travel from local files to the page without entering agent context.
+Publish through the real StreamElements UI with Ego, never an unofficial mutation API. Read the installed `ego-browser skill` and check the machine before the first browser operation. Use Node 24. Inputs, uploads, plan, checkpoint, `result.json` and evidence belong in the task's `.cache/` directory; keep them private and out of git. Nothing reads authentication inputs or OBS links. Update never reads DATA. In [Create](#create) and [Data](#data) only DATA key names, key counts and hashes leave the page. [Export](#export) transfers raw tabs directly to private local files. Page-script source, widget source and a theme's text travel from local files to the page without entering agent context.
 
 ## Private test
 
@@ -99,7 +99,7 @@ If no note exists, invoke `/produto` and read the vault AGENTS, product template
 
 Plan includes `noteProposal` in its compact result and binds its hash to the overlay plan. In the existing single approval box show either “existing note → fill only se_link after verified publication” or the full proposed new note, along with the overlay identity, commit, geometry, zip and one Save. This approval authorizes both that overlay and that note proposal; do not request another round merely because the ID was unknown at plan time. The actual editor URL replaces only the reserved se_link after verification, never an OBS/import link. Do not pre-create the note during plan or development.
 
-Apply first uses the independent Ego process. Only after normal navigation and rereading saved name, geometry and all four hashes does it emit `receipt.json`, with plan digest, note-proposal hash, editor ID/URL, commit, zip SHA, geometry and four matched hashes. No note text or vault access goes into the browser; its request carries only the proposal binding. The local coordinator validates receipt + checkpoint + approved plan and delegates an exclusive new note or exact frontmatter edit to the existing `vault_edit.py`. `--writer` is the absolute path of that authorized writer; `--vault` is used only in plan and pinned locally. Omitting `--writer` deliberately leaves `overlay-verified-note-pending` and a private writer plan for admin integration.
+Apply first uses the independent Ego process. Only after normal navigation and rereading the saved name, layer order, geometry, all four hashes of each layer and the requested DATA does it emit `receipt.json`, with plan digest, note-proposal hash, editor ID/URL, zip SHA and, per layer, its commit, folder, geometry, four matched hashes and DATA hash. No note text or vault access goes into the browser; its request carries only the proposal binding. The local coordinator validates receipt + checkpoint + approved plan and delegates an exclusive new note or exact frontmatter edit to the existing `vault_edit.py`. `--writer` is the absolute path of that authorized writer; `--vault` is used only in plan and pinned locally. Omitting `--writer` deliberately leaves `overlay-verified-note-pending` and a private writer plan for admin integration.
 
 For an existing note, it rereads the exact se_link and preserves every unrelated change. Same link is no-op; a different link is never overwritten. The writer receives a freshly read SHA and one literal frontmatter edit, uses its own `hash` snapshot and refuses a race after that read. On resumption, unchanged literal edits keep the original refused plan and use the writer's `--refazer` audit rather than silently replacing its SHA. A new note uses `novo: true`; if another session created it first, reread its field and preserve its content. Ambiguity or disappearance stops.
 
@@ -109,13 +109,47 @@ If the overlay saved but note writing failed, keep the receipt/checkpoint and us
 node <skill>/scripts/se-editor-publish.mjs resume-note --out <task>/publication --approve <original approval> --writer <vault-writer>
 ```
 
-This always calls Ego's read-only `verify` on the checkpointed ID, confirms name/geometry/four hashes again and refreshes the receipt before attempting the writer. It does not create, add a widget or click Save. Never rerun create or make a new plan to fix a writer failure. Writer errors stay compact and do not print a note's content. Fixture-only tests can pass `--snapshots <fixture-folder>` to keep the real writer's audit outside the real vault. No development test writes a real product note.
+This always calls Ego's read-only `verify` on the checkpointed ID, confirms the name, the layer order and each layer's geometry, four hashes and DATA again and refreshes the receipt before attempting the writer. It does not create, add a widget or click Save. Never rerun create or make a new plan to fix a writer failure. Writer errors stay compact and do not print a note's content. Fixture-only tests can pass `--snapshots <fixture-folder>` to keep the real writer's audit outside the real vault. No development test writes a real product note.
 
 ## Create
 
-Use `mode: "create"` with `product`, `repo`, `to`, delivery `zip` (absolute path), canonical `name: "[WIDGET] <product>"`, `layers: ["Custom widget"]`, `defaultPage` (an editor URL for the public default-bundle reader), and explicit integer `geometry: {width, height, left, top}`. Take geometry from the existing delivery instructions; ask when absent. Supply `destination: {selector, text}` identifying the visible account/workspace indicator on the dashboard. It must match exactly once in both calls; if the UI cannot confirm it, stop. Use the same two publication commands above; the local wrapper supplies the mandatory product-note binding to the lower-level Ego request. Customer `dir` is supported by update; create currently requires the standard root layout matching the default widget.
+Creates one overlay with one Custom widget layer or several. Write `request.json` with the layers from the bottom one to the top one:
 
-Plan extracts and commits the versioned default Custom widget through `se-editor-default.mjs`, then uses `se-editor-plan.mjs`. The zip's SHA-256 is fixed in the private plan. Apply refuses an existing exact canonical name, clicks New overlay and Start, and writes the new editor ID to `checkpoint.json` before configuring it. Configuration uses exact unique visible controls; UI drift stops instead of guessing. It adds the default widget, sets and checks name/geometry, updates code using the same transaction, then verifies name, geometry and all four tabs after reopening. Do not confuse a matching filename or SHA with proof that a zip contains that commit: verify the release zip through the existing delivery workflow before authorization.
+```json
+{
+  "mode": "create",
+  "product": "<canonical product title>",
+  "name": "[WIDGET] <product>",
+  "zip": "/absolute/path/to/delivery.zip",
+  "defaultPage": "https://streamelements.com/overlay/<24 hex ID>/editor",
+  "destination": {"selector": "<CSS selector>", "text": "<visible account name>"},
+  "layers": [
+    {"name": "Chat", "repo": "/absolute/path/to/chat", "to": "<release commit>", "data": {}, "geometry": {"width": 428, "height": 774, "left": 1474, "top": 288}},
+    {"name": "Alerts", "repo": "/absolute/path/to/pack", "to": "<release commit>", "dir": "widgets/alerts", "data": {"barEvent": "cheer"}, "geometry": {"width": 552, "height": 208, "left": -8, "top": 872}}
+  ]
+}
+```
+
+- Each layer has its own unique `name`, `repo`, `to` (a commit already on a fetched `origin/` branch) and explicit integer `geometry`; `left` and `top` may be negative. Take the geometry from the existing delivery instructions; ask when absent.
+- `dir` (optional) is the widget's folder relative to the repo root. It must have the default widget's four file names (`index.html`, `style.css`, `script.js`, `fields.json`), as the root must without `dir`.
+- `data` (optional) holds the fields whose value is not their default: a JSON object whose every key is a FIELDS key at the commit, at most 256 KB. Every other field goes to its default, and the default widget's own keys go away; `{}` asks only for that. Without `data`, the layer's DATA is left as the editor made it and is not checked.
+- `destination` identifies the visible account indicator on the dashboard. It must match exactly once in both calls.
+- `defaultPage` is an editor URL for the public default-bundle reader. The note's repository is `noteRepository`, or else the first layer's `repo`.
+- One layer may also be written as `"layers": ["<name>"]` with `repo`, `to`, `geometry` (and `dir`, `data`) beside it. The two forms never mix.
+
+Use the same two publication commands above; the local wrapper supplies the mandatory product-note binding to the lower-level Ego request. Plan extracts the versioned default Custom widget once through `se-editor-default.mjs`, makes one code plan per distinct widget and checks the dashboard. It answers `{approval, name, layers: [{name, commit, dir, geometry, data, changedTabs}], zipHash, destination, saveCount: 1}`, where `data` lists key names only. Show the name, every layer from the bottom to the top with its commit, folder, geometry and changed values, the destination and the one Save in the approval box. Do not confuse a matching filename or SHA with proof that a zip contains that commit: verify the release zip through the existing delivery workflow before authorization.
+
+Apply checks each layer's commit, the zip, the uploads and the DATA against the plan, then:
+
+1. On the dashboard, in plan and in apply, it waits for the account, then until the page lists as many overlays as its "All" button counts, and stops when a card already has the name. Nothing was created yet.
+2. It opens the creation link in the task's own page, writes `create-intent` to `checkpoint.json`, clicks Start once, and records the editor ID once the address holds it.
+3. It names the overlay (the editor saves the name by itself), then adds the layers one at a time, bottom first: the new Custom widget must land on top of the list and selected; then its name, geometry, four tabs and `data`.
+4. Before Save it reads everything back: the overlay's name, the layer list, and each layer's four hashes, `data`, geometry and labels.
+5. It writes `save-intent`, clicks Save once, waits for its confirmation as an update does, reopens the editor and reads everything back again.
+
+To resume, run the same `apply`; it never allocates a second overlay. Until the Save only the name is on the server, so with a recorded ID and no `save-intent` it opens the editor in a new page, requires the overlay empty and starts over; the page left behind, which may hold unsaved layers, is not touched. From `save-intent` on it only reads back (`already-applied`), and so does `verify`. A `create-intent` with no recorded ID always stops.
+
+`create` never touches an overlay that already has layers: [Add a layer to an overlay](se-editor-update.md#add-a-layer-to-an-overlay). Images, video layers and files picked from the account's library stay manual.
 
 ## Field
 
@@ -180,8 +214,18 @@ The command returns compact JSON with `state`, `stage` and a safe error code; no
 - `DATA_NOT_SAVED_NO_RETRY`, `DATA_OTHER_LAYER_CHANGED_NO_RETRY`: Save was clicked once, but the reopened layer lacks the theme (or its `presave` hash), or another layer's DATA differs from the plan; the checkpoint holds `save-intent`. Never Save again: inspect the overlay, and a later apply or `verify` only reads back.
 - `DATA_HAS_NO_NOTE`: `resume-note` on a DATA swap, which has no product note.
 - Any stop of a DATA swap whose checkpoint already holds `save-intent` (for example `DATA_UNREADABLE`, `LAYER_MISSING_OR_AMBIGUOUS` or `DONE_INCONCLUSIVE` while the layers are read back after Save) means Save was clicked once and its result is unknown: never plan again or Save; run `apply` or `verify` again, which only read back.
-- `CREATE_ID_UNCERTAIN_RECONCILE`: Start may have created an overlay. Find and reconcile its ID before doing anything else; never create again blindly.
-- `CREATE_CONFIGURATION_UNCERTAIN_RECONCILE`: the ID is known, but configuration may be partial. Inspect that overlay, never add another widget automatically. A known ID in a later checkpoint resumes that overlay.
+- `CREATE_LAYER_FORMS_MIXED`, `INVALID_LAYER_NAMES`, `INVALID_LAYER_REQUEST`, `EXPLICIT_GEOMETRY_REQUIRED`, `CREATE_IDENTITY_REQUIRED`: a create request with the two layer forms mixed, a blank or repeated layer name, a layer with an unknown key or a bad `dir`, a geometry that is not four integers, or no canonical name, zip or destination. `DATA_THEME_KEY_NOT_IN_FIELDS`, `DATA_THEME_INVALID` and `DATA_FIELDS_INVALID` name a layer's `data` with a key outside its FIELDS, one that is no object of at most 256 KB, and a fields file missing or invalid at the commit. Nothing was opened.
+- `PRODUCT_NOTE_PLAN_REQUIRED`: a create sent straight to `se-editor-ego.mjs`; plan it with `se-editor-publish.mjs`, which binds the product note.
+- `CREATE_ID_REQUIRED_FOR_VERIFY`, `PUBLICATION_NOT_VERIFIED`: `verify` or `resume-note` on a create that has no ID yet, or no Save yet. Run `apply`.
+- `CREATE_CODE_PLAN_REFUSED`: a layer's folder at its commit does not have the default widget's four file names, or its code is the default widget's. Nothing was opened.
+- `CREATE_PLAN_OUTDATED`: the approved create plan is from an earlier version. Nothing was opened; plan again into a new folder and ask for the approval again. When its checkpoint already holds an ID, that overlay exists: reconcile it with the owner first.
+- `DESTINATION_NOT_CONFIRMED`, `OVERLAY_LIST_UNCONFIRMED`: within 15 s the dashboard did not show the approved account exactly once, or did not list as many overlays as it counts. Nothing was created; check the login and the account, then run the same call again.
+- `DUPLICATE_OVERLAY_RECONCILE`: an overlay already has this name. Nothing was created; reconcile it with the owner and the product note, and never create under another name to get past it.
+- `INVALID_CREATE_LINK`, `CREATE_TARGET_CHANGED`: New overlay is not the one known link, or it led elsewhere. Nothing was created; read the dashboard before changing anything.
+- `CREATE_ID_UNCERTAIN_RECONCILE`: Start was clicked and no editor address came within 30 s, so an overlay may exist. Find and reconcile its ID before doing anything else; never create again blindly.
+- `CREATE_OVERLAY_NOT_EMPTY_RECONCILE`: the recorded overlay, reopened before any Save, has a layer. Nothing was written; find out who put it there, and never remove it to get past the stop.
+- `OVERLAY_NAME_UNCONFIRMED`, `UI_CONTROL_MISSING_OR_AMBIGUOUS`, `LAYER_LIST_CHANGED`, `LAYER_NOT_ADDED`, `LAYER_RENAME_UNCONFIRMED`, `GEOMETRY_UNCONFIRMED`, `PRE_SAVE_MISMATCH` before `save-intent`: the editor did not show the one control, layer, name or value expected (`stage` says at which layer, and `keys` which layer and part differ). Save was not clicked. Inspect the task's page, then run `apply` again, which starts over in a new page.
+- `GEOMETRY_UNCONFIRMED` or `PERSISTENCE_INCONCLUSIVE_NO_RETRY` in a create whose checkpoint holds `save-intent`: the reopened overlay is not the approved one. Never Save again; inspect it, and a later `apply` or `verify` only reads back.
 - `EGO_OR_UI_INCONCLUSIVE`: inspect the task in Ego (including dialogs/control ownership). Do not dismiss an unsaved-changes dialog, switch profiles or force navigation.
 - `EGO_UNAVAILABLE_OR_INTERRUPTED`: no answer came back from Ego: `ego-browser` is missing or its run was interrupted. The entry point reads the answer from a line it marks for that run, on stdout or stderr (ego-browser builds differ in which stream carries the script's `console.log`), so no wrapper that merges the streams is needed. The browser step may have run in part: inspect the task's pages and the checkpoint before running it again.
 

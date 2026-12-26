@@ -104,6 +104,16 @@ The value lives in the open tab until a Save: neither call clicks it. Saving nee
 
 **A widget added to an overlay that has others lands in front of them all.** Double-click its row in Layers to rename it, then drag the row with the mouse, in small steps, down to its place: the list has no context menu. Done through Ego on 2026-12-23, on a test overlay of seven layers (se-sunday-groove): its order, sizes and code read back right after one Save.
 
+The Ego [Create](se-editor-ego.md#create) never touches an overlay that has layers. Add one there with ego-browser rounds on the functions of `scripts/se-editor-transaction.mjs` in one task page, after the owner's yes to the overlay, the layer's name, commit, place in the list, geometry and changed values:
+
+1. Plan the layer's code from the default widget's commit, as in [Create a product overlay](#create-a-product-overlay). `--dir` reads the folder at both commits, so for a widget in a folder commit the default widget's four files there first (`commitUnder()` of `se-editor-default.mjs`) and pass that commit as `--from`.
+2. Open the editor, `load(page)`, and note the layer names from the top (`seEditor.layers()`), with each layer's code, DATA and geometry. Take the DATA from the read-only [Export](se-editor-ego.md#export).
+3. `addLayer(page, name, <the names, top to bottom>)` adds and renames it; `geometry(page, {width, height, left, top}, true)` places it while it is selected.
+4. Drag its row to its place and read the list again: only the new layer moved.
+5. `writeLayer(page, {name, code: <the plan>, data: {themeText: "<JSON text>"}})` writes the four tabs (`use`, `attach`, `files`, `open`, `apply`, `done`), then the values that leave their default; every other field goes to its default.
+6. Read all of it back: the list, and every layer's code, DATA and geometry, the ones that were there equal to step 2.
+7. `saveOnce()` with a checkpoint on disk, once, then the same reading in the reopened editor. A Save whose answer was lost is only read back.
+
 ## Report
 
 Name the product note and the overlay's editor link (never the OBS link, which carries the key), each widget with what happened to each tab (`written` or `already new`), the two commits, the Save's answer, the result of the check after the reload, and how many tabs the task opened and how many it [closed](#close-the-tabs). Report it as a real StreamElements change, separate from any Studio simulation.

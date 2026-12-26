@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {confirmed, ready, reconcile, labels, observe, digest, privateJSON, saveConfirmed} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {confirmed, ready, reconcile, labels, observe, digest, privateJSON, saveConfirmed, listed} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
 
 const EDITOR = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
@@ -94,6 +94,24 @@ test('ready() opens a closed Layers section once and waits until the names asked
   const background = fakePage({answers: {'seEditor.ready': () => ({...CLOSED, hidden: true})}});
   await assert.rejects(ready(background, ['a'], {readyMs: 20, intervalMs: 1}), /^Error: EDITOR_NOT_READY$/);
   assert.equal(clicks(background), 0);
+});
+
+test('listed() never reads a closed Layers section as an empty list: it opens it once and reads the rows', async () => {
+  let open = false;
+  const page = fakePage({answers: {
+    'seEditor.ready': () => ({closed: !open, hidden: false}),
+    'seEditor.showLayers': () => { open = true; return {ok: true, clicked: true}; }
+  }});
+  const rows = [{name: 'a', selected: true}];
+  const {evaluate} = page;
+  page.evaluate = async (fn, argument) => (argument === undefined && typeof fn === 'function' ? (open ? rows : []) : evaluate(fn, argument));
+  const quick = {layersMs: 30, intervalMs: 1};
+  assert.deepEqual(await listed(page, () => true, 'LIST', quick), rows);
+  await assert.rejects(listed(page, (now) => now.length === 2, 'LIST', quick), /^Error: LIST$/);
+  assert.equal(page.calls.filter((method) => method === 'seEditor.showLayers').length, 1);
+  const background = fakePage({answers: {'seEditor.ready': () => ({closed: true, hidden: true})}});
+  await assert.rejects(listed(background, () => true, 'LIST', quick), /^Error: EDITOR_NOT_READY$/);
+  assert.ok(!background.calls.includes('seEditor.showLayers'));
 });
 
 test('observe() waits for the editor before it opens any layer', async () => {

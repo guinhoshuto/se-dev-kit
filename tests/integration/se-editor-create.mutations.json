@@ -1,0 +1,151 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (named) throw new Error('DUPLICATE_OVERLAY_RECONCILE');",
+      "to": "",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^one layer:"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "Number(totals[0].replace(/[,.]/g, '')) !== ids(document).size",
+      "to": "false",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a late account"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "ms: accountMs, intervalMs,",
+      "to": "ms: 0, intervalMs,",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a late account"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "return shown.length === 1 && /^\\/overlay\\/[a-f0-9]{24}\\/editor\\/?$/.test(location.pathname) ?",
+      "to": "return shown.length === 1 ?",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a late account"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "text: 'Add widget'",
+      "to": "text: 'Add Widget'",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^five layers"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  if (rows[0].name === name) return;\n",
+      "to": "  return;\n",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^five layers"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  if (!data) return;\n",
+      "to": "  return;\n",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^five layers"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "layers.map((layer) => layer.name).reverse()",
+      "to": "layers.map((layer) => layer.name)",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^five layers"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "el.textContent.trim() === letter",
+      "to": "false",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a panel that names"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "input.id === el.htmlFor",
+      "to": "false",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a panel that names"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const all = editable(panel);",
+      "to": "const all = editable(document);",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^geometry needs one"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "inputs.some((found) => found.length !== 1) || new Set(inputs.flat()).size !== 4",
+      "to": "inputs.some((found) => !found.length)",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^geometry needs one"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "} catch { /* The next pass marks the inputs shown now. */ }",
+      "to": "} catch { throw new Error(error); }",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a panel drawn again"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!left) throw new Error(error);",
+      "to": "if (left < -3) throw new Error(error);",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a panel drawn again"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "    page = await task.newPage();\n",
+      "to": "",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a stop before the Save"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (state !== 'empty') throw new Error('CREATE_OVERLAY_NOT_EMPTY_RECONCILE');",
+      "to": "",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a stop before the Save"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "stale: /saved!/i.test(document.body.innerText)",
+      "to": "stale: false",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a click whose answer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "stale: /saved!/i.test(document.body.innerText)",
+      "to": "stale: false",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction takes no \"Saved!\""
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "try { await page.click(selector); } catch { /* A lost answer still waits for the new row. */ }",
+      "to": "await page.click(selector);",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a click whose answer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    await geometry(page, box, false, options);\n",
+      "to": "",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a click whose answer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (read.fieldsHash !== data.fieldsHash || !holdsTheme(read)) differs(name, 'data');",
+      "to": "",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a click whose answer"
+    }
+  ]
+}

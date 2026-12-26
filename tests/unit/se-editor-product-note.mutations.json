@@ -9,13 +9,6 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-product-note.mjs",
-      "from": "receipt.verified?.geometry !== true",
-      "to": "false",
-      "test": "tests/unit/se-editor-product-note.test.mjs",
-      "name": "^receipt binds"
-    },
-    {
-      "file": "skills/se-widget-studio/scripts/se-editor-product-note.mjs",
       "from": "receipt.noteProposalHash !== digest(note)",
       "to": "false",
       "test": "tests/unit/se-editor-product-note.test.mjs",
@@ -31,6 +24,34 @@
     {
       "file": "skills/se-widget-studio/scripts/se-editor-product-note.mjs",
       "from": "if (matches.length > 1) throw new Error('NOTE_CANONICAL_AMBIGUOUS');",
+      "to": "",
+      "test": "tests/unit/se-editor-product-note.test.mjs",
+      "name": "^product planning"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-product-note.mjs",
+      "from": "digest(receipt.layers) !== digest(receiptLayers(publication))",
+      "to": "false",
+      "test": "tests/unit/se-editor-product-note.test.mjs",
+      "name": "^receipt binds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-product-note.mjs",
+      "from": "receipt.verified?.[part] === true",
+      "to": "part !== 'name' || receipt.verified?.[part] === true",
+      "test": "tests/unit/se-editor-product-note.test.mjs",
+      "name": "^receipt binds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-product-note.mjs",
+      "from": "receipt?.version !== 2",
+      "to": "false",
+      "test": "tests/unit/se-editor-product-note.test.mjs",
+      "name": "^receipt binds"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-publish.mjs",
+      "from": " || input.layers?.[0]?.repo",
       "to": "",
       "test": "tests/unit/se-editor-product-note.test.mjs",
       "name": "^product planning"
