@@ -55,6 +55,27 @@
       "to": ".",
       "test": "tests/unit/se-editor-reference.test.mjs",
       "name": "^the last step lists the tabs"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "`INVALID_CREATE_LINK`, ",
+      "to": "",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the Ego reference names"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-ego.md",
+      "from": "it never allocates a second overlay",
+      "to": "it creates the overlay again",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the Ego reference names"
+    },
+    {
+      "file": "skills/se-widget-studio/SKILL.md",
+      "from": "check in this session that the browser answers",
+      "to": "open the browser",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^before a worker does editor work"
     }
   ]
 }

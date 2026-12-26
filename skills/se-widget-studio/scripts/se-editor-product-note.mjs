@@ -2,7 +2,7 @@
 import {readFileSync, readdirSync, existsSync, realpathSync} from 'node:fs';
 import {resolve, relative, basename, extname, sep} from 'node:path';
 import {createHash} from 'node:crypto';
-import {editorURL, digest} from './se-editor-transaction.mjs';
+import {editorURL, digest, receiptLayers} from './se-editor-transaction.mjs';
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const name = (text) => text.normalize('NFC').trim().toLocaleLowerCase('en-US');
 function inside(root, path) {
@@ -88,11 +88,10 @@ export function noteBinding(plan) {
 }
 export function verifyReceipt(receipt, publication, note) {
   const request = publication.request;
-  if (receipt?.version !== 1 || receipt.kind !== 'se-editor-publication' || receipt.planDigest !== digest(publication)
+  if (receipt?.version !== 2 || publication.version !== 2 || receipt.kind !== 'se-editor-publication' || receipt.planDigest !== digest(publication)
       || receipt.product !== note.product || receipt.noteProposalHash !== digest(note) || digest(request.noteBinding) !== digest(noteBinding(note))
-      || receipt.to !== request.to || receipt.zipHash !== request.zipHash || digest(receipt.geometry) !== digest(request.geometry)
-      || receipt.verified?.name !== true || receipt.verified?.geometry !== true || receipt.verified?.tabs !== true
-      || !['html', 'css', 'js', 'fields'].every((tab) => receipt.hashes?.[tab] === publication.code.tabs[tab].new)) throw new Error('PUBLICATION_RECEIPT_INVALID');
+      || receipt.zipHash !== request.zipHash || !Array.isArray(receipt.layers) || digest(receipt.layers) !== digest(receiptLayers(publication))
+      || !['name', 'order', 'geometry', 'tabs', 'data'].every((part) => receipt.verified?.[part] === true)) throw new Error('PUBLICATION_RECEIPT_INVALID');
   return editorURL(receipt.editor).replace(/\/$/, '');
 }
 /** Re-read only the planned product's scoped candidates and exact field. Emit a CAS plan for the existing vault writer. */

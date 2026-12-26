@@ -19,10 +19,16 @@ function fixture(t, content = CONTENT) {
   return {folder, vault, scope, path, options};
 }
 function proof(note) {
-  const publication = {request: {product: 'Fixture', to: 'b'.repeat(40), zipHash: 'c'.repeat(64), geometry: {width: 720, height: 600, left: 0, top: 10}, noteBinding: noteBinding(note)}, code: {tabs: Object.fromEntries(['html','css','js','fields'].map((tab) => [tab, {new: 'd'.repeat(64)}]))}};
-  const receipt = {version: 1, kind: 'se-editor-publication', planDigest: digest(publication), product: 'Fixture', editor: EDITOR,
-    to: publication.request.to, zipHash: publication.request.zipHash, geometry: publication.request.geometry,
-    noteProposalHash: digest(note), hashes: Object.fromEntries(['html','css','js','fields'].map((tab) => [tab, 'd'.repeat(64)])), verified: {name: true, geometry: true, tabs: true}};
+  const TABS = ['html', 'css', 'js', 'fields'];
+  const geometry = {width: 720, height: 600, left: 0, top: 10};
+  const layers = [{name: 'Bar', repo: '/widget', to: 'b'.repeat(40), dir: 'widgets/bar', data: {title: 'A'}, geometry}, {name: 'Chat', repo: '/chat', to: 'e'.repeat(40), geometry}];
+  const code = (hash) => ({tabs: Object.fromEntries(TABS.map((tab) => [tab, {new: hash.repeat(64)}]))});
+  const publication = {version: 2, request: {mode: 'create', product: 'Fixture', zipHash: 'c'.repeat(64), layers, noteBinding: noteBinding(note)},
+    codes: {'code-1': code('d'), 'code-2': code('f')}, layers: [{name: 'Bar', code: 'code-1', dataHash: 'a'.repeat(64)}, {name: 'Chat', code: 'code-2'}]};
+  const hashes = (hash) => Object.fromEntries(TABS.map((tab) => [tab, hash.repeat(64)]));
+  const receipt = {version: 2, kind: 'se-editor-publication', planDigest: digest(publication), product: 'Fixture', editor: EDITOR, zipHash: 'c'.repeat(64),
+    layers: [{name: 'Bar', to: 'b'.repeat(40), dir: 'widgets/bar', geometry, hashes: hashes('d'), dataHash: 'a'.repeat(64)}, {name: 'Chat', to: 'e'.repeat(40), geometry, hashes: hashes('f')}],
+    verified: {name: true, order: true, geometry: true, tabs: true, data: true}, noteProposalHash: digest(note)};
   return {publication, receipt};
 }
 test('product planning reuses a valid editor, refuses conflicting or ambiguous notes and requires a produto proposal when missing', (t) => {
@@ -33,6 +39,8 @@ test('product planning reuses a valid editor, refuses conflicting or ambiguous n
   preflightNote(empty, {request: {}}, {editor: EDITOR});
   const reused = prepare({input: {mode: 'create', product: 'Fixture', repo: 'fixture-repo'}, vault: f.vault, scope: f.scope});
   assert.equal(reused.state, 'reuse-existing-overlay'); assert.equal(reused.editor, EDITOR);
+  // A create with several layers names its repository in them: the first layer's finds the product under another title.
+  assert.throws(() => prepare({input: {mode: 'create', product: 'Renamed', layers: [{repo: 'fixture-repo'}, {repo: 'other'}]}, vault: f.vault, scope: f.scope}), /PRODUCT_TITLE_RECONCILE/);
   assert.throws(() => prepare({input: {mode: 'update', product: 'Fixture', repo: 'fixture-repo', editor: OTHER}, vault: f.vault, scope: f.scope}), /NOTE_EDITOR_DIFFERS/);
   writeFileSync(join(f.vault, f.scope, 'Another.md'), CONTENT);
   assert.throws(() => planNote(f.options), /NOTE_CANONICAL_AMBIGUOUS/);
@@ -42,12 +50,17 @@ test('product planning reuses a valid editor, refuses conflicting or ambiguous n
   assert.equal(plan.action, 'create-note'); assert.equal(plan.content, CONTENT);
   assert.throws(() => planNote({...missing.options, draft: {path: missing.path, content: CONTENT.replace('ongoing', 'done')}}), /NEEDS_PRODUTO/);
 });
-test('receipt binds note approval and saved name, geometry and all four hashes before any vault edit', (t) => {
+test('receipt binds note approval and every layer\'s commit, place, hashes and DATA before any vault edit', (t) => {
   const f = fixture(t); const note = planNote(f.options); const {publication, receipt} = proof(note);
   const edit = vaultEditPlan(note, receipt, publication);
   assert.equal(edit.edicoes.length, 1); assert.match(edit.edicoes[0].para, /se_link: https:\/\/streamelements.com\/overlay\/\w{24}\/editor/);
-  for (const key of ['name', 'geometry', 'tabs']) assert.throws(() => vaultEditPlan(note, {...receipt, verified: {...receipt.verified, [key]: false}}, publication), /RECEIPT_INVALID/);
-  assert.throws(() => vaultEditPlan(note, {...receipt, hashes: {...receipt.hashes, fields: 'wrong'}}, publication), /RECEIPT_INVALID/);
+  for (const key of ['name', 'order', 'geometry', 'tabs', 'data']) assert.throws(() => vaultEditPlan(note, {...receipt, verified: {...receipt.verified, [key]: false}}, publication), /RECEIPT_INVALID/);
+  const [bar, chat] = receipt.layers;
+  for (const layers of [undefined, [bar], [chat, bar], [bar, {...chat, hashes: {...chat.hashes, fields: 'wrong'}}], [bar, {...chat, geometry: {...chat.geometry, left: 1}}],
+    [bar, {...chat, to: bar.to}], [{...bar, dataHash: 'wrong'}, chat]]) {
+    assert.throws(() => vaultEditPlan(note, {...receipt, layers}, publication), /RECEIPT_INVALID/);
+  }
+  assert.throws(() => vaultEditPlan(note, {...receipt, version: 1}, publication), /RECEIPT_INVALID/);
   assert.throws(() => vaultEditPlan({...note, path: 'Other.md'}, receipt, publication), /RECEIPT_INVALID/);
   assert.throws(() => vaultEditPlan(note, {...receipt, noteProposalHash: 'wrong'}, publication), /RECEIPT_INVALID/);
   assert.throws(() => vaultEditPlan(note, {...receipt, editor: EDITOR.replace('/editor', '/obs-secret')}, publication), /INVALID_EDITOR_URL/);

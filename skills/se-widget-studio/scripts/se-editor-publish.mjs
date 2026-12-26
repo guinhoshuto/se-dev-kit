@@ -8,7 +8,7 @@ import {planNote, noteBinding, vaultEditPlan} from './se-editor-product-note.mjs
 import {privateJSON, readJSON, digest} from './se-editor-transaction.mjs';
 const ego = fileURLToPath(new URL('./se-editor-ego.mjs', import.meta.url));
 export function prepare({input, vault, scope, draft}) {
-  const note = planNote({vault, scope, product: input.product, repository: input.noteRepository || input.repo, draft});
+  const note = planNote({vault, scope, product: input.product, repository: input.noteRepository || input.repo || input.layers?.[0]?.repo, draft});
   if (note.link && input.editor && note.link !== input.editor.replace(/\/$/, '')) throw new Error('NOTE_EDITOR_DIFFERS_RECONCILE');
   if (note.link && input.mode === 'create') return {ok: true, state: 'reuse-existing-overlay', editor: note.link, note: note.path, next: 'Plan update with the existing editor and its from commit; do not create another overlay.'};
   return {note, request: {...input, noteBinding: noteBinding(note)}};
@@ -20,9 +20,8 @@ export function preflightNote(note, publication, checkpoint = {}) {
   const expected = checkpoint.editor || publication.request.editor;
   if (current.link && current.link !== expected?.replace(/\/$/, '')) throw new Error('NOTE_EDITOR_APPEARED_RECONCILE');
 }
-function browser(action, folder, approve, input = join(folder, 'request.json'), named) {
+function browser(action, folder, approve, input = join(folder, 'request.json')) {
   const args = [ego, action, '--input', input, '--out', folder];
-  if (named !== undefined) args.push('--resume-named', named);
   if (approve) args.push('--approve', approve);
   const run = spawnSync(process.execPath, args, {encoding: 'utf8', maxBuffer: 1024 * 1024});
   let result;
@@ -110,8 +109,7 @@ function main() {
       const note = readJSON(join(folder, 'note-plan.json'));
       if (publication.request.noteBinding?.proposalHash !== digest(note)) throw new Error('NOTE_APPROVAL_MISMATCH');
       preflightNote(note, publication, existsSync(join(folder, 'checkpoint.json')) ? readJSON(join(folder, 'checkpoint.json')) : {});
-      if (args.includes('--resume-named') && !option('--resume-named')) throw new Error('NAMED_EDITOR_REQUIRED');
-      const result = browser('apply', folder, option('--approve'), undefined, option('--resume-named'));
+      const result = browser('apply', folder, option('--approve'));
       if (!result.ok || readJSON(join(folder, 'plan.json')).request.mode !== 'create') return result;
     }
     const mode = readJSON(join(folder, 'plan.json')).request?.mode;

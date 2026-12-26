@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, chmodSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, chmodSync, realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {geometry, request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
-import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt, axisNumber} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {commitWidget} from '../../skills/se-widget-studio/scripts/se-editor-default.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
 function fixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'se-ego-contract-'));
@@ -34,72 +35,158 @@ test('publication pins release identity, exact zip SHA and explicit geometry', (
   assert.throws(() => editorURL('https://streamelements.com/overlay/0123456789abcdef01234567/secret'), /INVALID_EDITOR_URL/);
   assert.ok(folder);
 });
+test('a create takes one layer beside its name or a list, and both become the same list', (t) => {
+  const {folder, spec, git} = fixture(t);
+  const {layers: [name], repo, to, geometry: box, ...common} = spec;
+  const layer = {name, repo, to, geometry: box};
+  assert.deepEqual(request(spec), request({...common, layers: [layer]}));
+  assert.deepEqual(request(spec).layers, [{name, repo: realpathSync(folder), to, geometry: box}]);
+  // Two shapes in one request, or two names with one layer's keys, say nothing about which layer is which.
+  for (const mixed of [{...spec, layers: [layer]}, {...common, dir: 'widgets', layers: [layer]}, {...common, layers: [layer, 'Another']}]) {
+    assert.throws(() => request(mixed), /^Error: CREATE_LAYER_FORMS_MIXED$/);
+  }
+  const list = (...layers) => () => request({...common, layers});
+  assert.throws(() => request({...spec, layers: ['one', 'two']}), /^Error: INVALID_LAYER_NAMES$/);
+  assert.throws(list(layer, layer), /^Error: INVALID_LAYER_NAMES$/);
+  assert.throws(list({...layer, name: ' '}), /^Error: INVALID_LAYER_NAMES$/);
+  assert.throws(list({...layer, date: {}}), /^Error: INVALID_LAYER_REQUEST$/, 'a misspelt key is never dropped in silence');
+  assert.throws(list({...layer, dir: '../widgets'}), /^Error: INVALID_LAYER_REQUEST$/);
+  // A real layer sits past the left edge; a size is at least 1.
+  assert.equal(list({...layer, geometry: {...box, left: -12}})().layers[0].geometry.left, -12);
+  for (const wrong of [{width: 0}, {height: -1}, {left: 0.5}, {top: undefined}]) assert.throws(list({...layer, geometry: {...box, ...wrong}}), /^Error: EXPLICIT_GEOMETRY_REQUIRED$/);
+  // DATA is checked against the fields file of the layer's folder at its commit, in either layout.
+  mkdirSync(join(folder, 'widgets')); writeFileSync(join(folder, 'widgets', 'widget.json'), '{"title": {"type": "text", "value": "Chat"}}');
+  git('add', '.'); git('commit', '-qm', 'widgets'); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const inside = {...layer, to: 'HEAD', dir: 'widgets'};
+  assert.deepEqual(list({...inside, data: {title: 'Hi'}})().layers[0].data, {title: 'Hi'});
+  assert.throws(list({...inside, data: {tilte: 'Hi'}}), /^Error: DATA_THEME_KEY_NOT_IN_FIELDS$/);
+  assert.throws(list({...inside, data: ['Hi']}), /^Error: DATA_THEME_INVALID$/);
+  assert.throws(list({...inside, data: {title: 'x'.repeat(256 * 1024)}}), /^Error: DATA_THEME_INVALID$/);
+  assert.throws(list({...layer, data: {}}), /^Error: DATA_FIELDS_INVALID$/, 'no fields file at the root');
+});
+const DASHBOARD = 'https://streamelements.com/dashboard/overlays';
+const CREATE = 'https://streamelements.com/overlay/new/editor?er=1';
+/** The task's page on an empty account's dashboard and on the creation page, whose address never becomes an overlay's. */
+function creationPage(spec, {phase = () => undefined} = {}) {
+  const state = {visits: [], starts: [], linkClicks: 0, redirect: false, ambiguous: false};
+  const shown = (textContent) => ({textContent, getClientRects: () => [1], getAttribute: () => null, setAttribute: () => {}});
+  const link = {...shown('New overlay'), tagName: 'A', href: CREATE, target: '_blank', rel: 'noopener noreferrer', click: () => { state.linkClicks += 1; }};
+  let location;
+  const start = {...shown('Start'), click: () => state.starts.push([location.href, phase()])};
+  const document = {
+    body: {}, createTreeWalker: () => ({nextNode: () => false}), querySelector: () => start,
+    querySelectorAll: (selector) => {
+      if (selector === '#account') return [shown(spec.destination.text)];
+      if (selector.startsWith('[data-') || selector.includes('href*=') || selector.startsWith('input')) return [];
+      if (location.href !== DASHBOARD) return [start];
+      return selector === 'button' ? [shown('All0')] : state.ambiguous ? [link, link] : [link];
+    }
+  };
+  const page = {
+    goto: async (url) => { state.visits.push([url, phase()]); location = new URL(state.redirect && url === CREATE ? spec.defaultPage : url); },
+    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, location, arg, NodeFilter: {}})
+  };
+  return {state, link, page};
+}
+const quick = {intervalMs: 1, accountMs: 20, listMs: 20, controlMs: 20, addressMs: 20};
+/** A create envelope whose code no browser step of these tests reaches past Start. */
+function createEnvelope(folder, spec) {
+  const code = {tabs: {}, upload: []};
+  for (const tab of ['html', 'css', 'js', 'fields']) {
+    const text = tab === 'fields' ? '{}' : tab;
+    code.upload.push(join(folder, 'upload-' + tab)); writeFileSync(code.upload.at(-1), text);
+    code.tabs[tab] = {file: 'upload-' + tab, new: tabHash(tab, text)};
+  }
+  const envelope = {version: 2, request: request(spec), codes: {'code-1': code}, layers: [{name: 'Custom widget', code: 'code-1'}]};
+  privateJSON(join(folder, 'request.json'), spec); privateJSON(join(folder, 'plan.json'), envelope);
+  return {envelope, config: {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)}};
+}
 test('create navigates the unique noopener link in the task page and fences an uncertain Start', async (t) => {
   const {folder, spec} = fixture(t);
-  const input = join(folder, 'request.json'); privateJSON(input, spec);
-  const envelope = {request: request(spec), code: {}, layers: spec.layers};
-  privateJSON(join(folder, 'plan.json'), envelope);
-  const config = {action: 'apply', input, folder, approve: digest(envelope)};
+  const {config} = createEnvelope(folder, spec);
   const phase = () => checkpointAt(join(folder, 'checkpoint.json')).phase;
-  const dashboard = 'https://streamelements.com/dashboard/overlays';
-  const create = 'https://streamelements.com/overlay/new/editor?er=1';
-  const visits = [], starts = [];
-  let location, clicks = 0, redirect = false, ambiguous = false;
-  const visible = (textContent) => ({textContent, getClientRects: () => [1]});
-  const link = {...visible('New overlay'), tagName: 'A', href: create, target: '_blank',
-    rel: 'noopener noreferrer', click: () => { clicks++; }};
-  const document = {querySelectorAll: selector => {
-    if (selector === '#account') return [visible(spec.destination.text)];
-    if (location.href === dashboard) return ambiguous ? [link, link] : [link];
-    return [{...visible('Start'), click: () => starts.push([location.href, phase()])}];
-  }};
-  const page = {
-    goto: async url => { visits.push([url, phase()]); location = new URL(redirect && url === create ? spec.defaultPage : url); },
-    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, location, arg}),
-    waitForFunction: async fn => { if (!await page.evaluate(fn)) throw Error('timeout'); },
-    waitForSelector: async () => { throw Error('lost after Start'); },
-  };
-  const runtime = {taskSpace: async () => ({page: label => label === 'p1' ? page : undefined})};
-  const apply = () => runEgo(runtime, config);
-  link.href = create.replace('.com/', '.com.invalid/');
+  const {state, link, page} = creationPage(spec, {phase});
+  const apply = () => runEgo({options: quick, taskSpace: async () => ({page: (label) => label === 'p1' ? page : undefined})}, config);
+  link.href = CREATE.replace('.com/', '.com.invalid/');
   assert.equal((await apply()).error, 'INVALID_CREATE_LINK');
-  assert.deepEqual(visits, [[dashboard, 'planned']]);
-  link.href = create;
-  ambiguous = true;
+  assert.deepEqual(state.visits, [[DASHBOARD, 'planned']]);
+  link.href = CREATE;
+  state.ambiguous = true;
   assert.equal((await apply()).error, 'INVALID_CREATE_LINK');
-  ambiguous = false;
-  redirect = true;
+  state.ambiguous = false;
+  state.redirect = true;
   const changed = await apply();
-  assert.equal(changed.stage, 'OPEN_CREATE');
-  assert.equal(changed.error, 'CREATE_TARGET_CHANGED');
-  assert.deepEqual(starts, []);
+  assert.deepEqual([changed.stage, changed.error], ['OPEN_CREATE', 'CREATE_TARGET_CHANGED']);
+  assert.deepEqual(state.starts, []);
   assert.equal(phase(), 'planned');
-  redirect = false;
+  state.redirect = false;
   const lost = await apply();
-  assert.equal(lost.stage, 'START_CREATE');
-  assert.equal(lost.error, 'EGO_OR_UI_INCONCLUSIVE');
-  assert.equal(clicks, 0);
-  assert.deepEqual(visits.slice(-2), [[dashboard, 'planned'], [link.href, 'planned']]);
-  assert.deepEqual(starts, [[link.href, 'create-intent']]);
+  assert.deepEqual([lost.stage, lost.error], ['START_CREATE', 'CREATE_ID_UNCERTAIN_RECONCILE']);
+  assert.equal(state.linkClicks, 0);
+  assert.deepEqual(state.visits.slice(-2), [[DASHBOARD, 'planned'], [CREATE, 'planned']]);
+  assert.deepEqual(state.starts, [[CREATE, 'create-intent']], 'the intent is on disk before the one click');
   assert.equal(phase(), 'create-intent');
-  const count = visits.length;
+  const count = state.visits.length;
   assert.equal((await apply()).error, 'CREATE_ID_UNCERTAIN_RECONCILE');
-  assert.equal(visits.length, count);
-  assert.equal(starts.length, 1);
+  assert.equal(state.visits.length, count);
+  assert.equal(state.starts.length, 1);
+});
+test('a create plan has one code plan per widget and binds each layer, and a plan of an earlier version opens nothing', async (t) => {
+  const {folder, spec, git} = fixture(t);
+  const tabs = {html: '<p></p>', css: 'p {}', js: 'onWidgetLoad();', fields: '{"limit": {"type": "number", "value": 5}}'};
+  const files = {'index.html': '<b></b>', 'style.css': 'b {}', 'script.js': 'start();', 'fields.json': '{"title": {"type": "text", "label": "Title", "value": "Hi"}}'};
+  mkdirSync(join(folder, 'widgets', 'bar'), {recursive: true});
+  for (const [file, text] of Object.entries(files)) { writeFileSync(join(folder, file), text); writeFileSync(join(folder, 'widgets', 'bar', file), text + '\n'); }
+  git('add', '.'); git('commit', '-qm', 'widgets'); git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const {repo, layers: _name, to: _to, geometry: box, ...common} = spec;
+  const to = git('rev-parse', 'HEAD');
+  const layer = (name, extra) => ({name, repo, to, geometry: box, ...extra});
+  const input = {...common, layers: [layer('Root'), layer('Bar', {dir: 'widgets/bar', data: {title: 'A'}}), layer('Bar 2', {dir: 'widgets/bar'})]};
+  const out = join(folder, 'publication'); mkdirSync(out);
+  privateJSON(join(out, 'request.json'), input);
+  let finished = 0;
+  const {page, state} = creationPage(spec);
+  const runtime = {options: quick, defaultWidget: async ({out: base}) => ({repo: base, commit: commitWidget(tabs, base, 'fixture')}),
+    taskSpace: async () => ({page: () => page, finish: async () => { finished += 1; }})};
+  const result = await runEgo(runtime, {action: 'plan', input: join(out, 'request.json'), folder: out});
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(finished, 1);
+  assert.deepEqual(state.starts, []);
+  const all = ['html', 'css', 'js', 'fields'];
+  assert.deepEqual(result.layers, [
+    {name: 'Root', commit: to, dir: undefined, geometry: box, data: undefined, changedTabs: all},
+    {name: 'Bar', commit: to, dir: 'widgets/bar', geometry: box, data: ['title'], changedTabs: all},
+    {name: 'Bar 2', commit: to, dir: 'widgets/bar', geometry: box, data: undefined, changedTabs: all}]);
+  const envelope = JSON.parse(readFileSync(result.plan, 'utf8'));
+  assert.equal(result.approval, digest(envelope));
+  assert.deepEqual(envelope.layers, [{name: 'Root', code: 'code-1'},
+    {name: 'Bar', code: 'code-2', dataHash: digest({title: 'A'}), fieldsHash: tabHash('fields', files['fields.json'])}, {name: 'Bar 2', code: 'code-2'}]);
+  assert.deepEqual(Object.values(envelope.codes).map((code) => code.tabs.js.old), [tabHash('js', tabs.js), tabHash('js', tabs.js)], 'both start from the default widget');
+  assert.deepEqual(Object.values(envelope.codes).map((code) => code.tabs.js.new), [tabHash('js', 'start();'), tabHash('js', 'start();\n')]);
+
+  const unopened = {taskSpace: () => assert.fail('must not open UI')};
+  const apply = (changed) => {
+    writeFileSync(result.plan, JSON.stringify(changed));
+    return runEgo(unopened, {action: 'apply', input: join(out, 'request.json'), folder: out, approve: digest(changed)});
+  };
+  assert.equal((await apply({...envelope, version: 1})).error, 'CREATE_PLAN_OUTDATED');
+  const moved = structuredClone(envelope); moved.layers[1].dataHash = digest({title: 'B'});
+  assert.equal((await apply(moved)).error, 'DATA_THEME_CHANGED');
+  git('update-ref', '-d', 'refs/remotes/origin/main');
+  assert.equal((await apply(envelope)).error, 'RELEASE_NOT_ON_FETCHED_ORIGIN', 'each layer\'s commit is checked again');
 });
 test('create uncertain allocation and altered authorized plan stop before another UI action', async (t) => {
   const {folder, spec} = fixture(t);
-  const input = join(folder, 'request.json'); privateJSON(input, spec);
-  const envelope = {request: request(spec), code: {}, layers: spec.layers};
-  privateJSON(join(folder, 'plan.json'), envelope);
+  const {config} = createEnvelope(folder, spec);
   privateJSON(join(folder, 'checkpoint.json'), {phase: 'create-intent'});
   const runtime = {taskSpace: async () => ({page: () => ({}), spaceId: 42})};
-  let result = await runEgo(runtime, {action: 'apply', input, folder, approve: digest(envelope)});
+  let result = await runEgo(runtime, config);
   assert.equal(result.error, 'CREATE_ID_UNCERTAIN_RECONCILE');
-  result = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input, folder, approve: 'wrong'});
+  const unopened = {taskSpace: () => assert.fail('must not open UI')};
+  result = await runEgo(unopened, {...config, approve: 'wrong'});
   assert.equal(result.error, 'PLAN_APPROVAL_HASH_MISMATCH');
   writeFileSync(spec.zip, 'changed');
-  result = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input, folder, approve: digest(envelope)});
+  result = await runEgo(unopened, config);
   assert.equal(result.error, 'ZIP_CHANGED');
 });
 test('all upload tabs are hash checked before dispatch; FIELDS normalize formatting', (t) => {
@@ -820,108 +907,7 @@ test('publish: export needs no vault or approval, keeps DATA private and refuses
   assert.equal(run().printed.error, 'NEW_EXPORT_FOLDER_REQUIRED');
 });
 
-test('created editor waits for hydration, confirms the name and adds the described Custom widget only once', async t => {
-  const {folder, spec} = fixture(t), input = join(folder, 'request.json'), file = join(folder, 'checkpoint.json');
-  const envelope = {request: request(spec), code: {}, layers: spec.layers}, editor = spec.defaultPage;
-  privateJSON(input, spec); privateJSON(join(folder, 'plan.json'), envelope); privateJSON(file, {phase: 'created', editor});
-  const actions = [], field = {value: 'Unnamed overlay', type: 'text', getClientRects: () => [1]};
-  const titles = ['Add Widget', 'Static / Custom', 'Custom widgetBuild custom widgets using HTML, CSS and JavaScript'];
-  let hydrated = false;
-  const document = {querySelector: () => null, querySelectorAll: sel => sel.startsWith('input') ? (hydrated ? [field] : []) : [{
-    getClientRects: () => [1], matches: () => true, textContent: titles[actions.length - 2] || 'Position, size and style',
-    click: () => actions.push('click'), getAttribute: () => 'true'
-  }]};
-  const page = {
-    goto: async url => assert.equal(url, editor),
-    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, location: new URL(editor), arg}),
-    waitForFunction: async (fn, arg) => {
-      if (!arg) throw new Error('FIXTURE_GEOMETRY_BOUNDARY');
-      if (!hydrated) { assert.equal(await page.evaluate(fn, arg), false); hydrated = true; }
-      assert.equal(await page.evaluate(fn, arg), true);
-    },
-    fill: async (sel, value) => { actions.push(value); },
-    press: async (sel, key) => { actions.push(key); field.value = actions[0]; }
-  };
-  const apply = () => runEgo({taskSpace: async () => ({page: () => page})}, {action: 'apply', folder, input, approve: digest(envelope)});
-  assert.equal((await apply()).error, 'FIXTURE_GEOMETRY_BOUNDARY');
-  assert.deepEqual(actions, [spec.name, 'Enter', 'click', 'click', 'click']);
-  assert.equal(checkpointAt(file).phase, 'configure-intent');
-  assert.equal((await apply()).error, 'CREATE_CONFIGURATION_UNCERTAIN_RECONCILE');
-  assert.equal(actions.length, 5);
-});
-
-test('named recovery checks identity and emptiness and never dispatches twice after a lost layer click', async t => {
-  const {folder, spec} = fixture(t), input = join(folder, 'request.json'), file = join(folder, 'checkpoint.json');
-  const envelope = {request: request(spec), code: {}, layers: spec.layers}, editor = spec.defaultPage;
-  privateJSON(input, spec); privateJSON(join(folder, 'plan.json'), envelope);
-  const config = {action: 'apply', folder, input, approve: digest(envelope), named: editor};
-  const clicks = [];
-  let empty = false, cardName = spec.name;
-  const doc = {
-    body: {innerText: 'Start building your stream by adding a widget'},
-    querySelector: sel => sel.includes('Undo') ? {disabled: true} : empty ? null : {},
-    getElementById: () => ({innerText: 'Add widget'}),
-    querySelectorAll: sel => sel.startsWith('[role=dialog]') ? (clicks.length ? [{getAttribute: () => 'heading'}] : []) :
-      [{type: 'text', value: spec.name, getClientRects: () => [1]}]
-  };
-  const page = {
-    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document: doc, location: new URL(editor), arg}),
-    waitForFunction: async (fn, arg) => {
-      if (!arg) throw new Error('LAYER_NOT_READY');
-      assert.equal(await page.evaluate(fn, arg), true);
-    },
-    waitForSelector: async () => {},
-    click: async sel => {
-      clicks.push(sel);
-      if (sel.includes('Build custom widgets')) {
-        assert.equal(checkpointAt(file).named.steps.at(-1), 'ADD_INTENT');
-        throw new Error('LOST_LAYER_RESPONSE');
-      }
-    }
-  };
-  const dashboard = {evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {arg, document: {
-    links: [{...new URL(editor), origin: new URL(editor).origin, pathname: new URL(editor).pathname, textContent: 'Edit',
-      parentElement: {parentElement: {parentElement: {innerText: cardName + '\n1080p · Edited Dec 17'}}}}],
-    querySelectorAll: () => [{textContent: spec.destination.text, getClientRects: () => [1]}]
-  }})};
-  const runtime = {taskSpace: async () => ({page: label => label === 'p1' ? page : dashboard,
-    tabs: async () => [{openedBy: 'agent', url: 'https://streamelements.com/dashboard/overlays', label: 'p2'}]})};
-  const apply = () => runEgo(runtime, config);
-  assert.equal((await apply()).error, 'NAMED_EDITOR_MISMATCH');
-  privateJSON(file, {phase: 'save-intent', editor});
-  assert.equal((await apply()).error, 'NAMED_CHECKPOINT_MISMATCH');
-  privateJSON(file, {phase: 'configure-intent', editor});
-  cardName = 'Another overlay';
-  assert.equal((await apply()).error, 'NAMED_CARD_MISMATCH');
-  cardName = spec.name;
-  assert.equal((await apply()).error, 'NAMED_EDITOR_NOT_EMPTY');
-  assert.equal(clicks.length, 0);
-  empty = true;
-  assert.equal((await apply()).error, 'LOST_LAYER_RESPONSE');
-  assert.equal((await runEgo(runtime, {...config, named: undefined})).error, 'NAMED_RESUME_REQUIRED');
-  assert.equal((await runEgo(runtime, {...config, named: undefined, action: 'verify'})).error, 'NAMED_RESUME_REQUIRED');
-  assert.equal((await apply()).error, 'LAYER_NOT_READY');
-  assert.equal(clicks.length, 3);
-  assert.equal(checkpointAt(file).phase, 'configure-intent');
-});
-
-test('geometry uses only the four aria-labelled textboxes inside the expanded position panel', async () => {
-  const fields = new Map(['Width', 'Height', 'Left', 'Top'].map((key, i) =>
-    ['input[aria-label="' + key + '"]', {value: ['290', '180', '0', '0'][i], type: 'text', getClientRects: () => [1]}]));
-  const header = {textContent: 'Position, size and style', getClientRects: () => [1], getAttribute: () => 'true'};
-  let inside = false;
-  const document = {querySelectorAll: s => [fields.get(s) || header], querySelector: s => fields.get(s) || header,
-    getElementById: () => ({contains: () => inside})};
-  const page = {
-    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, arg}),
-    waitForFunction: async (fn, arg) => { if (!await page.evaluate(fn, arg)) throw Error('unconfirmed'); },
-    fill: async (s, value) => { fields.get(s).value = value; },
-    press: async (s, key) => assert.equal(key, 'Tab')
-  };
-  const spec = {width: 960, height: 540, left: 480, top: 270};
-  await assert.rejects(geometry(page, spec, true), /unconfirmed/);
-  inside = true;
-  await geometry(page, spec, true);
-  assert.deepEqual([...fields.values()].map(x => x.value), ['960', '540', '480', '270']);
-  await geometry(page, spec, false);
+test('a size or position reads as shown, with or without its thousands separators, and nothing else reads as a number', () => {
+  assert.deepEqual(['0', '-12', '1000', '1,000', '-1,234,567'].map(axisNumber), [0, -12, 1000, 1000, -1234567]);
+  assert.deepEqual(['', '1,00', '1,0000', ',100', '12.5', '1 000', 'auto', '1,000px'].map(axisNumber), Array(8).fill(null));
 });

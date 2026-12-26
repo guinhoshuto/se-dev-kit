@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+  A hand-written stand-in for two StreamElements pages, for tests/integration/se-editor-create.test.mjs: the overlay
+  dashboard (/dashboard/overlays) and the page that creates an overlay (/overlay/new/editor). It keeps only what
+  skills/se-widget-studio/scripts/se-editor-ego.mjs reads, as measured from 2026-12-17 to 2026-12-26, and is no copy of
+  StreamElements' markup or code.
+
+  The dashboard: the page loads before the account and "New overlay" show, and the cards come later still, together with
+  the "All<n>" button, whose <n> counts every overlay: a page without that button is still loading. A card's title is an
+  h3, its nearest ancestor with an overlay link is the card, and a card has two links with its id. "New overlay" is a
+  noopener link to a new tab.
+
+  The creation page: Start allocates an overlay on the server and shows the "Overlay name" field before the address
+  becomes the overlay's editor (editor.html with the option server).
+
+  The server is a localStorage record, {overlays: [{id, name, widgets}], starts, saveClicks, adds}, which the test seeds.
+  window.__FIXTURE_OPTIONS sets accountMs, cardsMs (after the account), partialMs (that long after cardsMs only half of
+  the cards show, with the whole "All<n>"), addressMs, and noAddress: an address that never comes.
+-->
+<html lang="en">
+<head><meta charset="utf-8"><title>StreamElements - fixture</title></head>
+<body>
+<main></main>
+<script>
+(() => {
+  const SERVER = 'se-editor-fixture-server';
+  const OPTIONS = window.__FIXTURE_OPTIONS || {};
+  const main = document.querySelector('main');
+  const read = () => JSON.parse(localStorage.getItem(SERVER));
+  const tag = (name, attributes = {}, text = '') => {
+    const el = document.createElement(name);
+    for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, value);
+    el.textContent = text;
+    return el;
+  };
+  if (location.pathname === '/overlay/new/editor') {
+    const start = tag('button', {type: 'button'}, 'Start');
+    start.addEventListener('click', () => {
+      const server = read();
+      const id = (0xa0000 + server.starts).toString(16).padStart(24, '0');
+      server.starts += 1;
+      server.overlays.push({id, name: 'Unnamed overlay', widgets: []});
+      localStorage.setItem(SERVER, JSON.stringify(server));
+      const name = tag('input', {type: 'text', 'aria-label': 'Overlay name'});
+      name.value = 'Unnamed overlay';
+      main.replaceChildren(name);
+      if (!OPTIONS.noAddress) setTimeout(() => location.replace(`/overlay/${id}/editor`), OPTIONS.addressMs ?? 300);
+    });
+    main.append(start);
+    return;
+  }
+  const card = ({id, name}) => {
+    const root = tag('div');
+    const link = tag('a', {href: `/overlay/${id}/editor`});
+    link.append(tag('div', {class: 'preview'}));
+    const text = tag('div');
+    const title = tag('div');
+    title.append(tag('h3', {}, name));
+    text.append(title, tag('p', {}, '1080p · Edited Dec 23'));
+    root.append(link, text, tag('a', {href: `/overlay/${id}/editor`}, 'Edit'));
+    return root;
+  };
+  setTimeout(() => {
+    main.append(tag('div', {id: 'account'}, 'Fixture account'),
+      tag('a', {target: '_blank', rel: 'noopener noreferrer', href: 'https://streamelements.com/overlay/new/editor?er=1'}, 'New overlay'));
+    setTimeout(() => {
+      const {overlays} = read();
+      main.append(tag('button', {type: 'button'}, `All${overlays.length.toLocaleString('en-US')}`));
+      const half = OPTIONS.partialMs ? Math.floor(overlays.length / 2) : overlays.length;
+      main.append(...overlays.slice(0, half).map(card));
+      if (OPTIONS.partialMs) setTimeout(() => main.append(...overlays.slice(half).map(card)), OPTIONS.partialMs);
+    }, OPTIONS.cardsMs ?? 100);
+  }, OPTIONS.accountMs ?? 50);
+})();
+</script>
+</body>
+</html>

@@ -57,6 +57,18 @@
   Once the Save keeps the overlay (pending or not), "Saved!" shows for 3 s, unless quiet.
   window.__fixture.stuckGroups = true makes a field group's control open the group but never close it again.
 
+  - ui: the build when the URL has no ?ui= (the reload after a Save drops it);
+  - server: the overlay of the URL's id lives in the localStorage record that dashboard.html seeds and shares, so it
+    survives a reload and another tab. Only ?ui=collapsible has it, with what a new overlay needs, as measured from
+    2026-12-17 to 2026-12-26: the "Overlay name" field, which Enter saves by itself with a "Saved!" of its own; the empty
+    overlay's text and "Add Widget" beside the toolbar's "Add widget"; the widget menu, which only a real pointer click
+    opens; a new Custom widget (OPTIONS.defaultWidget) of 290 x 180 at 0, 0, selected, on top of the Layers list; the
+    double-click that renames a row; and the four inputs of "Position, size and style". Nothing but the name is kept
+    before Save. The record counts the Save clicks (saveClicks) and the layers added (adds), and with it:
+    - menu: "category" for a widget menu with no search box;
+    - axes: "letters" (W, H, X, Y) or "labels" (<label for>) for how the panel names its inputs, instead of aria-label;
+    - nameToastMs: how long the name's "Saved!" stays, 3 s when unset.
+
   In both code editors each tab names its panel in aria-controls, the selected tab says aria-selected (and its md li
   md-active), and monaco.editor.getEditors() gives each open model's editor, whose container is in its tab's panel. Done
   keeps the Data tab's text only when it changed, with every FIELDS key it lacks filled with the field's default, as the
@@ -123,8 +135,16 @@
     sessionStorage.removeItem(PENDING);
   }
   const saved = sessionStorage.getItem(SAVED);
+  const SERVER = 'se-editor-fixture-server';
+  const readServer = () => JSON.parse(localStorage.getItem(SERVER));
+  const overlayOf = (server) => server.overlays.find((overlay) => overlay.id === location.pathname.split('/')[2]);
+  const onServer = (change) => {
+    const server = readServer();
+    change(server, overlayOf(server));
+    localStorage.setItem(SERVER, JSON.stringify(server));
+  };
   const state = {
-    widgets: (saved ? JSON.parse(saved) : window.__FIXTURE_WIDGETS || []).map((widget) => ({...widget, frame: null})),
+    widgets: (OPTIONS.server ? overlayOf(readServer()).widgets : saved ? JSON.parse(saved) : window.__FIXTURE_WIDGETS || []).map((widget) => ({...widget, frame: null})),
     selected: -1,
     saves: 0,
     saveClicks: Number(sessionStorage.getItem(CLICKS) || 0),
@@ -144,7 +164,7 @@
     twinDataEditor: false
   };
   window.__fixture = state;
-  const UI = new URLSearchParams(location.search).get('ui');
+  const UI = new URLSearchParams(location.search).get('ui') ?? OPTIONS.ui;
   const NEW_UI = UI === 'new';
   const COLLAPSIBLE = UI === 'collapsible';
   // The field rows and groups of the redesign's Settings section, in both of its builds.
@@ -152,6 +172,8 @@
   // The layer list's and the Settings section's hosts, kept here: ?ui=collapsible takes them out of the page.
   const layersHost = document.getElementById('layers');
   const settingsHost = document.getElementById('settings');
+  const positionHost = document.createElement('form');
+  positionHost.className = 'widget-details-expandable-content__size';
   const reformat = (fields) => JSON.stringify(JSON.parse(fields), null, 2);
 
   // Monaco: models live until Done disposes them, and each editor until its model is disposed. An editor shows one
@@ -352,7 +374,7 @@
     row.append(tag('label', {'data-slot': 'field-label', for: 'position-decoy'}, 'Speed'), decoy);
     toolbar.append(row);
     toolbar.after(section('Layers', layersHost), section('Settings', settingsHost),
-      section('Position, size and style', tag('form', {class: 'widget-details-expandable-content__size'})), section('Animation settings', tag('div')));
+      section('Position, size and style', positionHost), section('Animation settings', tag('div')));
     apply();
   }
 
@@ -726,24 +748,135 @@
   if (COLLAPSIBLE) {
     const list = tag('ul');
     layersHost.append(list);
-    state.widgets.forEach((widget, index) => {
+    // The selected layer's box, named in the form OPTIONS.axes says; a value is kept when its input is left.
+    const renderPosition = () => {
+      const widget = state.widgets[state.selected];
+      if (!OPTIONS.server || !widget) return;
+      const cells = [['width', 'Width', 'W'], ['height', 'Height', 'H'], ['left', 'Left', 'X'], ['top', 'Top', 'Y']].map(([key, label, letter]) => {
+        const show = () => widget.box[key].toLocaleString('en-US');
+        const input = tag('input', {type: 'text', inputmode: 'numeric'});
+        input.value = show();
+        input.addEventListener('blur', () => {
+          const typed = Number(input.value.replace(/,/g, ''));
+          if (Number.isFinite(typed)) widget.box[key] = typed;
+          input.value = show();
+        });
+        const cell = tag('div');
+        if (OPTIONS.axes === 'letters') cell.append(tag('span', {}, letter));
+        else if (OPTIONS.axes === 'labels') {
+          input.id = `box-${key}`;
+          cell.append(tag('label', {for: input.id}, label));
+        } else input.setAttribute('aria-label', label);
+        cell.append(input);
+        return cell;
+      });
+      // An input of the panel that is no size or position.
+      const opacity = tag('div');
+      opacity.append(tag('span', {}, 'O'), tag('input', {type: 'text', 'aria-label': 'Opacity', value: '100'}));
+      positionHost.replaceChildren(...cells, opacity);
+    };
+    const layerItem = (widget) => {
       const item = tag('li', {'data-editor-action': 'Select widget'});
-      item.append(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), tag('span', {}, widget.name),
+      const name = tag('span', {}, widget.name);
+      if (OPTIONS.server) name.addEventListener('dblclick', () => {
+        const input = tag('input', {type: 'text', 'aria-label': 'Layer name'});
+        input.value = widget.name;
+        input.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter') return;
+          widget.name = name.textContent = input.value;
+          input.replaceWith(name);
+        });
+        name.replaceWith(input);
+        input.focus();
+      });
+      item.append(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), name,
         tag('button', {type: 'button', 'aria-label': 'Toggle visibility off'}), tag('button', {type: 'button', 'aria-label': 'Lock layer'}));
       item.addEventListener('click', () => {
         state.selections += 1;
         setTimeout(() => {
-          state.selected = index;
+          state.selected = state.widgets.indexOf(widget);
           renderSettings(15);
+          renderPosition();
         }, 30);
         setTimeout(() => {
           if (!state.unmarked) for (const other of list.children) other.toggleAttribute('data-selected', other === item);
         }, 60);
       });
-      list.append(item);
-      document.getElementById('canvas').append(tag('se-widget', {'data-editor-action': 'Select widget'}));
+      return item;
+    };
+    const canvas = document.getElementById('canvas');
+    const paint = (widget) => {
+      canvas.append(tag('se-widget', {'data-editor-action': 'Select widget'}));
       renderFrame(widget);
-    });
+    };
+    for (const widget of state.widgets) {
+      list.append(layerItem(widget));
+      paint(widget);
+    }
+    if (OPTIONS.server) {
+      const toolbar = document.querySelector('.overlay-editor__toolbar');
+      const name = tag('input', {type: 'text', 'aria-label': 'Overlay name'});
+      name.value = overlayOf(readServer()).name;
+      name.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        onServer((server, overlay) => { overlay.name = name.value; });
+        toast(OPTIONS.nameToastMs);
+      });
+      const addButton = tag('button', {type: 'button'}, 'Add widget');
+      toolbar.append(name, addButton);
+      const empty = tag('div');
+      const emptyButton = tag('button', {type: 'button'}, 'Add Widget');
+      empty.append(tag('p', {}, 'Start building your stream by adding a widget'), emptyButton);
+      if (!state.widgets.length) canvas.append(empty);
+      const add = () => {
+        onServer((server) => { server.adds += 1; });
+        const code = OPTIONS.defaultWidget;
+        const widget = {name: 'Custom widget', ...code, box: {width: 290, height: 180, left: 0, top: 0}, frame: null,
+          fieldData: Object.fromEntries(Object.entries(JSON.parse(code.fields)).map(([key, field]) => [key, field.value]))};
+        setTimeout(() => {
+          empty.remove();
+          state.widgets.unshift(widget);
+          state.selected = 0;
+          const item = layerItem(widget);
+          for (const other of list.children) other.removeAttribute('data-selected');
+          item.setAttribute('data-selected', '');
+          list.prepend(item);
+          paint(widget);
+          renderSettings();
+          renderPosition();
+        }, 80);
+      };
+      const openMenu = (event) => {
+        if (!event.isTrusted || document.getElementById('add-menu')) return;
+        const menu = tag('div', {id: 'add-menu', role: 'dialog', class: 'bg-popover', 'aria-label': 'Add widget'});
+        const items = tag('div');
+        const show = (matches) => setTimeout(() => items.replaceChildren(...[
+          ['Alert box', 'Alerts for every event'],
+          ['Event list', 'The latest events, with no Custom widget to build'],
+          ['Custom widget', 'Build custom widgets using HTML, CSS and JavaScript']
+        ].filter(matches).map(([title, description]) => {
+          const item = tag('div', {role: 'menuitem', tabindex: '-1'});
+          item.append(tag('span', {class: 'font-bold'}, title), tag('span', {}, description));
+          item.addEventListener('click', (click) => {
+            if (!click.isTrusted) return;
+            menu.remove();
+            if (title === 'Custom widget') add();
+          });
+          return item;
+        })), 60);
+        const category = tag('div', {role: 'menuitem', tabindex: '-1'}, 'Static / Custom');
+        category.addEventListener('click', () => show(([title]) => title !== 'Alert box'));
+        if (OPTIONS.menu !== 'category') {
+          const search = tag('input', {type: 'text', 'aria-label': 'Search widgets'});
+          search.addEventListener('input', () => show((texts) => texts.join(' ').toLowerCase().includes(search.value.toLowerCase())));
+          menu.append(search);
+        }
+        menu.append(category, items);
+        document.body.append(menu);
+      };
+      addButton.addEventListener('click', openMenu);
+      emptyButton.addEventListener('click', openMenu);
+    }
   }
   const layers = layersHost;
   if (!COLLAPSIBLE) state.widgets.forEach((widget, index) => {
@@ -769,22 +902,24 @@
     layers.appendChild(row);
     renderFrame(widget);
   });
+  const toast = (ms = 3000) => {
+    const element = tag('div', {role: 'status'}, 'Saved!');
+    document.body.append(element);
+    setTimeout(() => element.remove(), ms);
+  };
   const save = document.getElementById('save');
   save.addEventListener('click', () => {
     state.saves += 1;
     state.saveClicks += 1;
     sessionStorage.setItem(CLICKS, String(state.saveClicks));
+    if (OPTIONS.server) onServer((server) => { server.saveClicks += 1; });
     const overlay = JSON.stringify(state.widgets.map(({frame, ...widget}) => widget));
     const keep = () => {
-      if (OPTIONS.saveVisibleAfterMs) {
+      if (OPTIONS.server) onServer((server, kept) => { kept.widgets = JSON.parse(overlay); });
+      else if (OPTIONS.saveVisibleAfterMs) {
         sessionStorage.setItem(PENDING, JSON.stringify({visibleAt: Date.now() + OPTIONS.saveVisibleAfterMs, overlay}));
       } else sessionStorage.setItem(SAVED, overlay);
-      if (OPTIONS.quiet) return;
-      const toast = document.createElement('div');
-      toast.setAttribute('role', 'status');
-      toast.textContent = 'Saved!';
-      document.body.append(toast);
-      setTimeout(() => toast.remove(), 3000);
+      if (!OPTIONS.quiet) toast();
     };
     if (OPTIONS.put) {
       const id = location.pathname.split('/')[2];

@@ -21,7 +21,7 @@
  * changing this script.
  */
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {basename, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -97,6 +97,32 @@ function git(repo, args, env) {
   }
 }
 
+// Independent of the caller's git: no inherited GIT_* variable (GIT_DIR, GIT_INDEX_FILE, ...), no global or system
+// config, no hooks, no init template.
+const isolated = () => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+  GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+  GIT_AUTHOR_NAME: IDENTITY.name, GIT_AUTHOR_EMAIL: IDENTITY.email, GIT_AUTHOR_DATE: IDENTITY.date,
+  GIT_COMMITTER_NAME: IDENTITY.name, GIT_COMMITTER_EMAIL: IDENTITY.email, GIT_COMMITTER_DATE: IDENTITY.date
+});
+function commitFiles(repo, paths, message) {
+  const env = isolated();
+  git(repo, ['-c', 'core.autocrlf=false', 'add', '--', ...paths], env);
+  git(repo, [
+    '-c', `user.name=${IDENTITY.name}`, '-c', `user.email=${IDENTITY.email}`, '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false',
+    '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '-m', message
+  ], env);
+  return git(repo, ['rev-parse', 'HEAD'], env).toString().trim();
+}
+
+/** Commits the same four files again under `dir`, for a plan that reads a widget from that folder; returns the commit. */
+export function commitUnder(repo, dir) {
+  const names = Object.values(FILES);
+  mkdirSync(join(repo, dir), {recursive: true});
+  for (const name of names) copyFileSync(join(repo, name), join(repo, dir, name));
+  return commitFiles(repo, names.map((name) => `${dir}/${name}`), `Default Custom widget in ${dir}`);
+}
+
 /** Commits the widget's four tabs, byte for byte, to a new repository at `out`; returns the commit. */
 export function commitWidget(widget, out, bundleName) {
   try {
@@ -106,22 +132,9 @@ export function commitWidget(widget, out, bundleName) {
     throw error;
   }
   const files = {'index.html': widget.html, 'style.css': widget.css, 'script.js': widget.js, 'fields.json': widget.fields};
-  // Independent of the caller's git: no inherited GIT_* variable (GIT_DIR, GIT_INDEX_FILE, ...), no global or system
-  // config, no hooks, no init template.
-  const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
-    GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-    GIT_AUTHOR_NAME: IDENTITY.name, GIT_AUTHOR_EMAIL: IDENTITY.email, GIT_AUTHOR_DATE: IDENTITY.date,
-    GIT_COMMITTER_NAME: IDENTITY.name, GIT_COMMITTER_EMAIL: IDENTITY.email, GIT_COMMITTER_DATE: IDENTITY.date
-  };
-  git(out, ['-c', 'init.defaultBranch=main', 'init', '-q', '--template='], env);
+  git(out, ['-c', 'init.defaultBranch=main', 'init', '-q', '--template='], isolated());
   for (const [name, text] of Object.entries(files)) writeFileSync(join(out, name), text, 'utf8');
-  git(out, ['-c', 'core.autocrlf=false', 'add', '--', ...Object.keys(files)], env);
-  git(out, [
-    '-c', `user.name=${IDENTITY.name}`, '-c', `user.email=${IDENTITY.email}`, '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false',
-    '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--no-verify', '-m', `Default Custom widget from ${bundleName}`
-  ], env);
-  return git(out, ['rev-parse', 'HEAD'], env).toString().trim();
+  return commitFiles(out, Object.keys(files), `Default Custom widget from ${bundleName}`);
 }
 
 /** The body of a 2xx answer, read up to `limit` bytes. */

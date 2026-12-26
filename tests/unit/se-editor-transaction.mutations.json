@@ -139,6 +139,20 @@
       "to": "const reconciledSave = await reconcile(page, envelope, checkpoint, () => {});",
       "test": "tests/unit/se-editor-transaction.test.mjs",
       "name": "^Ego verify reconciles"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const rows = probe && !probe.closed ?",
+      "to": "const rows = probe ?",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^listed\\(\\) never reads"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "probe?.closed && !probe.hidden && !opened) opened",
+      "to": "probe?.closed && !opened) opened",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^listed\\(\\) never reads"
     }
   ]
 }
