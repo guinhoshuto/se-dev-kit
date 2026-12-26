@@ -1,0 +1,18 @@
+{
+  "mutations": [
+    {
+      "file": "src/runtime/frame.ts",
+      "from": "          finish(\"settled\");",
+      "to": "          void finish;",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^a Google stylesheet whose fetch finished but whose element fires neither load nor error does not hold settle"
+    },
+    {
+      "file": "src/runtime/frame.ts",
+      "from": "if (current && sheetHref(current) !== href) return;",
+      "to": "if (!current || sheetHref(current) !== href) return;",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^a load event while the link has no sheet ends its wait"
+    }
+  ]
+}

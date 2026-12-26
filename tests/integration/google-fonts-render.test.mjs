@@ -403,9 +403,14 @@ test("the verify-hosted --fonts shape: static link, setFont() at load, and a JS 
   assert.equal(manifest.artifacts[0].fonts.families.find((entry) => entry.family === "Studio Display")?.status, "loaded");
 });
 
-async function openWithShortReady(t, context, widgetOptions, openOptions) {
+/**
+ * Opens the widget's scene. A stylesheet wait that never ends rejects with FONT_SETTLE_TIMEOUT 5 s after `readyMs`, so
+ * a test that expects the wait to end needs no limit of its own on the opening (#109): on a loaded machine the
+ * opening alone took 18 s. It passes a `readyMs` that covers a slow opening, and one that expects the timeout, a short one.
+ */
+async function openWithReady(t, context, readyMs, widgetOptions, openOptions) {
   const widget = await fontWidget(t, widgetOptions);
-  widget.project.config.widget.ready = {timeoutMs: 2_000};
+  widget.project.config.widget.ready = {timeoutMs: readyMs};
   const {launchStudioBrowser} = await import("../../dist/capture/browser.js");
   const {browser} = await launchStudioBrowser({browserPath: context.browserPath});
   const server = await startStudioServer(widget.project, {port: 0, watch: false});
@@ -413,10 +418,9 @@ async function openWithShortReady(t, context, widgetOptions, openOptions) {
     await browser.close();
     await server.close();
   });
-  const started = Date.now();
   const opened = await openScene(widget.project, server, browser, widget.project.scenes[0].value, openOptions);
   t.after(() => opened.context.close());
-  return {opened, elapsed: Date.now() - started};
+  return opened;
 }
 
 test("a Google stylesheet whose fetch finished but whose element fires neither load nor error does not hold settle", {timeout: chromeTimeout(120_000)}, async (t) => {
@@ -426,14 +430,13 @@ test("a Google stylesheet whose fetch finished but whose element fires neither l
   const pkg = await fontPackage(t, {refused: [missing]});
   // Stands in for an engine that fires no event for this answer: the widget's own capture
   // listener on window swallows both, before the runtime's listeners see them.
-  const {opened, elapsed} = await openWithShortReady(t, context, {
+  const opened = await openWithReady(t, context, chromeTimeout(10_000), {
     html: '<h1 style="font-family:\'Missing Family\'">Studio</h1>',
     css: TITLE_CSS,
     js: `for (const type of ["load", "error"]) window.addEventListener(type, (event) => { if (event.target?.id === "silent") event.stopImmediatePropagation(); }, true);
 window.addEventListener("onWidgetLoad", () => { const link = document.createElement("link"); link.id = "silent"; link.rel = "stylesheet"; link.href = ${JSON.stringify(missing)}; document.head.append(link); });`
   }, {fonts: await pkg.load()});
-  assert.ok(elapsed < 6_000, `opened in ${elapsed} ms`);
-  const report = await captureHostSettle(opened.page, 3_000);
+  const report = await captureHostSettle(opened.page);
   assert.equal(report.families.find((entry) => entry.family === "Missing Family")?.status, "fallback");
   // Ended as `settled`, never as failed: the frame cannot know the outcome, so it does not claim one.
   assert.deepEqual(report.failedStylesheets, []);
@@ -444,21 +447,21 @@ test("a load event while the link has no sheet ends its wait", {timeout: chromeT
   const context = await browserContext(t);
   if (!context) return;
   const fonts = await (await fontPackage(t)).load();
-  const {elapsed} = await openWithShortReady(t, context, {
+  const opened = await openWithReady(t, context, chromeTimeout(10_000), {
     html: "<h1>Studio</h1>",
     css: TITLE_CSS,
     // The request never gets an answer, so only the load event can end the wait; the sheet is still
     // null. It is dispatched after the runtime's MutationObserver has started tracking the link.
     js: `window.addEventListener("onWidgetLoad", () => { const link = document.createElement("link"); link.rel = "stylesheet"; link.href = ${JSON.stringify(css2("Hanging"))}; document.head.append(link); queueMicrotask(() => link.dispatchEvent(new Event("load"))); });`
   }, {fontRoute: hangingRoute(fonts, "Hanging")});
-  assert.ok(elapsed < 6_000, `opened in ${elapsed} ms`);
+  assert.deepEqual([...opened.issues.pendingFonts], [css2("Hanging")], "the request still has no answer, so the load event ended the wait");
 });
 
 test("FONT_SETTLE_TIMEOUT names the settle phase, the stylesheet it waited for, and the request without a response", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const fonts = await (await fontPackage(t)).load();
-  await assert.rejects(openWithShortReady(t, context, {
+  await assert.rejects(openWithReady(t, context, 2_000, {
     html: "<h1>Studio</h1>",
     css: TITLE_CSS,
     js: `window.addEventListener("onWidgetLoad", () => { const link = document.createElement("link"); link.rel = "stylesheet"; link.href = ${JSON.stringify(css2("Hanging"))}; document.head.append(link); });`
