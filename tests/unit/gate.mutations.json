@@ -86,13 +86,13 @@
     },
     {
       "file": "scripts/gate.mjs",
-      "from": "chrome(plan) ? [SLOT, 'run', '--', 'node', ...mutate] : mutate",
+      "from": "heavy(plan) ? [SLOT, 'run', '--', 'node', ...mutate] : mutate",
       "to": "mutate",
       "test": "tests/unit/gate.test.mjs"
     },
     {
       "file": "scripts/gate.mjs",
-      "from": "opensChrome(mutation.test)",
+      "from": "!isLight(list.map(mutation => mutation.test), root)",
       "to": "false",
       "test": "tests/unit/gate.test.mjs"
     },

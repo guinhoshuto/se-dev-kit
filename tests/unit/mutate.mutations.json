@@ -134,7 +134,7 @@
     },
     {
       "file": "scripts/mutate.mjs",
-      "from": "  node dist/shared/render-slot.js run -- node scripts/mutate.mjs ${",
+      "from": "node dist/shared/render-slot.js run -- node scripts/mutate.mjs ${",
       "to": "  node scripts/mutate.mjs ${",
       "test": "tests/unit/mutate.test.mjs",
       "name": "^held by a chain of the harness"

@@ -176,7 +176,7 @@ const CHROME_TEST = "import assert from 'node:assert/strict';\nimport {writeFile
 /** A throwaway checkout holding copies of the scripts the mutate CLI loads, so the CLI's ROOT is that checkout. */
 async function cliCheckout(t) {
   const root = await folder(t, "sws-mutate-cli-");
-  for (const path of ["scripts/mutate.mjs", "scripts/run-tests.mjs", "scripts/lib/entry-point.mjs", "scripts/lib/machine.mjs", "scripts/lib/test-history.mjs", "dist/shared/render-slot.js"]) {
+  for (const path of ["scripts/mutate.mjs", "scripts/run-tests.mjs", "scripts/lib/entry-point.mjs", "scripts/lib/machine.mjs", "scripts/lib/slot-turns.mjs", "scripts/lib/test-history.mjs", "src/shared/render-slot.ts", "dist/shared/render-slot.js"]) {
     await mkdir(dirname(join(root, path)), {recursive: true});
     await copyFile(new URL(`../../${path}`, import.meta.url), join(root, path));
   }
@@ -252,26 +252,31 @@ test("held by a chain of the harness that cedes, the slot refuses the CLI, whose
   assert.equal(refused, 2, refusal);
   assert.match(refusal, new RegExp(`held by pid ${first.round.pid} \\(.+: hold: chain\\.1\\)`));
   const command = refusal.trim().split("\n").at(-1).trim();
-  assert.equal(command, "node dist/shared/render-slot.js run -- node scripts/mutate.mjs lib/value.mjs --from 'value = 1' --to 'value = 2' --test tests/integration/under-slot.test.mjs");
+  assert.equal(command, "RENDER_SLOT_CEDE=1 node dist/shared/render-slot.js run -- node scripts/mutate.mjs lib/value.mjs --from 'value = 1' --to 'value = 2' --test tests/integration/under-slot.test.mjs");
 
   // A shell reads the printed command as it stands.
-  const queued = spawn("/bin/sh", ["-c", `exec ${command}`], {cwd: root, env, stdio: ["ignore", "pipe", "pipe"]});
+  const queued = spawn("/bin/sh", ["-c", `exec env ${command}`], {cwd: root, env, stdio: ["ignore", "pipe", "pipe"]});
   t.after(() => queued.kill("SIGKILL"));
   let output = "";
   queued.stdout.on("data", chunk => {output += chunk;});
   queued.stderr.on("data", chunk => {output += chunk;});
   await queueHolds(slot, 2);
-  // The round that holds the slot ends; the next one, first by place, lets the queued run go first.
-  const released = Date.now();
+  // The queued run cedes as the chain does (HAR-817), so the two go in the order they came: after the round already
+  // waiting, ahead of the one that comes next.
   first.round.kill("SIGTERM");
+  await second.holding;
+  const third = chainRound(t, {script, label: "chain.3", env, cwd: root});
+  await queueHolds(slot, 2);
+  const released = Date.now();
+  second.round.kill("SIGTERM");
   const [code] = await once(queued, "close");
   assert.equal(code, 0, output);
   assert.match(output, /^1 of 1 mutation\(s\) killed\.$/m);
   const ran = JSON.parse(await readFile(join(root, "ran"), "utf8"));
-  assert.ok(ran.at > released, "the mutation ran after the chain's first round let go");
+  assert.ok(ran.at > released, "the mutation ran after the chain's second round let go");
   assert.match(ran.owner.command, /^node scripts\/mutate\.mjs lib\/value\.mjs /, "under the slot of the queued run, named after its command");
   assert.equal(ran.held, String(ran.owner.pid), "which the mutation inherited");
-  assert.ok(await second.holding > ran.at, "the chain's next round took the slot only after the mutation ran");
+  assert.ok(await third.holding > ran.at, "the chain's next round took the slot only after the mutation ran");
   assert.equal(await readFile(join(root, "lib/value.mjs"), "utf8"), "export const value = 1;\n");
 });
 
@@ -285,7 +290,7 @@ test("a refusal that waiting can end prints the command that runs mutate again i
     return error.message;
   });
   const busy = await refusal({ok: false, wait: true, reason: "the machine check says to wait: the game is open"});
-  assert.match(busy, /the machine check says to wait: the game is open\nNo test ran and nothing was mutated\.\nTo wait for it in the render slot queue, .+, run:\n {2}node dist\/shared\/render-slot\.js run -- node scripts\/mutate\.mjs /);
+  assert.match(busy, /the machine check says to wait: the game is open\nNo test ran and nothing was mutated\.\nTo wait for it in the render slot queue, .+, run:\n {2}RENDER_SLOT_CEDE=1 node dist\/shared\/render-slot\.js run -- node scripts\/mutate\.mjs /);
   const orphan = await refusal({ok: false, reason: "this checkout left 1 orphan process(es) (PID 1); run npm run kill-stale"});
   assert.match(orphan, /run npm run kill-stale\nNo test ran and nothing was mutated\.$/);
 });
@@ -317,6 +322,41 @@ test("a mutation whose test starts Chrome runs holding the render slot, which it
   const runs = (await read("seen.txt")).trim().split("\n");
   assert.deepEqual(runs, [`${process.pid} ${process.pid}`, `${process.pid} ${process.pid}`], "the baseline and the mutant ran while this process held the slot, which they inherited");
   assert.equal(await exists(slot), false, "the slot is free once the run ends");
+});
+
+test("the CLI runs a light mutation in the light queue while a render holds the render slot, and one that names the encoder out of it", {timeout: 60_000}, async t => {
+  const root = await cliCheckout(t);
+  await appendFile(join(root, ".git/info/exclude"), "ran\n");
+  const slot = join(await folder(t, "sws-mutate-slot-"), "render-slot");
+  const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {stdio: "ignore"});
+  t.after(() => holder.kill("SIGKILL"));
+  await mkdir(slot);
+  await writeFile(join(slot, "owner.json"), JSON.stringify({pid: holder.pid, repo: "background-creator", command: "npm run stills", startedAt: new Date().toISOString()}));
+  // The stand-in notes whether the light turn was taken as it ran.
+  const body = [
+    "import assert from 'node:assert/strict';",
+    "import {appendFileSync, existsSync} from 'node:fs';",
+    "import test from 'node:test';",
+    "import {value} from '../../lib/value.mjs';",
+    "test('value', () => {",
+    `  appendFileSync(new URL('../../ran', import.meta.url), existsSync(${JSON.stringify(`${slot}-light/owner.json`)}) + ' ');`,
+    "  assert.equal(value, 1);",
+    "});",
+    ""
+  ].join("\n");
+  await mkdir(join(root, "tests/unit"));
+  await writeFile(join(root, "tests/unit/light.test.mjs"), body);
+  // Put together from parts: this file's own plan stays light (isLight reads it).
+  await writeFile(join(root, "tests/unit/encodes.test.mjs"), `// ${["ff", "mpeg"].join("")}\n${body}`);
+  const env = {...process.env, RENDER_SLOT_DIR: slot, MACHINE_CHECK: join(root, "free-machine.py")};
+  for (const name of ["RENDER_SLOT_HELD", "RENDER_SLOT_CEDE", "LIGHT_MUTATIONS_HELD"]) delete env[name];
+  const run = name => spawnSync(process.execPath, ["scripts/mutate.mjs", "lib/value.mjs", "--from", "value = 1", "--to", "value = 2", "--test", `tests/unit/${name}.test.mjs`], {cwd: root, env, encoding: "utf8"});
+  for (const [name, inTurn] of [["light", "true true "], ["encodes", "false false "]]) {
+    await rm(join(root, "ran"), {force: true});
+    const {status, stdout, stderr} = run(name);
+    assert.equal(status, 0, stdout + stderr);
+    assert.equal(await readFile(join(root, "ran"), "utf8"), inTurn, `${name}: the baseline and the mutant`);
+  }
 });
 
 test("a mutation whose test starts no Chrome runs while the machine is busy, without asking it", {timeout: 60_000}, async t => {
