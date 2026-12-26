@@ -85,6 +85,20 @@
       "name": "^geometry needs one"
     },
     {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "} catch { /* The next pass marks the inputs shown now. */ }",
+      "to": "} catch { throw new Error(error); }",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a panel drawn again"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!left) throw new Error(error);",
+      "to": "if (left < -3) throw new Error(error);",
+      "test": "tests/integration/se-editor-create.test.mjs",
+      "name": "^a panel drawn again"
+    },
+    {
       "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
       "from": "    page = await task.newPage();\n",
       "to": "",

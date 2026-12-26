@@ -618,20 +618,27 @@ const readAxes = ({open, axis}) => {
 };
 /**
  * The selected layer's width, height, left and top: written when `write`, one axis at a time with the keyboard's Tab to
- * commit it, and always read back equal to `spec` in the open section.
+ * commit it, and always read back equal to `spec` in the open section. The editor may draw the panel again a moment after
+ * the layer is selected, which drops the marked input or what was typed in it: that axis is marked and written again, up
+ * to `attempts` times. Writing the same number twice is harmless, and nothing is saved yet.
  */
-export async function geometry(page, spec, write, {geometryMs = 5_000, intervalMs = 200} = {}) {
+export async function geometry(page, spec, write, {geometryMs = 5_000, intervalMs = 200, attempts = 3} = {}) {
   const error = 'GEOMETRY_UNCONFIRMED';
   const read = (accept) => until(page, readAxes, {axis: AXIS}, {ms: geometryMs, intervalMs, error,
     accept: (axes) => axes !== null && AXES.every((key) => axisNumber(axes[key]) !== null) && accept(axes)});
   await page.evaluate(readAxes, {axis: AXIS, open: true}).catch(() => null);
   if (write) {
     for (const key of AXES) {
-      if (axisNumber((await read(Boolean))[key]) === spec[key]) continue;
       const input = `[${AXIS}="${key}"]`;
-      await acting(page.fill(input, String(spec[key])), error);
-      await acting(page.press(input, 'Tab'), error);
-      await read((axes) => axisNumber(axes[key]) === spec[key]);
+      const written = (axes) => axisNumber(axes[key]) === spec[key];
+      for (let left = attempts; !written(await read(Boolean)); left -= 1) {
+        if (!left) throw new Error(error);
+        try {
+          await page.fill(input, String(spec[key]));
+          await page.press(input, 'Tab');
+          await read(written);
+        } catch { /* The next pass marks the inputs shown now. */ }
+      }
     }
   }
   await read((axes) => AXES.every((key) => axisNumber(axes[key]) === spec[key]));

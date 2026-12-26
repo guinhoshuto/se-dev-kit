@@ -74,7 +74,7 @@ function repository(name, folders) {
  * The part of Ego's Page the publisher uses, on a Playwright page: a selector must match exactly one element. `calls`
  * keeps every action, and `lose` makes one fail with a raw message, "before" it runs or "after" it did.
  */
-function egoPage(target, faults) {
+function egoPage(target, faults, timeout = 5_000) {
   const wrap = (name, run) => async (...args) => {
     faults.calls.push(name);
     const lost = faults.lose?.(name, ...args);
@@ -82,7 +82,7 @@ function egoPage(target, faults) {
     await run(...args);
     if (lost === "after") throw new Error("Ego: raw failure after");
   };
-  const once = {strict: true, timeout: 5_000};
+  const once = {strict: true, timeout};
   return {
     evaluate: (...args) => target.evaluate(...args),
     goto: wrap("goto", (url) => target.goto(url)),
@@ -328,6 +328,36 @@ test("geometry needs one shown, editable input per axis in the open section, and
     ["hidden", four("1000", "hidden")], ["twice", four("1000") + input("Width", 1000)], ["closed", four("1000"), "aria-expanded=\"false\" aria-controls=\"panel\""]]) {
     await show(html, header);
     await assert.rejects(geometry(ego, spec, false, quick), /^Error: GEOMETRY_UNCONFIRMED$/, name);
+  }
+});
+
+test("a panel drawn again between the mark and the write is marked and written again, and one that never keeps a value stops", {timeout: chromeTimeout(60_000)}, async (t) => {
+  const session = await account(t);
+  if (!session) return;
+  const page = session.watcher;
+  const spec = {width: 1000, height: 180, left: -12, top: 0};
+  const quick = {geometryMs: 400, intervalMs: 50};
+  // New inputs with the values the panel had: neither the mark nor what was typed is kept.
+  const draw = () => page.evaluate(() => {
+    document.getElementById("panel").innerHTML = [["Width", 290], ["Height", 180], ["Left", -12], ["Top", 0]]
+      .map(([label, value]) => `<div><input type="text" aria-label="${label}" value="${value}"></div>`).join("");
+  });
+  const width = () => page.evaluate(() => document.querySelector("[aria-label=Width]").value);
+  await page.setContent("<button aria-expanded=\"true\" aria-controls=\"panel\">Position, size and style</button><form id=\"panel\"></form>");
+  for (const [action, times, fills] of [["fill", 1, 2], ["press", 1, 2], ["fill", Infinity, 3]]) {
+    const faults = {calls: []};
+    const ego = egoPage(page, faults, 300);
+    let drawn = 0;
+    const redrawn = {...ego, [action]: async (...args) => {
+      if ((drawn += 1) <= times) await draw();
+      return ego[action](...args);
+    }};
+    await draw();
+    const writing = geometry(redrawn, spec, true, quick);
+    if (times === 1) await writing;
+    else await assert.rejects(writing, /^Error: GEOMETRY_UNCONFIRMED$/);
+    assert.equal(await width(), times === 1 ? "1000" : "290", action);
+    assert.equal(faults.calls.filter((name) => name === "fill").length, fills, action);
   }
 });
 
