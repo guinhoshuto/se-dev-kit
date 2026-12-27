@@ -258,6 +258,55 @@
       "to": "    } catch (error) {\n      throw error;\n    }",
       "test": "tests/unit/run-tests.test.mjs",
       "name": "^the history counts each test's failures"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "code: failed.length ? 1 : 3}",
+      "to": "code: 1}",
+      "test": "tests/unit/run-tests.test.mjs",
+      "name": "^a repeated file the gate refuses"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "code: failed.length ? 1 : 3}",
+      "to": "code: 3}",
+      "test": "tests/unit/run-tests.test.mjs",
+      "name": "^a repeated file the gate refuses"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": " run(s) done: ${allowed.reason}`",
+      "to": " run(s) done`",
+      "test": "tests/unit/run-tests.test.mjs",
+      "name": "^a repeated file the gate refuses"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "${path}: ${run - 1} of ${count}",
+      "to": "${path}: ${run} of ${count}",
+      "test": "tests/unit/run-tests.test.mjs",
+      "name": "^a repeated file the gate refuses"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "NOT COVERED: ${path}: ",
+      "to": "Stopped: ${path}: ",
+      "test": "tests/unit/run-tests.test.mjs",
+      "name": "^a repeated file the gate refuses"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "const allowed = browser ? await gateFor() :",
+      "to": "const allowed = false ? await gateFor() :",
+      "test": "tests/unit/run-tests.test.mjs",
+      "name": "^a repeated file the gate refuses"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "    } finally {\n      allowed.release();\n    }\n    const {code, seconds, failures, launchRetries: retries}",
+      "to": "    } finally {\n    }\n    const {code, seconds, failures, launchRetries: retries}",
+      "test": "tests/unit/run-tests.test.mjs",
+      "name": "^a repeated file the gate refuses"
     }
   ]
 }

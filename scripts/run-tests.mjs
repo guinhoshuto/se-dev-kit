@@ -17,7 +17,9 @@
 // - every finished suite adds a line to the live checkout's .cache/test-history.jsonl, which --history counts.
 //
 //   node scripts/run-tests.mjs <suite>...        suites: unit, integration, web, web:browser
-//   node scripts/run-tests.mjs --repeat <file> <count>
+//   node scripts/run-tests.mjs --repeat <file> <count>   exits 0 when every run passed, 1 when one failed, 2 on wrong
+//     usage, 3 when the machine gate refused a run and none before it failed: its last line is then
+//     `NOT COVERED: <file>: <done> of <count> run(s) done: <reason>`, which a refusal after a failed run prints too (#110)
 //   node scripts/run-tests.mjs --history
 import {execFileSync, spawn} from 'node:child_process';
 import {createWriteStream} from 'node:fs';
@@ -346,33 +348,41 @@ async function printHistory() {
   return 0;
 }
 
-async function repeat(file, countText) {
+/**
+ * Runs one test file `countText` times. A run the gate refuses ends the runs: it tested nothing, so it is NOT COVERED
+ * (code 3), not a failure, unless an earlier run failed. The options are runSuites' own, replaceable for tests.
+ */
+export async function repeat(file, countText, {gateFor = gate, run: runFile = execute, newDirectory = newRunDirectory, log = console.log} = {}) {
   const count = Number(countText ?? 5);
   if (!file || !Number.isInteger(count) || count < 1 || count > 100) throw new Error('Usage: npm run test:repeat -- <test file> [count 1-100, default 5]');
   const {path, suite: base} = suiteForFile(file);
   await warnOnUnsupportedNode();
   const browser = base.browser || BROWSER_TEST.test(await readFile(join(ROOT, path), 'utf8'));
   const suite = {...base, browser, flags: []};
-  const directory = await newRunDirectory();
-  console.log(`Repeating ${path} ${count} time(s)${browser ? ', behind the machine gate' : ''}. Logs: ${relative(ROOT, directory)}/`);
+  const directory = await newDirectory();
+  log(`Repeating ${path} ${count} time(s)${browser ? ', behind the machine gate' : ''}. Logs: ${relative(ROOT, directory)}/`);
   const failed = [];
   for (let run = 1; run <= count; run += 1) {
-    const allowed = browser ? await gate() : {ok: true, release: () => {}};
-    for (const warning of allowed.warnings ?? []) console.log(`Warning: ${warning}`);
-    if (!allowed.ok) { console.log(`Stopped before run ${run}: ${allowed.reason}`); return {failed, ran: run - 1, code: 1}; }
+    const allowed = browser ? await gateFor() : {ok: true, release: () => {}};
+    for (const warning of allowed.warnings ?? []) log(`Warning: ${warning}`);
+    if (!allowed.ok) {
+      log(`NOT COVERED: ${path}: ${run - 1} of ${count} run(s) done: ${allowed.reason}`);
+      // 3 is EXIT.notCovered of gate.mjs, which imports this file; the unit test compares the two.
+      return {failed, ran: run - 1, code: failed.length ? 1 : 3};
+    }
     let outcome;
     try {
-      outcome = await execute(`run ${run}`, suite, [path], join(directory, `run-${run}.log`));
+      outcome = await runFile(`run ${run}`, suite, [path], join(directory, `run-${run}.log`));
     } finally {
       allowed.release();
     }
     const {code, seconds, failures, launchRetries: retries} = outcome;
-    console.log(`run ${run}: ${code === 0 ? 'passed' : 'FAILED'} in ${seconds.toFixed(1)} s${retrying(retries)}`);
-    for (const line of retries) console.log(line);
+    log(`run ${run}: ${code === 0 ? 'passed' : 'FAILED'} in ${seconds.toFixed(1)} s${retrying(retries)}`);
+    for (const line of retries) log(line);
     await recordSuite({suite: path, status: code === 0 ? 'passed' : 'failed', seconds: Number(seconds.toFixed(1)), log: relative(ROOT, join(directory, `run-${run}.log`)), failures, launchRetries: retries.length});
     if (code !== 0) failed.push(run);
   }
-  console.log(`${path}: ${count - failed.length}/${count} passed${failed.length ? `; failed runs: ${failed.join(', ')} (run-<n>.log)` : ''}.`);
+  log(`${path}: ${count - failed.length}/${count} passed${failed.length ? `; failed runs: ${failed.join(', ')} (run-<n>.log)` : ''}.`);
   return {failed, ran: count, code: failed.length ? 1 : 0};
 }
 

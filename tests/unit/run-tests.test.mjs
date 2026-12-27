@@ -11,7 +11,7 @@ import {fileURLToPath} from "node:url";
 
 import {historyDir} from "../../dist/shared/render-slot.js";
 import {browserGate, diskFloor} from "../../scripts/lib/machine.mjs";
-import {LAUNCH_RERUNS, SUITES, execute, gate, leftovers, nodeArgs, runSuites, suiteEnvironment, suiteForFile, takeBrowserSlot} from "../../scripts/run-tests.mjs";
+import {LAUNCH_RERUNS, SUITES, execute, gate, leftovers, nodeArgs, repeat, runSuites, suiteEnvironment, suiteForFile, takeBrowserSlot} from "../../scripts/run-tests.mjs";
 import {failedTests, historyFile, historyReport, launchRetries, launchTimeoutFiles, readHistory} from "../../scripts/lib/test-history.mjs";
 import {chainRound, queueHolds} from "../fixtures/runner/ceding-chain.mjs";
 import {EXIT, notCoveredSuites, runGate} from "../../scripts/gate.mjs";
@@ -296,6 +296,57 @@ test("a browser suite the gate skipped is NOT COVERED with the step that runs it
   // The step's script runs exactly the browser suites, each through this gate's queue.
   const {scripts} = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
   assert.match(scripts["test:browser"], new RegExp(`node scripts/run-tests\\.mjs ${Object.keys(SUITES).filter((name) => SUITES[name].browser).join(" ")}$`));
+});
+
+test("a repeated file the gate refuses is NOT COVERED with the runs done and the reason, and exits 3 unless an earlier run failed", async () => {
+  const file = "tests/integration/tutorial.test.mjs";
+  const reason = "only 2.9 GiB free on the volume of /work; browser suites need 3.0 GiB";
+  // One code per run the gate allows; it refuses the run after them.
+  const repeated = async (codes, count) => {
+    const lines = [];
+    const ran = [];
+    let gates = 0;
+    let held = 0;
+    const result = await repeat(file, String(count), {
+      gateFor: async () => {
+        gates += 1;
+        if (gates > codes.length) return {ok: false, cause: "disk", reason};
+        held += 1;
+        return {ok: true, release: () => { held -= 1; }};
+      },
+      run: async (label, suite, files) => {
+        assert.equal(held, 1, "a run holds the slot");
+        ran.push([label, ...files]);
+        return {code: codes[ran.length - 1], seconds: 0.5, failures: [], launchRetries: []};
+      },
+      // Nothing is written there: run is fake.
+      newDirectory: async () => join(tmpdir(), "sws-runner-unused"),
+      // Never the console: the gate reads npm test's `NOT COVERED: ` lines as suite names.
+      log: (line) => lines.push(line)
+    });
+    assert.equal(held, 0, "every slot taken is given back");
+    return {...result, runs: ran, last: lines.at(-1), text: lines.join("\n")};
+  };
+
+  // A run refused for low disk exited 1, as a test that failed does (#110).
+  const none = await repeated([], 5);
+  assert.deepEqual({code: none.code, ran: none.ran, failed: none.failed, runs: none.runs}, {code: EXIT.notCovered, ran: 0, failed: [], runs: []});
+  assert.equal(none.last, `NOT COVERED: ${file}: 0 of 5 run(s) done: ${reason}`);
+
+  const passed = await repeated([0], 3);
+  assert.deepEqual({code: passed.code, ran: passed.ran, failed: passed.failed, runs: passed.runs}, {code: EXIT.notCovered, ran: 1, failed: [], runs: [["run 1", file]]});
+  assert.equal(passed.last, `NOT COVERED: ${file}: 1 of 3 run(s) done: ${reason}`);
+
+  // A failure the runs did see outweighs the refusal.
+  const failed = await repeated([1], 3);
+  assert.deepEqual({code: failed.code, ran: failed.ran, failed: failed.failed}, {code: EXIT.failed, ran: 1, failed: [1]});
+  assert.equal(failed.last, passed.last);
+
+  for (const [codes, code, last] of [[[0, 0], EXIT.passed, `${file}: 2/2 passed.`], [[1, 0], EXIT.failed, `${file}: 1/2 passed; failed runs: 1 (run-<n>.log).`]]) {
+    const whole = await repeated(codes, 2);
+    assert.deepEqual({code: whole.code, ran: whole.ran, last: whole.last}, {code, ran: 2, last});
+    assert.doesNotMatch(whole.text, /NOT COVERED/);
+  }
 });
 
 test("the gate takes the slot before the machine check and gives it back at once when the check refuses for a reason waiting cannot end", async (t) => {
