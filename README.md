@@ -91,6 +91,8 @@ npm run verify:bundle
 
 `npm run gate` runs the four in order, the build in the render-slot queue, then the mutation plans the branch changes against `origin/main` as of the last fetch (the local `main` without that ref; `git fetch` first), and stops at the first failure. In that queue the browser suites, the build and the plans whose tests may start Chrome, render or call FFmpeg let a product render that comes later go first, for up to 90 minutes from when they came, then keep their place; the other plans wait only for each other, one run at a time on the machine (`~/.cache/light-mutations`). After a failure on a cause outside the change, `npm run gate -- --resume` reruns only what did not pass: on the same commit and with the same plans it reuses each step and `npm test` suite recorded passed in `.cache/gate/<commit>/state.json`, keeps their logs, and prints a `Resume` line naming what it reused, from which run, and what it ran now; another commit or other plans run every step.
 
+`npm run test:repeat -- <file> [count]` runs one test file `count` times (1 to 100, default 5), a file that starts Chrome behind the machine gate, to hunt an intermittent test. It exits 0 when every run passed, 1 when a run failed, 2 on wrong usage, and 3 when the machine gate refused a run and none before it failed: the runs stop there, and the last line, `NOT COVERED: <file>: <done> of <count> run(s) done: <reason>`, says how many were done and why. After a failed run, a refusal still exits 1 and prints that line.
+
 `verify:bundle` checks that the traced sample media list, import, preview, job, and workflow functions and the npm package contain every file in `sample-media/manifest.json`.
 
 For the production-browser workflow, keep this server running in one terminal:
