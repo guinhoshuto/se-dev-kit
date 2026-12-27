@@ -4,7 +4,7 @@
 //   gate, holding the machine-wide render slot (~/.cache/render-slot, shared with background-creator):
 //   they wait for it in the queue, and for a free machine, up to four hours, and are skipped with the
 //   reason when the disk is low, this checkout left an orphan, or that wait runs out, NOT COVERED with
-//   the step that runs them;
+//   the step that runs them; a product render that comes meanwhile goes first, for up to 90 minutes (HAR-817);
 // - the run stops at the first suite that fails, and names each suite after it NOT COVERED, with the command
 //   that runs them;
 // - each suite gets a temporary folder of its own (TMPDIR), which must be empty when the suite ends,
@@ -28,6 +28,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {isEntryPoint} from './lib/entry-point.mjs';
 import {TEST_FLOOR, browserGate, diskFloor} from './lib/machine.mjs';
+import {cedeOptions} from './lib/slot-turns.mjs';
 import {appendHistory, failedTests, historyFile, historyReport, launchRetries, launchTimeoutFiles, notCoveredTests, readHistory} from './lib/test-history.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -90,11 +91,13 @@ export const leftovers = entries => entries.filter(entry => !/^tsx-\d+$/.test(en
  * The machine-wide render slot for one browser suite. It waits its turn in the queue, up to SLOT_WAIT_MS from
  * `since`, the moment it first came, which keeps its place after it gave the slot back; `wait: false` answers at once,
  * and a refusal that waiting can end (the slot held, or others ahead in the queue) says `wait`, as the machine gate does.
+ * In the queue it cedes its turn to a product render for up to 90 min from `since`, then keeps its place (HAR-817); with
+ * `wait: false` it does not cede, or it would refuse the free slot that npm run wait-free left for it.
  */
 export async function takeBrowserSlot(options = {}) {
-  const {acquireRenderSlot} = await import('../dist/shared/render-slot.js');
+  const slotModule = await import('../dist/shared/render-slot.js');
   try {
-    const slot = await acquireRenderSlot({command: `node scripts/run-tests.mjs ${process.argv.slice(2).join(' ')}`.trim(), repo: 'se-dev-kit', waitLimitMs: SLOT_WAIT_MS, ...options});
+    const slot = await slotModule.acquireRenderSlot({...(options.wait === false ? {} : cedeOptions(slotModule)), command: `node scripts/run-tests.mjs ${process.argv.slice(2).join(' ')}`.trim(), repo: 'se-dev-kit', waitLimitMs: SLOT_WAIT_MS, ...options});
     return {ok: true, release: slot.release};
   } catch (error) {
     return {ok: false, reason: error instanceof Error ? error.message : String(error), ...(error?.code === 'RENDER_SLOT_BUSY' ? {wait: true} : {})};
@@ -146,9 +149,11 @@ export async function gate({
   let minFreeBytes;
   try {minFreeBytes = floor();} catch (error) {return {ok: false, cause: 'floor', reason: error instanceof Error ? error.message : String(error)};}
   const since = Date.now();
+  // One for every take, as render-slot.js run keeps it: a suite says once that it ceded until its limit.
+  const cession = {from: since, ms: 0, to: new Set(), ahead: new Set()};
   let said = '';
   for (let gaveBack = 0; ; gaveBack += 1) {
-    const slot = await take({since, wait, waitLimitMs: Math.max(0, waitLimitMs - (Date.now() - since))});
+    const slot = await take({since, wait, cession, waitLimitMs: Math.max(0, waitLimitMs - (Date.now() - since))});
     if (!slot.ok) return gaveBack ? {...slot, reason: `${slot.reason} It had given the slot back ${gaveBack}× since ${new Date(since).toISOString()}, the machine busy: ${said}.`} : slot;
     let result;
     // A Chrome the previous suite's exit just killed can still be listed for a moment.

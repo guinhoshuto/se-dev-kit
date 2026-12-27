@@ -18,7 +18,12 @@
  * the machine check, and holds the slot until its last test ends; the tests inherit it
  * (RENDER_SLOT_HELD). A held slot or a busy machine stops the run before any test or mutation, and it prints
  * the command that runs it again in the render slot queue (render-slot.js run), which a chain of the harness that
- * cedes (hold --ceder, HAR-301) lets in between two of its steps.
+ * cedes (hold --ceder, HAR-301) lets in between two of its steps, and which cedes its turn to a product render for up to 90 min.
+ *
+ * A run whose tests may start no Chrome, render nothing and call no ffmpeg (isLight) stays out of that queue: it waits only for
+ * the other light runs of the machine, one at a time, then for the disk, the memory, the game and renders outside the slot
+ * (scripts/lib/slot-turns.mjs, HAR-817). A run with a test that calls ffmpeg but starts no Chrome runs at once, as before;
+ * npm run gate puts it in the render slot queue.
  *
  * Exit codes: 0 every mutation was killed; 1 at least one survived; 2 usage or setup error, or no free
  * machine for a test that starts Chrome (nothing was judged and every file is back); 3 a file could
@@ -26,11 +31,12 @@
  */
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {lstat, mkdir, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 import {dirname, isAbsolute, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isEntryPoint} from './lib/entry-point.mjs';
+import {TurnError, cedeEnv, inLightTurn} from './lib/slot-turns.mjs';
 import {SUITES, gate, takeBrowserSlot} from './run-tests.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,6 +64,8 @@ A test under tests/integration starts Chrome: the run then holds the render slot
 once the machine check says the machine is free, as a browser suite of npm test does; otherwise it stops
 before anything runs and, when waiting can end that (the slot held, a busy machine), prints the command that
 runs it again waiting in the render slot queue.
+A run whose tests start no Chrome, render nothing and call no ffmpeg waits instead for the other such runs of
+the machine, one at a time (~/.cache/light-mutations), and then for the disk, the memory and the game.
 A plan is a JSON array of {file, from, to, test, name?, occurrences?}, or {"mutations": [...]}.
 Exit codes: 0 all killed, 1 some survived, 2 usage or setup error or no free machine, 3 a file could not be restored.`;
 
@@ -128,6 +136,15 @@ export async function checkMutation(raw, index, root) {
 
 /** A test file of a suite whose every test starts Chrome (tests/integration); mutate skips the [browser] web tests. */
 export const opensChrome = test => Object.values(SUITES).some(suite => suite.browser && !suite.tagged && test.startsWith(`${suite.dir}/`));
+
+/**
+ * What a test file says when it may open Chrome, render or call ffmpeg. Measured on 2026-12-26 with a spy in the place of
+ * ffmpeg over the whole unit suite: it catches the 13 files that call it and the 2 that start Chrome. It reads the text, so it
+ * also holds files that only name one of them: a doubt waits for the render slot.
+ */
+const HEAVY = /\bff(?:mpeg|probe)\b|playwright|cli\/index|\bcapture\/|doctor/;
+/** Whether every one of these test files stays out of the render slot's queue. */
+export const isLight = (tests, root) => tests.length > 0 && tests.every(test => !opensChrome(test) && !HEAVY.test(readFileSync(resolve(root, test), 'utf8')));
 
 /** The test runner's gate for a browser suite, without its wait: the render slot, taken at once, then the machine check. */
 const machineGate = () => gate({wait: false, take: options => takeBrowserSlot({...options, command: `node scripts/mutate.mjs ${process.argv.slice(2).join(' ')}`.trim().slice(0, 200)})});
@@ -341,8 +358,8 @@ export async function mutate(mutations, {root = ROOT, build = buildEngine, allow
     if (chrome) {
       const allowed = await machine();
       // A chain of the harness that holds the slot step by step (hold --ceder) leaves no free slot to take without
-      // waiting: in the queue, as a product job, the same run goes in between two of its steps (#14).
-      const again = allowed.wait ? `\nTo wait for it in the render slot queue, which a chain of the harness lets in between two of its steps, run:\n  node dist/shared/render-slot.js run -- node scripts/mutate.mjs ${process.argv.slice(2).map(shellWord).join(' ')}` : '';
+      // waiting: in the queue, the same run goes in between two of its steps, in the order they came (#14, HAR-817).
+      const again = allowed.wait ? `\nTo wait for it in the render slot queue, which a chain of the harness lets in between two of its steps, run:\n  ${Object.entries(cedeEnv(resolve(ROOT, 'dist/shared/render-slot.js'))).map(([name, value]) => `${name}=${value} `).join('')}node dist/shared/render-slot.js run -- node scripts/mutate.mjs ${process.argv.slice(2).map(shellWord).join(' ')}` : '';
       usage(allowed.ok, `${chrome.test} starts Chrome, and the machine is not free for it: ${allowed.reason}\nNo test ran and nothing was mutated.${again}`);
       slot = allowed;
     }
@@ -430,12 +447,17 @@ async function main() {
     if (options.help) {console.log(HELP); return;}
     const mutations = options.planPath ? await readPlan(options.planPath) : options.mutations;
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => {restoreNow(); process.exit(130);});
-    const {code, results} = await mutate(mutations, {allowLiveCheckout: options.allowLiveCheckout, timeoutMs: options.timeoutMs});
+    const run = () => mutate(mutations, {allowLiveCheckout: options.allowLiveCheckout, timeoutMs: options.timeoutMs});
+    // A plan with an error answers before any wait. Under a render slot it inherits, the run is already in its turn.
+    const tests = [];
+    for (const [index, raw] of mutations.entries()) tests.push((await checkMutation(raw, index, ROOT)).test);
+    const light = !process.env.RENDER_SLOT_HELD && isLight(tests, ROOT);
+    const {code, results} = await (light ? inLightTurn(run, {command: `node scripts/mutate.mjs ${process.argv.slice(2).join(' ')}`.trim().slice(0, 200)}) : run());
     console.log(`${results.filter(result => result.killed).length} of ${results.length} mutation(s) killed.`);
     process.exitCode = code;
   } catch (error) {
     if (error instanceof RestoreError) {console.error(`RESTORE FAILED: ${error.message}`); process.exitCode = EXIT.restore; return;}
-    console.error(error instanceof UsageError ? error.message : error instanceof Error ? error.stack : String(error));
+    console.error(error instanceof UsageError || error instanceof TurnError ? error.message : error instanceof Error ? error.stack : String(error));
     process.exitCode = EXIT.usage;
   }
 }

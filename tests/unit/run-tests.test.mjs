@@ -132,7 +132,7 @@ test("a browser suite waits in the queue for a held render slot and takes it whe
   assert.equal(await exists(dir), false);
 });
 
-test("a browser suite that comes while a chain of the harness that cedes holds the slot goes in between two of its rounds, ahead of the round already waiting", {timeout: 60_000}, async (t) => {
+test("a browser suite that comes while a chain of the harness that cedes holds the slot goes in between two of its rounds, after the round already waiting and ahead of the next", {timeout: 60_000}, async (t) => {
   const dir = await slotFolder(t);
   const env = {...process.env, RENDER_SLOT_DIR: dir};
   for (const name of ["RENDER_SLOT_HELD", "RENDER_SLOT_CEDE"]) delete env[name];
@@ -141,17 +141,22 @@ test("a browser suite that comes while a chain of the harness that cedes holds t
   await first.holding;
   const second = chainRound(t, {script, label: "chain.2", env});
   await queueHolds(dir, 1);
-  let secondHeld = false;
-  second.holding.then(() => { secondHeld = true; });
   const allowed = gate({take: (options) => takeBrowserSlot({...options, dir, pollMs: 50, log: () => {}}), check: async () => ({ok: true}), pauseMs: 0});
   await queueHolds(dir, 2);
+  // Both cede to a product render (HAR-817), so they go in the order they came.
   first.round.kill("SIGTERM");
+  await second.holding;
+  const third = chainRound(t, {script, label: "chain.3", env});
+  let thirdHeld = false;
+  third.holding.then(() => { thirdHeld = true; });
+  await queueHolds(dir, 2);
+  second.round.kill("SIGTERM");
   const taken = await Promise.race([allowed, sleep(15_000, {ok: false, reason: "no slot within 15 s"}, {ref: false})]);
   assert.equal(taken.ok, true, taken.reason);
   assert.equal(await ownerPid(dir), process.pid);
-  assert.equal(secondHeld, false, "the chain's next round, first by place, let the suite go first");
+  assert.equal(thirdHeld, false, "the round that came after the suite waits for it");
   taken.release();
-  await second.holding;
+  await third.holding;
 });
 
 test("while the machine is busy the gate gives the slot back and asks again in its place, then runs; it gives up at its limit, and without wait at once", {timeout: 30_000}, async (t) => {

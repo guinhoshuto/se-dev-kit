@@ -14,9 +14,10 @@
  *
  * The gate runs no machine check (maquina_livre.py) of its own before a step, and no step has a timeout: npm test's
  * runner waits for that check before each browser suite, and again after a Chrome launch that ran out of its time
- * twice (#46), so nothing goes in front of the gate. The browser suites of npm test, the build and a plan that starts
- * Chrome wait in the render-slot queue, which moves in the order the waiters came and lets them in between two steps
- * of a chain that cedes. A hand-written chain that waited on
+ * twice (#46), so nothing goes in front of the gate. The browser suites of npm test, the build and a plan whose tests may
+ * start Chrome, render or call ffmpeg wait in the render-slot queue, which moves in the order the waiters came, between two
+ * steps of a chain of the harness too; they cede their turn to a product render for up to 90 min, then keep their place
+ * (HAR-817). Any other plan waits only for the other light mutations of the machine (mutate.mjs). A hand-written chain that waited on
  * `maquina_livre.py --esperar` before the build stood still while that queue moved (86 min before each build, #38).
  * Only when npm test left browser suites NOT COVERED for low disk, and every step passed, does the gate ask that check
  * once, right after npm test and in text mode, for its disk-sweep dry run line of that drop, which the last line quotes
@@ -36,7 +37,8 @@ import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isEntryPoint} from './lib/entry-point.mjs';
 import {machineCheckScript} from './lib/machine.mjs';
-import {opensChrome} from './mutate.mjs';
+import {cedeEnv} from './lib/slot-turns.mjs';
+import {isLight} from './mutate.mjs';
 import {SUITES} from './run-tests.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -123,12 +125,15 @@ export function changedPlans({root = ROOT, base = gateBase({root})} = {}) {
   return names.split('\n').filter(path => /^tests\/.+\.mutations\.json$/.test(path)).sort();
 }
 
-/** Whether a mutation of the plan runs a test that starts Chrome; a plan that does not parse is left to mutate to refuse. */
-export function planOpensChrome(root, plan) {
+/**
+ * Whether a test of the plan may start Chrome, render or call ffmpeg (isLight in mutate.mjs); a plan that does not parse, or
+ * that names a test that is not there, is left to mutate to refuse.
+ */
+export function planIsHeavy(root, plan) {
   try {
     const value = JSON.parse(readFileSync(resolve(root, plan), 'utf8'));
     const list = Array.isArray(value) ? value : value?.mutations;
-    return Array.isArray(list) && list.some(mutation => typeof mutation?.test === 'string' && opensChrome(mutation.test));
+    return Array.isArray(list) && list.length > 0 && !isLight(list.map(mutation => mutation.test), root);
   } catch {
     return false;
   }
@@ -137,7 +142,7 @@ export function planOpensChrome(root, plan) {
 const logName = name => `${name.replace(/^mutate tests\//, 'mutate-').replace(/\.mutations\.json$/, '').replace(/[^\w.-]+/g, '-')}.log`;
 
 /** The steps in their order, each with its command, its arguments and its log file name. */
-export function gateSteps({root = ROOT, plans = [], chrome = plan => planOpensChrome(root, plan)} = {}) {
+export function gateSteps({root = ROOT, plans = [], heavy = plan => planIsHeavy(root, plan)} = {}) {
   const steps = [
     {name: 'typecheck', command: 'npm', args: ['run', 'typecheck']},
     {name: 'npm test', command: 'npm', args: ['test']},
@@ -145,7 +150,7 @@ export function gateSteps({root = ROOT, plans = [], chrome = plan => planOpensCh
     {name: 'verify:bundle', command: 'npm', args: ['run', 'verify:bundle']},
     ...plans.map(plan => {
       const mutate = ['scripts/mutate.mjs', '--plan', plan];
-      return {name: `mutate ${plan}`, plan, command: 'node', args: chrome(plan) ? [SLOT, 'run', '--', 'node', ...mutate] : mutate};
+      return {name: `mutate ${plan}`, plan, command: 'node', args: heavy(plan) ? [SLOT, 'run', '--', 'node', ...mutate] : mutate};
     })
   ];
   return steps.map(step => ({...step, log: logName(step.name)}));
@@ -249,12 +254,17 @@ async function saveState(directory, state) {
 let current;
 let stopSignal;
 
-/** Runs one step as a child (no shell), its stdout and stderr to its log; resolves with its exit code and its output's tail. */
+/**
+ * Runs one step as a child (no shell), its stdout and stderr to its log; resolves with its exit code and its output's tail.
+ * A step that waits in the render slot's queue cedes its turn to a product render, for up to 90 min (HAR-817): asked of dist/
+ * as the step starts, since npm test builds it.
+ */
 export function runStep(step, {root, logPath}) {
   return new Promise(done => {
     const out = createWriteStream(logPath);
     let output = '';
-    const child = spawn(step.command === 'node' ? process.execPath : step.command, step.args, {cwd: root, stdio: ['ignore', 'pipe', 'pipe']});
+    const env = {...process.env, ...(step.args[0] === SLOT ? cedeEnv(resolve(root, SLOT)) : {})};
+    const child = spawn(step.command === 'node' ? process.execPath : step.command, step.args, {cwd: root, env, stdio: ['ignore', 'pipe', 'pipe']});
     current = child;
     const collect = chunk => {out.write(chunk); output = (output + chunk).slice(-1_000_000);};
     child.stdout.setEncoding('utf8').on('data', collect);

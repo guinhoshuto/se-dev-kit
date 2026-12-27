@@ -1,0 +1,130 @@
+{
+  "mutations": [
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "cedeOptions(slotModule)), command",
+      "to": "{}), command",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "a browser suite waiting"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "options.wait === false ? {} : cedeOptions",
+      "to": "false ? {} : cedeOptions",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "without waiting"
+    },
+    {
+      "file": "scripts/run-tests.mjs",
+      "from": "since, wait, cession, waitLimitMs",
+      "to": "since, wait, waitLimitMs",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "a suite that gives the slot back"
+    },
+    {
+      "file": "scripts/lib/slot-turns.mjs",
+      "from": ", cedeLimitMs: CEDE_LIMIT_MS",
+      "to": "",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "a browser suite waiting"
+    },
+    {
+      "file": "scripts/lib/slot-turns.mjs",
+      "from": "CEDE_LIMIT_MS === undefined ? {} : {cede",
+      "to": "false ? {} : {cede",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "a render-slot module"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "step.args[0] === SLOT ? cedeEnv",
+      "to": "false ? cedeEnv",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "the gate's build"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "from": "step.args[0] === SLOT ? cedeEnv",
+      "to": "true ? cedeEnv",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "the gate's build"
+    },
+    {
+      "file": "scripts/lib/slot-turns.mjs",
+      "from": "/\\bCEDE_LIMIT_MS\\b/.test(readFileSync(script, 'utf8'))",
+      "to": "readFileSync(script, 'utf8')",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "the gate's build"
+    },
+    {
+      "file": "scripts/mutate.mjs",
+      "from": "tests.length > 0 && tests.every(",
+      "to": "tests.length > 0 && tests.some(",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "a test that may start Chrome"
+    },
+    {
+      "file": "scripts/mutate.mjs",
+      "from": "\\bff(?:mpeg|probe)\\b|",
+      "to": "",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "the gate's build"
+    },
+    {
+      "file": "scripts/mutate.mjs",
+      "from": "!opensChrome(test) && !HEAVY",
+      "to": "!HEAVY",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "the gate's build"
+    },
+    {
+      "file": "scripts/lib/slot-turns.mjs",
+      "from": "`${env.RENDER_SLOT_DIR}-light`",
+      "to": "env.RENDER_SLOT_DIR",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "in its turn"
+    },
+    {
+      "file": "scripts/lib/slot-turns.mjs",
+      "from": "  } finally {\n    delete process.env.RENDER_SLOT_HELD;\n  }",
+      "to": "  }",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "two light runs"
+    },
+    {
+      "file": "scripts/lib/slot-turns.mjs",
+      "from": "process.env.RENDER_SLOT_HELD = process.env[LIGHT_HELD];",
+      "to": "void 0;",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "two light runs"
+    },
+    {
+      "file": "scripts/lib/slot-turns.mjs",
+      "from": "      await outside();\n",
+      "to": "",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "in its turn"
+    },
+    {
+      "file": "scripts/lib/slot-turns.mjs",
+      "from": "code === 0 || code === 4",
+      "to": "code === 0",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "in its turn"
+    },
+    {
+      "file": "scripts/mutate.mjs",
+      "from": "(light ? inLightTurn(run,",
+      "to": "(false ? inLightTurn(run,",
+      "test": "tests/unit/mutate.test.mjs",
+      "name": "the CLI runs a light mutation"
+    },
+    {
+      "file": "scripts/mutate.mjs",
+      "from": "!process.env.RENDER_SLOT_HELD && isLight(tests, ROOT)",
+      "to": "!process.env.RENDER_SLOT_HELD",
+      "test": "tests/unit/mutate.test.mjs",
+      "name": "the CLI runs a light mutation"
+    }
+  ]
+}
