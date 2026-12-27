@@ -1,0 +1,116 @@
+{
+  "mutations": [
+    {
+      "file": "src/validation/project.ts",
+      "from": "diagnostics.push(...catalogLimitDiagnostics(project));",
+      "to": "void catalogLimitDiagnostics;",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "50 scenes and 50 fixtures"
+    },
+    {
+      "file": "src/validation/project.ts",
+      "from": "diagnostics.push(...catalogLimitDiagnostics(project));",
+      "to": "void catalogLimitDiagnostics;",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "the validate command warns"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "status: \"warning\"",
+      "to": "status: \"error\"",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "the validate command warns"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "> CATALOG_MAX_ITEMS)",
+      "to": ">= CATALOG_MAX_ITEMS)",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "exactly 48"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "CATALOG_MAX_ITEMS = 48;",
+      "to": "CATALOG_MAX_ITEMS = 49;",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "each kind counts"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "CATALOG_MAX_ITEMS = 48;",
+      "to": "CATALOG_MAX_ITEMS = 49;",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 48"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "\"themes\"",
+      "to": "\"scenes\"",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "each kind counts"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "\"fixtures\"",
+      "to": "\"themes\"",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "each kind counts"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "\"scenes\"",
+      "to": "\"themes\"",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "each kind counts"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "\"scenarios\"",
+      "to": "\"themes\"",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "each kind counts"
+    },
+    {
+      "file": "src/validation/catalog-limit.ts",
+      "from": "\"recipes\"",
+      "to": "\"themes\"",
+      "test": "tests/unit/catalog-limit.test.mjs",
+      "name": "each kind counts"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "themeSchema).max(CATALOG_MAX_ITEMS)",
+      "to": "themeSchema)",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 48"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "fixtureSchema).max(CATALOG_MAX_ITEMS)",
+      "to": "fixtureSchema)",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 48"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "sceneSchema).max(CATALOG_MAX_ITEMS)",
+      "to": "sceneSchema)",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 48"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "scenarioSchema).max(CATALOG_MAX_ITEMS)",
+      "to": "scenarioSchema)",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 48"
+    },
+    {
+      "file": "lib/schema.ts",
+      "from": "recipeSchema).max(CATALOG_MAX_ITEMS)",
+      "to": "recipeSchema)",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import takes 48"
+    }
+  ]
+}

@@ -191,6 +191,10 @@ Recipes expand cross products of scenes, themes, backgrounds, viewports, and cam
 }
 ```
 
+A video needs an even width and height, because both pixel formats (`yuv420p`, the default, and `yuva420p`) are 4:2:0. The size is the scene's `crop`, or its `output` without one, or the viewport without either. `validate` reports an odd one as the error `VIDEO_DIMENSIONS_INVALID`, with the recipe, the scene, and the nearest even size, and `dev`, which starts only without validation errors, does not start; a render refuses it too, with the same check.
+
+The Studio import takes at most 48 themes, fixtures, scenes, scenarios, and recipes, each. Above that, `validate` prints the warning `CATALOG_IMPORT_LIMIT` with the counts and its exit code does not change, because a local render has no such limit. The skill client's `--recipes <id,...>` imports a part of the config: those recipes and the scenes, themes, and fixtures they use, without scenarios.
+
 Run `render --dry-run` to inspect the exact variant names, output targets, and estimated disk use (`plan.estimate`, `plan.disk`) before starting a browser.
 
 `keepFrames` is optional and defaults to `false`: after a validated encode, the PNG frames and `frames.json` are deleted and the manifest keeps their list and hashes. Set it to `true` to keep them for inspection or post-processing (loop cuts, posters, stills, a higher-quality re-encode); the `--keep-frames` flag does the same for one run. Hosted jobs never publish frames. A deployment or CLI older than this key rejects it, because video settings are strict.

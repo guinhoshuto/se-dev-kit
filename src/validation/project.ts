@@ -8,6 +8,8 @@ import {expandRecipe} from "../capture/matrix.js";
 import {findSensitiveTestData} from "./privacy.js";
 import {networkUrlDiagnostics} from "./network-urls.js";
 import {scenarioLimitDiagnostics} from "./scenario-limits.js";
+import {catalogLimitDiagnostics} from "./catalog-limit.js";
+import {videoSizeDiagnostics} from "./video-size.js";
 import {defaultWidgetFieldDiagnostics} from "./default-widget-fields.js";
 import {loadSampleMediaCatalog, type SampleMediaCatalog} from "../config/sample-media.js";
 import {collectSampleMediaReferences, isMultipleMediaField, sampleKindsForField} from "../studio-ui/sample-media.js";
@@ -206,6 +208,8 @@ export async function validateProject(project: ResolvedProject): Promise<Diagnos
   diagnostics.push(...(await sampleMediaDiagnostics(project)));
   diagnostics.push(...networkUrlDiagnostics(project));
   diagnostics.push(...scenarioLimitDiagnostics(project));
+  diagnostics.push(...videoSizeDiagnostics(project));
+  diagnostics.push(...catalogLimitDiagnostics(project));
 
   diagnostics.push(
     diagnostic(
