@@ -66,6 +66,7 @@ import {
 } from "./disk.js";
 import {findExecutable, runExecutable} from "../validation/tools.js";
 import {assertPublicSafeProject} from "../validation/privacy.js";
+import {variantVideoSizeProblem} from "../validation/video-size.js";
 import {sampleMediaHashes as sampleMediaHashesFor} from "../config/sample-media.js";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -977,18 +978,9 @@ export async function planRecipe(
   if (video?.mode === "tutorial") {
     for (const variant of variants) compileVariantTutorial(project, variant, video);
   }
-  const pixelFormat = video?.pixelFormat ?? "yuv420p";
-  if (video && (pixelFormat === "yuv420p" || pixelFormat === "yuva420p")) {
-    for (const variant of variants) {
-      const width = variant.scene.crop?.width ?? variant.output.width;
-      const height = variant.scene.crop?.height ?? variant.output.height;
-      if (width % 2 !== 0 || height % 2 !== 0) {
-        throw new StudioError(
-          "VIDEO_DIMENSIONS_INVALID",
-          `Variant "${variant.id}" is ${width}x${height}; 4:2:0 video requires even width and height.`
-        );
-      }
-    }
+  for (const variant of variants) {
+    const problem = variantVideoSizeProblem(recipe, variant);
+    if (problem) throw new StudioError("VIDEO_DIMENSIONS_INVALID", problem);
   }
   const marketplacePreset = recipe.marketplacePreset
     ? await loadMarketplacePreset(recipe.marketplacePreset)
