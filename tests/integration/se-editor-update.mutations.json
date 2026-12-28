@@ -688,7 +688,7 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "const savedLabels = await labels(page, envelope.layers, {toggle: false, before: measured});",
+      "from": "const savedLabels = await labels(page, envelope.layers, {...options, toggle: false, before: measured});",
       "to": "const savedLabels = await labels(page, envelope.layers);",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^a label in a closed group is measured"

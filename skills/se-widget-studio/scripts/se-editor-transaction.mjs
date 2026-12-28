@@ -87,38 +87,74 @@ export async function ready(page, names, {readyMs = 30_000, intervalMs = 200} = 
     await sleep(intervalMs);
   }
 }
-// A label in a closed group, measured with its group opened by its control and closed again: whole, or it throws.
-async function measuredInGroup(page, text) {
-  const shown = await call(page, 'seEditor.measureInGroup', text);
-  if (!shown?.clicked) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
+// A label's stop names the layer, the label and the page script's own status word in `keys`, which runEgo prints: a
+// message that is not a bare code would be replaced there. Never a page error or a field's value.
+const labelStop = (code, layer, text, status) => Object.assign(new Error(code),
+  {keys: [`${layer}: ${text === undefined ? '' : `${JSON.stringify(text)} `}${status}`]});
+const LABEL_STOP = 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW';
+const UNSEEN = 'LABEL_NEEDS_VISIBLE_MEASUREMENT';
+/**
+ * Asks the page again and again until `pending` no longer holds for its answer, or `labelsMs` runs out: then the last
+ * answer comes back, for the caller to stop on. Done closes the dialog before the editor draws the layer's panel again,
+ * and a label read in between was `not found` in a widget that has it (2026-12-27, #115). Polled from Node: page timers
+ * stall in a background tab.
+ */
+async function drawn(ask, pending, {labelsMs = 10_000, intervalMs = 200} = {}) {
+  const end = Date.now() + labelsMs;
+  for (;;) {
+    const answer = await ask();
+    if (!pending(answer) || Date.now() >= end) return answer;
+    await sleep(intervalMs);
+  }
+}
+// The labels asked for (the plan's with no `texts`), once each one is in the panel. Only a panel not in the page or a
+// label `not found` is read again: a cut, ambiguous or closed-group label, or an overflow, comes back at once.
+const shownLabels = (page, texts, options) => drawn(() => call(page, 'seEditor.labels', texts),
+  (answer) => !Array.isArray(answer?.labels) || answer.labels.some((entry) => entry.status === 'not found'), options);
+// Stops on an answer with no label list, or whose panel overflows.
+function requirePanel(measured, layer) {
+  if (!Array.isArray(measured?.labels)) throw labelStop(LABEL_STOP, layer, undefined, 'no field panel');
+  if (measured.panel?.overflow) throw labelStop(LABEL_STOP, layer, undefined, 'panel overflow');
+}
+// A label in a closed group, measured with its group opened by its control and closed again: whole, or it throws. The
+// panel can be drawn again between labels() and this call, so a label the page did not find, with nothing clicked, is
+// asked for again (2026-12-27, #115). After `clicked: true` it never is: the group was toggled.
+async function measuredInGroup(page, layer, entry, options) {
+  const {text} = entry;
+  const shown = await drawn(() => call(page, 'seEditor.measureInGroup', text),
+    (answer) => answer?.clicked === false && answer.status === 'not found', options);
+  const status = shown?.status ?? entry.status;
+  if (!shown?.clicked) throw labelStop(UNSEEN, layer, text, status);
   if (shown.restored !== true) throw new Error('GROUP_NOT_RESTORED');
-  if (!shown.status || shown.status.startsWith('closed group')) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
-  if (!shown.ok || shown.status !== 'whole') throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+  if (!shown.status || shown.status.startsWith('closed group')) throw labelStop(UNSEEN, layer, text, status);
+  if (shown.status !== 'whole') throw labelStop(LABEL_STOP, layer, text, status);
+  if (!shown.ok) throw labelStop(LABEL_STOP, layer, undefined, 'panel overflow');
   return {text, status: shown.status, width: shown.width, room: shown.room, group: 'restored'};
 }
 /**
- * Each plan label measured shown whole. Before Save (`toggle`), a label in a closed group is measured with its group
- * opened by its control and closed again. After Save nothing is toggled (a group's state is saved with the overlay):
- * a label in a closed group passes only when `before` measured the same layer's label whole.
+ * Each plan label measured shown whole, once the panel the editor draws again after Done lists it (up to `labelsMs`).
+ * Before Save (`toggle`), a label in a closed group is measured with its group opened by its control and closed again.
+ * After Save nothing is toggled (a group's state is saved with the overlay): a label in a closed group passes only when
+ * `before` measured the same layer's label whole.
  */
-export async function labels(page, names, {toggle = true, before} = {}) {
+export async function labels(page, names, {toggle = true, before, ...options} = {}) {
   const results = {};
   for (const name of names) {
     requireOK(await call(page, 'seEditor.open', name), 'LAYER_MISSING_OR_AMBIGUOUS');
     requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
-    const measured = await call(page, 'seEditor.labels');
-    if (!Array.isArray(measured?.labels) || measured.panel?.overflow) throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+    const measured = await shownLabels(page, undefined, options);
+    requirePanel(measured, name);
     const entries = [];
     for (const entry of measured.labels) {
       if (entry.status === 'whole') { entries.push(entry); continue; }
-      if (!String(entry.status).startsWith('closed group')) throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+      if (!String(entry.status).startsWith('closed group')) throw labelStop(LABEL_STOP, name, entry.text, entry.status);
       if (!toggle) {
         const earlier = before?.[name]?.labels?.find((seen) => seen.text === entry.text);
-        if (earlier?.status !== 'whole') throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');
+        if (earlier?.status !== 'whole') throw labelStop(UNSEEN, name, entry.text, entry.status);
         entries.push({...entry, measuredBeforeSave: true});
         continue;
       }
-      entries.push(await measuredInGroup(page, entry.text));
+      entries.push(await measuredInGroup(page, name, entry, options));
     }
     results[name] = {...measured, ok: true, labels: entries};
   }
@@ -239,7 +275,7 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
   }
   const scans = await scanLayers(page, envelope.layers);
   if (!confirmed(scans, envelope.code, envelope.layers)) throw new Error('PRE_SAVE_HASH_MISMATCH');
-  const measured = await labels(page, envelope.layers);
+  const measured = await labels(page, envelope.layers, options);
   await target(page, envelope.editor);
   const confirmation = await saveOnce(page, envelope.editor, checkpoint, persist, options);
   const after = await observe(page, envelope.code, envelope.layers, options);
@@ -247,7 +283,7 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
   if (!matched) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
   settle(checkpoint, persist, matched);
   // Read-only after Save: toggling a group now would leave an unsaved change in the editor.
-  const savedLabels = await labels(page, envelope.layers, {toggle: false, before: measured});
+  const savedLabels = await labels(page, envelope.layers, {...options, toggle: false, before: measured});
   return {ok: true, state: 'saved-and-reopened', confirmation, hashes: after.scans, matched, labels: measured, savedLabels};
 }
 /**
@@ -264,21 +300,22 @@ async function fieldValue(page, layer, label, options) {
 }
 /**
  * The field's label measured shown whole in the selected layer's panel, which readField left open. A label in a closed
- * group is measured with its group opened and closed again, as labels() does before Save. Missing, cut, ambiguous, or
- * a panel that overflows stops the field write.
+ * group is measured with its group opened and closed again, as labels() does before Save. Missing for the whole wait
+ * (`labelsMs`), cut, ambiguous, or a panel that overflows stops the field write.
  */
-export async function fieldLabel(page, label) {
-  const measured = await call(page, 'seEditor.labels', [label]);
-  const entry = measured?.labels?.[0];
-  if (entry?.status === 'whole' && !measured.panel?.overflow) return entry;
-  if (!String(entry?.status).startsWith('closed group') || measured.panel?.overflow) throw new Error('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
-  return measuredInGroup(page, label);
+export async function fieldLabel(page, layer, label, options) {
+  const measured = await shownLabels(page, [label], options);
+  requirePanel(measured, layer);
+  const entry = measured.labels[0] ?? {text: label, status: 'not found'};
+  if (entry.status === 'whole') return entry;
+  if (!String(entry.status).startsWith('closed group')) throw labelStop(LABEL_STOP, layer, label, entry.status);
+  return measuredInGroup(page, layer, entry, options);
 }
 /** The field's plan, read-only: its current value and its label shown whole. A field that already holds the value stops it. */
 export async function planField(page, spec, options) {
   await target(page, spec.editor);
   const old = await fieldValue(page, spec.layer, spec.label, options);
-  const label = await fieldLabel(page, spec.label);
+  const label = await fieldLabel(page, spec.layer, spec.label, options);
   if (old === spec.value) throw new Error('FIELD_ALREADY_HAS_VALUE');
   return {field: {layer: spec.layer, label: spec.label, old, value: spec.value}, measured: label};
 }
@@ -308,7 +345,7 @@ export async function applyField(page, envelope, checkpoint, persist, options) {
   // Past its plan (a save intent, a verified Save), a field is never written or saved again: only read back.
   if (checkpoint.phase !== 'planned') throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
   if (current !== field.old) throw new Error('FIELD_OLD_VALUE_MISMATCH');
-  const measured = await fieldLabel(page, field.label);
+  const measured = await fieldLabel(page, field.layer, field.label, options);
   const written = await callWith(page, 'seEditor.setField', [field.label, field.value, field.layer]);
   if (!written?.ok || typeof written.value !== 'string') throw new Error('FIELD_WRITE_REFUSED');
   await target(page, envelope.editor);
@@ -676,7 +713,7 @@ export async function readLayers(page, layers, {stop, measure = false, before, .
     const matched = confirmed(await scanLayers(page, [name]), code, [name]);
     if (!matched) differs(name, 'code');
     hashes[name] = matched[name];
-    if (measure || before) Object.assign(measured, await labels(page, [name], before ? {toggle: false, before} : {}));
+    if (measure || before) Object.assign(measured, await labels(page, [name], before ? {...options, toggle: false, before} : options));
     if (data) {
       await opened(page, name, options);
       const read = requireOK(await call(page, 'seEditor.readData', themeSpec(data)), 'DATA_UNREADABLE');

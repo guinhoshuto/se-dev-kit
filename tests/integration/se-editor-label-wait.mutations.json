@@ -1,0 +1,39 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!pending(answer) || Date.now() >= end) return answer;",
+      "to": "return answer;",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction waits for the fields"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const measured = await labels(page, envelope.layers, options);",
+      "to": "const measured = await labels(page, envelope.layers, {...options, labelsMs: 0});",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction waits for the fields"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "labels(page, envelope.layers, {...options, toggle: false, before: measured})",
+      "to": "labels(page, envelope.layers, {...options, labelsMs: 0, toggle: false, before: measured})",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction waits for the fields"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "    const button = await waitFor(openEditorButton, 1500);",
+      "to": "    const button = openEditorButton() || (settings.clicked ? await waitFor(openEditorButton, 1500) : null);",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego transaction reads a layer whose panel is drawn after"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "status: found.length ? 'ambiguous' : 'not found', clicked: false",
+      "to": "clicked: false",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^a label in a closed group is measured with the group opened"
+    }
+  ]
+}

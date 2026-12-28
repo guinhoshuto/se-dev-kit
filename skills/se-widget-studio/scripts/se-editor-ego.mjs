@@ -403,7 +403,7 @@ export async function runEgo(runtime, config) {
     if (config.action === 'plan' && spec.mode === 'field') {
       stage = 'PLAN_FIELD';
       await page.goto(spec.editor);
-      const {field} = await planField(page, spec);
+      const {field} = await planField(page, spec, options);
       envelope = {version: 1, request: spec, editor: spec.editor, field};
       privateJSON(envelopeFile, envelope, true);
       await task.finish({keep: []});
@@ -449,7 +449,7 @@ export async function runEgo(runtime, config) {
     }
     await page.goto(envelope.editor);
     if (spec.mode === 'field') {
-      const done = config.action === 'verify' ? await verifyField(page, envelope, checkpoint, persist) : await applyField(page, envelope, checkpoint, persist);
+      const done = config.action === 'verify' ? await verifyField(page, envelope, checkpoint, persist) : await applyField(page, envelope, checkpoint, persist, options);
       await task.finish({keep: []});
       return done;
     }
