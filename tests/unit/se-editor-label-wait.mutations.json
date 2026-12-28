@@ -1,0 +1,81 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!pending(answer) || Date.now() >= end) return answer;",
+      "to": "return answer;",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) reads again"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!Array.isArray(answer?.labels) || answer.labels.some((entry) => entry.status === 'not found')",
+      "to": "answer.labels.some((entry) => entry.status === 'not found')",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) reads again"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "!Array.isArray(answer?.labels) || answer.labels.some((entry) => entry.status === 'not found')",
+      "to": "!Array.isArray(answer?.labels)",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) reads again"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "answer.labels.some((entry) => entry.status === 'not found')",
+      "to": "answer.labels.some((entry) => entry.status !== 'whole')",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) stops at the first read"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "(answer) => answer?.clicked === false && answer.status === 'not found', options);",
+      "to": "() => false, options);",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) asks again for a closed-group label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "(answer) => answer?.clicked === false && answer.status === 'not found', options);",
+      "to": "(answer) => answer?.status === 'not found', options);",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) asks again for a closed-group label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "(answer) => answer?.clicked === false && answer.status === 'not found', options);",
+      "to": "(answer) => answer?.clicked === false, options);",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) asks again for a closed-group label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "${JSON.stringify(text)} `}${status}`]",
+      "to": "${JSON.stringify(text)} `}`]",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) stops at the first read"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "Object.assign(new Error(code),\n  {keys: [`${layer}: ",
+      "to": "Object.assign(new Error(code),\n  {none: [`${layer}: ",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) asks for a label that never comes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const status = shown?.status ?? entry.status;",
+      "to": "const status = shown?.status ?? shown?.error;",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) asks again for a closed-group label"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const measured = await shownLabels(page, [label], options);",
+      "to": "const measured = await call(page, 'seEditor.labels', [label]);",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^labels\\(\\) reads again"
+    }
+  ]
+}

@@ -4,7 +4,7 @@ import {mkdtempSync, rmSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {confirmed, ready, reconcile, labels, observe, digest, privateJSON, saveConfirmed, listed} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {confirmed, ready, reconcile, labels, fieldLabel, observe, digest, privateJSON, saveConfirmed, listed} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
 
 const EDITOR = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
@@ -179,6 +179,89 @@ test('labels() opens a closed group only before Save, and stops when it does not
   assert.equal((await labels(after, ['a'], {toggle: false, before})).a.labels[0].measuredBeforeSave, true);
   await assert.rejects(labels(after, ['a'], {toggle: false}), /LABEL_NEEDS_VISIBLE_MEASUREMENT/);
   await assert.rejects(labels(after, ['b'], {toggle: false, before}), /LABEL_NEEDS_VISIBLE_MEASUREMENT/, 'another layer\'s measurement');
+});
+
+// On 2026-12-27 a label was read after Done closed the dialog and before the editor drew the layer's panel again: `not
+// found`, though the widget had it (#115).
+const PANEL = {panel: {overflow: false}};
+const reading = (...entries) => ({ok: true, ...PANEL, labels: entries.map(([text, status]) => ({text, status}))});
+/** Answers these values in turn, the last one again, and counts the times it was asked. */
+function turns(...answers) {
+  const answer = () => answers[Math.min(answer.asked++, answers.length - 1)];
+  answer.asked = 0;
+  return answer;
+}
+const QUICK = {labelsMs: 5_000, intervalMs: 1};
+const SHORT = {labelsMs: 30, intervalMs: 1};
+const stops = (code, ...keys) => (error) => {
+  assert.equal(error.message, code);
+  assert.deepEqual(error.keys, keys);
+  return true;
+};
+
+test('labels() reads again while the panel is not drawn or a label is not found, before Save and after it', async () => {
+  for (const toggle of [true, false]) {
+    const read = turns({ok: false, error: 'private text'}, reading(['Speed', 'whole'], ['Size', 'not found']), reading(['Speed', 'whole'], ['Size', 'whole']));
+    const measured = await labels(fakePage({answers: {'seEditor.labels': read}}), ['a'], {...QUICK, toggle});
+    assert.deepEqual(measured.a.labels.map(({status}) => status), ['whole', 'whole']);
+    assert.equal(read.asked, 3);
+  }
+  const read = turns(reading(['Speed', 'not found']), reading(['Speed', 'whole']));
+  assert.deepEqual(await fieldLabel(fakePage({answers: {'seEditor.labels': read}}), 'a', 'Speed', QUICK), {text: 'Speed', status: 'whole'});
+});
+
+test('labels() stops at the first read on a cut or ambiguous label or an overflow, and names it in keys', async () => {
+  const cases = [
+    [reading(['Speed', 'cut']), 'a: "Speed" cut'],
+    [reading(['Speed', 'ambiguous']), 'a: "Speed" ambiguous'],
+    [{...reading(['Speed', 'whole']), panel: {overflow: true}}, 'a: panel overflow']
+  ];
+  for (const [answer, key] of cases) {
+    for (const run of [(page) => labels(page, ['a'], SHORT), (page) => fieldLabel(page, 'a', 'Speed', SHORT)]) {
+      const read = turns(answer);
+      await assert.rejects(run(fakePage({answers: {'seEditor.labels': read}})), stops('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', key));
+      assert.equal(read.asked, 1, key);
+    }
+  }
+});
+
+test('labels() asks for a label that never comes until the time runs out, and never repeats a page error', async () => {
+  for (const [answer, key] of [[reading(['Speed', 'not found']), 'a: "Speed" not found'], [{ok: false, error: 'private text'}, 'a: no field panel']]) {
+    for (const run of [(page) => labels(page, ['a'], SHORT), (page) => fieldLabel(page, 'a', 'Speed', SHORT)]) {
+      const read = turns(answer);
+      await assert.rejects(run(fakePage({answers: {'seEditor.labels': read}})), stops('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', key));
+      assert.ok(read.asked > 1, 'it asked again');
+    }
+  }
+});
+
+test('labels() asks again for a closed-group label only while nothing was clicked and the page did not find it', async () => {
+  const absent = {ok: false, status: 'not found', clicked: false};
+  const run = (measure, options) => labels(fakePage({answers: {
+    'seEditor.labels': () => reading(['Hide after', 'closed group, fits']), 'seEditor.measureInGroup': measure
+  }}), ['a'], options);
+  const late = turns(absent, absent, {ok: true, status: 'whole', clicked: true, restored: true});
+  assert.equal((await run(late, QUICK)).a.labels[0].group, 'restored');
+  assert.equal(late.asked, 3);
+  const never = turns(absent);
+  await assert.rejects(run(never, SHORT), stops('LABEL_NEEDS_VISIBLE_MEASUREMENT', 'a: "Hide after" not found'));
+  assert.ok(never.asked > 1);
+  const once = [
+    [{ok: false, status: 'not found', clicked: true, restored: true}, stops('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', 'a: "Hide after" not found')],
+    [{ok: false, status: 'cut', clicked: true, restored: true}, stops('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', 'a: "Hide after" cut')],
+    [{ok: false, status: 'whole', clicked: true, restored: true}, stops('LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', 'a: panel overflow')],
+    [{ok: false, clicked: true, restored: true}, stops('LABEL_NEEDS_VISIBLE_MEASUREMENT', 'a: "Hide after" closed group, fits')],
+    [{ok: false, status: 'not found', clicked: true, restored: false}, /^Error: GROUP_NOT_RESTORED$/],
+    [{ok: false, status: 'ambiguous', clicked: false}, stops('LABEL_NEEDS_VISIBLE_MEASUREMENT', 'a: "Hide after" ambiguous')],
+    [{ok: false, clicked: false, error: 'private text'}, stops('LABEL_NEEDS_VISIBLE_MEASUREMENT', 'a: "Hide after" closed group, fits')]
+  ];
+  for (const [answer, expected] of once) {
+    const measure = turns(answer);
+    await assert.rejects(run(measure, SHORT), expected);
+    assert.equal(measure.asked, 1, JSON.stringify(answer));
+  }
+  // After Save nothing is toggled, and the stop still names the label.
+  await assert.rejects(run(() => assert.fail('no toggle after Save'), {...SHORT, toggle: false}), stops('LABEL_NEEDS_VISIBLE_MEASUREMENT', 'a: "Hide after" closed group, fits'));
 });
 
 test('Ego verify reconciles a save-intent checkpoint from the persisted hashes without Save', async (t) => {

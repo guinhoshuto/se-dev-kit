@@ -324,11 +324,11 @@ function fieldEditor({fields, status = {}, saveKeeps = true, shows = (value) => 
   };
   return page;
 }
-async function fieldRun(t, page, input, {tamper} = {}) {
+async function fieldRun(t, page, input, {tamper, options} = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'se-ego-field-'));
   t.after(() => rmSync(folder, {recursive: true, force: true}));
   privateJSON(join(folder, 'request.json'), input);
-  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const runtime = {options, taskSpace: async () => ({page: () => page, finish: async () => {}})};
   const config = {action: 'plan', input: join(folder, 'request.json'), folder};
   const planned = await runEgo(runtime, config);
   if (!planned.ok) return {planned, folder};
@@ -378,12 +378,14 @@ test('field mode: a missing, ambiguous or cut label stops with no write and no S
   const cases = [
     [fieldEditor({fields: oneLayer([{label: 'Other', value: 'a'}])}), 'FIELD_MISSING_OR_AMBIGUOUS'],
     [fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}, {label: 'Items', value: 'b'}])}), 'FIELD_MISSING_OR_AMBIGUOUS'],
-    [fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}]), status: {Items: 'cut'}}), 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW'],
-    [fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}]), status: {Items: 'not found'}}), 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW']
+    [fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}]), status: {Items: 'cut'}}), 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', ['Custom widget: "Items" cut']],
+    [fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}]), status: {Items: 'not found'}}), 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', ['Custom widget: "Items" not found']]
   ];
-  for (const [page, error] of cases) {
-    const {planned} = await fieldRun(t, page, fieldInput());
+  const options = {labelsMs: 30, intervalMs: 1}; // A missing label is asked for again until its time runs out (#115).
+  for (const [page, error, keys] of cases) {
+    const {planned} = await fieldRun(t, page, fieldInput(), {options});
     assert.equal(planned.error, error);
+    assert.deepEqual(planned.keys, keys, 'the stop names the layer, the label and its status');
     assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0]);
   }
   const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a'}]), status: {Items: 'closed group, fits'}});
@@ -407,13 +409,16 @@ test('field mode: a reopened editor without the new value stops, with no second 
   assert.equal(page.counts.saveClicks, 1);
 });
 
-test('field mode: a label cut between the plan and the apply stops with no write and no Save', async (t) => {
-  const status = {};
-  const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), status});
-  const {planned, applied} = await fieldRun(t, page, fieldInput(), {tamper: () => { status.Items = 'cut'; }});
-  assert.equal(planned.state, 'planned');
-  assert.equal(applied.error, 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', JSON.stringify(applied));
-  assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0]);
+test('field mode: a label cut between the plan and the apply, or gone, stops with no write and no Save', async (t) => {
+  for (const now of ['cut', 'not found']) {
+    const status = {};
+    const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), status});
+    const {planned, applied} = await fieldRun(t, page, fieldInput(), {tamper: () => { status.Items = now; }, options: {labelsMs: 30, intervalMs: 1}});
+    assert.equal(planned.state, 'planned');
+    assert.equal(applied.error, 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW', JSON.stringify(applied));
+    assert.deepEqual(applied.keys, [`Custom widget: "Items" ${now}`]);
+    assert.deepEqual([page.counts.saveClicks, page.counts.writes], [0, 0]);
+  }
 });
 
 test('field mode: a value the input refuses stops before Save', async (t) => {

@@ -1014,6 +1014,48 @@ test('Ego field mode writes one field through the page scripts, saves once, and 
   assert.deepEqual(errors.filter((message) => !message.includes("'serviceWorker' property")), []);
 });
 
+// On 2026-12-27 a label was read between Done, which closes the dialog, and the draw of the layer's panel after it: `not
+// found`, and a stop before Save (#115). The fields come 1 s after their panel here, longer than open() and Done take
+// on a loaded machine, so the read right after Done never finds them.
+test('Ego transaction waits for the fields the editor draws again after Done before a label counts as missing', {timeout: chromeTimeout(180_000)}, async (t) => {
+  const code = {...plan, labels: ['Speed']};
+  for (const ui of [undefined, 'collapsible']) {
+    // `options.ui` keeps the build at the reload after Save, which drops ?ui=.
+    const session = await fixture(t, [widget('minimal')], {options: {fieldsMs: 1000, ...(ui ? {ui} : {})}});
+    if (!session) return;
+    const page = adapter(session.page);
+    const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(page, code, ['minimal'])};
+    const result = await applyTransaction(page, envelope, {phase: 'planned'}, () => {});
+    assert.equal(result.state, 'saved-and-reopened', String(ui));
+    for (const read of [result.labels, result.savedLabels]) assert.deepEqual(read.minimal.labels.map(({text, status}) => ({text, status})), [{text: 'Speed', status: 'whole'}]);
+    assert.equal((await session.state()).saveClicks, 1);
+  }
+});
+
+test('Ego transaction stops before Save on a label that never comes, and names it with its status', {timeout: chromeTimeout(60_000)}, async (t) => {
+  const code = {...plan, labels: ['Absent']};
+  const session = await fixture(t, [widget('minimal')]);
+  if (!session) return;
+  const page = adapter(session.page);
+  const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(page, code, ['minimal'])};
+  const checkpoint = {phase: 'planned'};
+  await assert.rejects(applyTransaction(page, envelope, checkpoint, () => assert.fail('no save intent'), {labelsMs: 500}), (error) => {
+    assert.equal(error.message, 'LABEL_MISSING_CUT_OR_PANEL_OVERFLOW');
+    assert.deepEqual(error.keys, ['minimal: "Absent" not found']);
+    return true;
+  });
+  assert.equal(checkpoint.phase, 'planned');
+  assert.equal((await session.state()).saveClicks, 0);
+});
+
+test('Ego transaction reads a layer whose panel is drawn after the list marks it', {timeout: chromeTimeout(60_000)}, async (t) => {
+  // The editor before the redesign has no Settings header to click, after which open() already waited for the button.
+  const session = await fixture(t, [widget('minimal')], {options: {panelMs: 300}});
+  if (!session) return;
+  const observed = await observe(adapter(session.page), plan, ['minimal']);
+  assert.deepEqual(Object.values(observed.scans.minimal).map((value) => value.split(' ')[0]), ['OLD', 'OLD', 'OLD', 'OLD']);
+});
+
 test('Ego transaction refuses changed baseline, ambiguous layer and uncertain Save without writing', {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await fixture(t, [widget('minimal')]);
   if (!session) return;
@@ -1224,6 +1266,8 @@ test('a label in a closed group is measured with the group opened by its control
     await assert.rejects(applyTransaction(stuckPage, stuckEnvelope, {phase: 'planned'}, () => {}), /^Error: GROUP_NOT_RESTORED$/);
     assert.equal((await stuck.state()).saveClicks, 0);
     assert.equal((await stuck.call("seEditor.measureInGroup('Hide after')")).clicked, false, 'a group left open is never toggled');
+    const {status, clicked} = await stuck.call("seEditor.measureInGroup('Absent')");
+    assert.deepEqual({status, clicked}, {status: 'not found', clicked: false}, 'the transaction asks again on this answer alone');
   }
 });
 

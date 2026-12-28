@@ -58,14 +58,14 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "if (!shown?.clicked) throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');",
+      "from": "if (!shown?.clicked) throw labelStop(UNSEEN, layer, text, status);",
       "to": "",
       "test": "tests/unit/se-editor-transaction.test.mjs",
       "name": "^labels\\(\\) opens a closed group"
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "if (earlier?.status !== 'whole') throw new Error('LABEL_NEEDS_VISIBLE_MEASUREMENT');",
+      "from": "if (earlier?.status !== 'whole') throw labelStop(UNSEEN, name, entry.text, entry.status);",
       "to": "",
       "test": "tests/unit/se-editor-transaction.test.mjs",
       "name": "^labels\\(\\) opens a closed group"
