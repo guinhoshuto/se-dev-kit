@@ -1,0 +1,221 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    await uploadPlan(page, code);\n",
+      "to": "    await saveButton(page);\n    await uploadPlan(page, code);\n",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    requireLeftOut(envelope, await readLeftOut(page, await listedNames(page), selected(plans)), 'LEFT_OUT_LAYER_CHANGED');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a layer left out"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  requireLeftOut(envelope, after.leftOut, 'LEFT_OUT_LAYER_CHANGED_NO_RETRY');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a layer left out"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    await usePlan(page, code);\n    Object.assign(answers",
+      "to": "    await usePlan(page, plans[0].code);\n    Object.assign(answers",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const measured = await perPlan(page, plans, labels, options);",
+      "to": "const measured = await labels(page, selected(plans), options);",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "const savedLabels = await perPlan(page, plans, labels, {...options,",
+      "to": "const savedLabels = await labels(page, selected(plans), {...options,",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  await usePlan(page, code);\n  requireOK(await call(page, 'seEditor.attach')",
+      "to": "  requireOK(await call(page, 'seEditor.attach')",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    await ready(page, selected(plans), options);\n    requireLeftOut",
+      "to": "    requireLeftOut",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (matched || planned) requireLeftOut(",
+      "to": "if (planned) requireLeftOut(",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a layer left out"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "planned ? 'BASELINE_CHANGED' : 'LEFT_OUT_LAYER_CHANGED_NO_RETRY'",
+      "to": "'LEFT_OUT_LAYER_CHANGED_NO_RETRY'",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^what changes between"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "map(({index, layer}) => [index, layer])",
+      "to": "map(({layer}) => [layer])",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^what changes between"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "[...TABS, 'data'].filter((tab) => hashes",
+      "to": "TABS.filter((tab) => hashes",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^what changes between"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "hashes: read.custom ? read.hashes : null",
+      "to": "hashes: read.hashes ?? {}",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "each.every(Boolean) ?",
+      "to": "each.some(Boolean) ?",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^what changes between"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "diverged.map((tab) => tabState(name, tab, scan.tabs[tab]))",
+      "to": "diverged",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "  if (ahead.length) throw keyed('LAYER_NOT_AT_FROM', ahead);\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "beside !== undefined || layers.some(",
+      "to": "layers.some(",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^an update takes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (beside !== undefined || layers.some((layer) => typeof layer === 'string')) throw",
+      "to": "if (beside !== undefined) throw",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^an update takes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "!['name', 'dir'].includes(key)",
+      "to": "false",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^an update takes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "!name || name !== name.trim()",
+      "to": "!name.trim()",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^an update takes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "[...new Set(spec.layers.map(({dir = ''}) => dir))]",
+      "to": "spec.layers.map(({dir = ''}) => dir)",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a plan stops|layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "throw keyed('UPDATE_CODE_PLAN_REFUSED', [dir || 'repository root']);",
+      "to": "throw new Error('UPDATE_CODE_PLAN_REFUSED');",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a plan stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "{name, commit: to, dir, changedTabs",
+      "to": "{name, commit: to, changedTabs",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "changedTabs(codes[planned[index].code])",
+      "to": "changedTabs(codes['code-1'])",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "{leftOut: reconciledSave.leftOut}",
+      "to": "{}",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "return {...result, ...eachLayer};",
+      "to": "return result;",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "throw keyed('LEFT_OUT_LAYER_UNREADABLE', [layer]);",
+      "to": "throw new Error('LEFT_OUT_LAYER_UNREADABLE');",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a layer left out that changes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "for (const {code} of plans) validateUploads(code);",
+      "to": "validateUploads(plans[0].code);",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^an upload changed since"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  if (!confirmedPlans(scans, plans)) throw new Error('PRE_SAVE_HASH_MISMATCH');\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^an upload changed since"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "['save-intent', 'verified', 'publication-verified'].includes(checkpoint.phase)",
+      "to": "false",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^a Save that kept"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "custom: hashes !== null",
+      "to": "custom: true",
+      "test": "tests/unit/se-editor-update-layers.test.mjs",
+      "name": "^layers of three widgets"
+    }
+  ]
+}

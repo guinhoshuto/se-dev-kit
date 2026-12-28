@@ -39,11 +39,14 @@ test("the reference creates a product overlay from the default code with the upd
   assert.ok(readFileSync(resolve(skill, "SKILL.md"), "utf8").includes(link), `SKILL.md never links ${link}`);
 });
 
-test("the Ego reference names every code a create can stop with, and shows its request and how it resumes", () => {
+test("the Ego reference names every code a create or an update by layer can stop with, and shows its request and how it resumes", () => {
   const ego = readFileSync(resolve(skill, "references/se-editor-ego.md"), "utf8");
   const source = readFileSync(resolve(skill, "scripts/se-editor-ego.mjs"), "utf8");
   const create = source.slice(source.indexOf("const LAYER_KEYS"), source.indexOf("const exportFiles"));
-  const codes = new Set([...create.matchAll(/(?:new Error\(|error: )'([A-Z_]+)'/g)].map(([, code]) => code));
+  const codes = new Set([...create.matchAll(/(?:new Error\(|keyed\(|error: )'([A-Z_]+)'/g)].map(([, code]) => code));
+  const transaction = readFileSync(resolve(skill, "scripts/se-editor-transaction.mjs"), "utf8");
+  for (const [code] of transaction.matchAll(/\bLEFT_OUT_[A-Z_]+\b/g)) codes.add(code);
+  for (const code of ["UPDATE_LAYER_FORMS_MIXED", "UPDATE_CODE_PLAN_REFUSED", "LAYER_NOT_AT_FROM", "LEFT_OUT_LAYER_CHANGED_NO_RETRY"]) assert.ok(codes.has(code), `${code} is not in the code read`);
   assert.ok(codes.size > 15, `only ${codes.size} codes found in the create code`);
   const failures = ego.slice(ego.indexOf("## Failures and resumption"));
   assert.deepEqual([...codes].filter((code) => code !== "INVALID_REQUEST" && !failures.includes(`\`${code}\``)), []);
@@ -51,6 +54,9 @@ test("the Ego reference names every code a create can stop with, and shows its r
   const example = JSON.parse(/```json\n([\s\S]*?)```/.exec(section)[1]);
   assert.deepEqual([example.mode, example.layers.map((layer) => Object.keys(layer).sort().join())],
     ["create", ["data,geometry,name,repo,to", "data,dir,geometry,name,repo,to"]]);
+  const update = ego.slice(ego.indexOf("## Update\n"), ego.indexOf("## Customer variant\n"));
+  const layers = JSON.parse(/```json\n([\s\S]*?)```/.exec(update)[1]).layers;
+  assert.deepEqual(layers.map((layer) => Object.keys(layer).sort().join()), ["name", "dir,name", "dir,name"], "the update by layer has its example");
   assert.match(section, /To resume, run the same `apply`; it never allocates a second overlay/);
   assert.match(section, /`create` never touches an overlay that already has layers: \[Add a layer to an overlay\]/);
 });

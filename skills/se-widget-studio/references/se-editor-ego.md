@@ -1,6 +1,6 @@
 # Ego publication
 
-Publish through the real StreamElements UI with Ego, never an unofficial mutation API. Read the installed `ego-browser skill` and check the machine before the first browser operation. Use Node 24. Inputs, uploads, plan, checkpoint, `result.json` and evidence belong in the task's `.cache/` directory; keep them private and out of git. Nothing reads authentication inputs or OBS links. Update never reads DATA. In [Create](#create) and [Data](#data) only DATA key names, key counts and hashes leave the page. [Export](#export) transfers raw tabs directly to private local files. Page-script source, widget source and a theme's text travel from local files to the page without entering agent context.
+Publish through the real StreamElements UI with Ego, never an unofficial mutation API. Read the installed `ego-browser skill` and check the machine before the first browser operation. Use Node 24. Inputs, uploads, plan, checkpoint, `result.json` and evidence belong in the task's `.cache/` directory; keep them private and out of git. Nothing reads authentication inputs or OBS links. Update never reads DATA, except that an update by layer hashes the DATA of the layers it leaves out. In [Create](#create) and [Data](#data) only DATA key names, key counts and hashes leave the page. [Export](#export) transfers raw tabs directly to private local files. Page-script source, widget source and a theme's text travel from local files to the page without entering agent context.
 
 ## Private test
 
@@ -38,7 +38,7 @@ This reads every custom widget layer in list order, including duplicate names. I
 
 ## Update
 
-Write `request.json` with `mode: "update"`, `product`, absolute `repo`, `from` and `to` commits, the canonical `editor` URL (`https://streamelements.com/overlay/<24 hex ID>/editor`), and `layers` (an array of exact unique layer names). Optional `dir` (or CLI `--dir <customer-build>` when planning) is the customer build's folder relative to the repo root; a build with its own overlay goes through [Customer variant](#customer-variant). The destination commit must already be on a fetched `origin/` branch; fetch the consumer repo before planning. The runner pins both SHAs and verifies all four tabs against those commits, including normalized JSON for FIELDS.
+Write `request.json` with `mode: "update"`, `product`, absolute `repo`, `from` and `to` commits, the canonical `editor` URL (`https://streamelements.com/overlay/<24 hex ID>/editor`), and `layers`: exact unique layer names, or one `{name, dir}` per layer ([layers of different widgets](#layers-of-different-widgets)). With names, optional `dir` (or CLI `--dir <customer-build>` when planning) is the customer build's folder relative to the repo root; a build with its own overlay goes through [Customer variant](#customer-variant). The destination commit must already be on a fetched `origin/` branch; fetch the consumer repo before planning. The runner pins both SHAs and verifies all four tabs against those commits, including normalized JSON for FIELDS.
 
 ```sh
 node <skill>/scripts/se-editor-publish.mjs plan --input <task>/request.json --vault <vault-root> --scope <product-note-folder> --out <task>/publication
@@ -49,11 +49,37 @@ Between the two calls, use the existing owner approval box: product, editor, lay
 
 The apply call reopens the same editor with normal navigation, waits (up to 30 s, polled from outside the page) until the editor lists every selected layer (a closed Layers section, whose list the editor takes out of the page, is opened once by its header, never closed again) and shows exactly one Save control, rechecks target and baseline before writing, checks uploads, scans every selected layer before writing any and again before Save, measures labels, clicks Save once, waits (up to 30 s, polled from outside the page) until the overlay's PUT answers 200 (the page's Resource Timing under `/kappa/v2/overlays/`, watched from the click, statuses only) or "Saved!" shows, since a navigation before then can abort the save (#72), then navigates back normally, waits for the editor again and rereads HTML, CSS, JS and FIELDS. Successful output lists each hash match, the observed state and which confirmation came (`confirmation: {put, saved}`). `already-applied` performs no Save. The editor draws the field panel again after Done, so a panel not in the page yet, or a label not found in it, is read again for up to 10 s, polled from outside the page, before it counts as missing (#115). Missing, cut, ambiguous or hidden labels stop the operation; a cut or ambiguous one, or an overflow, stops at the first read. A media picker's label (an image, video, or sound field) is the legend of its field set, not a field-label, and is measured like any other label, also in a closed group (#70). The restricted exact visible leaf fallback reports `fallback: true`; it never approves missing text. Before Save, a label in a closed field group is measured visibly: its group is opened by the group's own control (the accordion trigger, which in the redesigned editor names its content in `aria-controls` only while open and is otherwise found by its `[data-slot="accordion-item"]` (#78), or the fields-group toggle), the label is measured, and the group is closed again, so Save keeps the groups as they were; a group that does not close again stops before Save. After Save the label check is read-only and never toggles a group (an open-and-close then would leave an unsaved change): a label in a closed group passes only when the same layer's label measured whole before Save.
 
+### Layers of different widgets
+
+When one overlay holds widgets of several folders of the repo and they go to the same commit together, list the layers as objects: one plan, one approval and one Save cover them all. Use the names form when every layer takes the same folder's code.
+
+```json
+{
+  "mode": "update",
+  "product": "<canonical product title>",
+  "repo": "<absolute widget repo>",
+  "from": "<commit now in the overlay>",
+  "to": "<released commit>",
+  "editor": "https://streamelements.com/overlay/<24 hex ID>/editor",
+  "layers": [
+    {"name": "<layer with the widget at the repo root>"},
+    {"name": "<layer>", "dir": "widgets/alerts"},
+    {"name": "<another layer>", "dir": "widgets/latest"}
+  ]
+}
+```
+
+`repo`, `from` and `to` are one for the whole update; `dir`, the widget's folder from the repo root, belongs to each layer, so there is no top-level `dir` or `--dir` here. Every layer listed must hold `from` in each tab its folder changes; a layer that already holds `to` stops the plan and leaves the list.
+
+The plan answers `layers` (each one's `name`, `commit`, `dir` and `changedTabs`) and `leftOut`, every other layer of the overlay (`name`, `custom`). The approval box shows both lists: each layer with its own changed tabs, and the layers that stay as they are. `plan.json` keeps the left out layers as hashes of their four code tabs and DATA. One with `custom: false` showed no Open Editor button, so only its name and place are compared: when it is a custom widget, plan again into a new folder.
+
+Apply works as above, each layer against its own folder's code, and also reads the left out layers back before writing, before Save and after reopening the editor. `saved-and-reopened`, `already-applied` and `verified-without-save` repeat `layers` and `leftOut`. The names form reads only the layers it names.
+
 ## Customer variant
 
 Use this section only when the owner or the customer's delivery record names this editor for this customer build, while the product note's `se_link` is another overlay, the storefront's. Here `se-editor-publish.mjs plan` stops with `NOTE_EDITOR_DIFFERS_RECONCILE`, as it should: never edit `se_link`, and never change `product`, `noteRepository` or `--scope` to get past it. Any other mismatch (a stale link, an editor nobody named, no customer folder) still stops for reconciliation.
 
-Call the runner the publish command uses, `se-editor-ego.mjs`, for all three actions. It reads and writes no product note, and everything else in [Update](#update) applies. `dir` is required here, though the runner does not ask for it: without it, the plan takes the storefront build at the repo root.
+Call the runner the publish command uses, `se-editor-ego.mjs`, for all three actions. It reads and writes no product note, and everything else in [Update](#update) applies. It takes `layers` as names. `dir` is required here, though the runner does not ask for it: without it, the plan takes the storefront build at the repo root.
 
 ```json
 {
@@ -198,7 +224,14 @@ Editor pitfalls, seen on a real overlay on 2026-12-07:
 The command returns compact JSON with `state`, `stage` and a safe error code; no raw browser errors or field contents are printed, except a field write's own `old`, `value` and `reread`, and a DATA swap's key names, key counts and hashes. Failed operations leave their task pages for diagnosis, preserving unrelated tabs. Inspect the named task's pages and private checkpoint. Successful operations close only pages owned by that task. Do not rerun plan into an existing publication folder.
 
 - `NOTE_EDITOR_DIFFERS_RECONCILE`: the request's `editor` is not the product note's `se_link`; no browser was opened, no request or plan was written, and the note is unchanged. A customer build with its own named editor goes through [Customer variant](#customer-variant); reconcile anything else with the owner.
-- `BASELINE_CHANGED`, `CODE_DIVERGED`, `TARGET_CHANGED_OR_LOGIN`: stop and reconcile; never automatically refetch and overwrite. Login requires the owner's normal Ego handoff.
+- `BASELINE_CHANGED`, `CODE_DIVERGED`, `TARGET_CHANGED_OR_LOGIN`: stop and reconcile; never automatically refetch and overwrite. `CODE_DIVERGED` names in `keys` the layer and each tab that holds neither commit's code (`Timer: js OTHER`); `BASELINE_CHANGED` names there what changed in the layers an update by layer leaves out (`Timer: data`, or `layer list`). Login requires the owner's normal Ego handoff.
+- `UPDATE_LAYER_FORMS_MIXED`: an update with names and `{name, dir}` objects in one list, or a top-level `dir` (or `--dir`) beside objects. `INVALID_LAYER_NAMES` and `INVALID_LAYER_REQUEST`: a blank, untrimmed or repeated name; a layer with a key other than `name` and `dir`, or a bad `dir`. Nothing was opened.
+- `UPDATE_CODE_PLAN_REFUSED`: the folder in `keys` changes no tab between `from` and `to`, or lacks the widget's four files at one of them; or the output folder already holds an earlier plan's uploads. The editor was not opened; fix the list and plan into a new folder.
+- `LAYER_NOT_AT_FROM`: the layers and tabs in `keys` already hold `to`. Nothing was written; take a layer that is wholly at `to` off the list, ask the owner about one that is in part, and plan again into a new folder.
+- `UPLOAD_REFUSED`, `UPLOAD_HASH_MISMATCH`: the plan's files did not reach the editor page, or are not the ones approved. Save was not clicked: leave the editor without saving, then run apply again after the first, and plan again into a new folder after the second.
+- `LEFT_OUT_LAYER_UNREADABLE`: a tab of a layer the update leaves out, named in `keys`, could not be read, or the layer list moved meanwhile. With no `save-intent` in the checkpoint, Save was not clicked: leave the editor without saving and run the call again. With it, only read back with `verify`.
+- `LEFT_OUT_LAYER_CHANGED`: a layer the update leaves out changed while the others were written (`keys` names layer and tab, or `layer list`); no Save. The editor holds unsaved changes: leave it without saving, find out who else has the overlay open, and run apply again.
+- `LEFT_OUT_LAYER_CHANGED_NO_RETRY`: Save was clicked once and the selected layers hold the new code, but a layer the update leaves out is not as the plan read it. The checkpoint stays at `save-intent`. Never Save again: show the owner the `keys`; a later `apply` or `verify` only reads back.
 - `EDITOR_NOT_READY`: the editor showed no layer list or no single Save control within the wait (or its tab stayed in the background); nothing was written and Save was not clicked. Bring the task's tab to the front, check the login, and run apply again.
 - `LABEL_MISSING_CUT_OR_PANEL_OVERFLOW`, `LABEL_NEEDS_VISIBLE_MEASUREMENT`: no Save; the stop's `keys` names the layer, the label and its status (`minimal: "Speed" cut`, `minimal: panel overflow`). `not found` means the label did not come within the 10 s wait. Inspect the field panel and fix the source or expand/restore groups under the manual procedure.
 - `GROUP_NOT_RESTORED`: a field group opened for measurement did not close again; no Save. The editor holds that unsaved change: close the group by hand (or leave the editor without saving) before anything else.

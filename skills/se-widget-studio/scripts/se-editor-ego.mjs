@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {plan, tabHash, LAYOUTS} from './se-editor-plan.mjs';
 import {editorSources, privateRequest, privateTest} from './se-editor-private.mjs';
 import {defaultWidget, commitUnder} from './se-editor-default.mjs';
-import {call, load, ready, applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, reconcile, target,
+import {call, load, ready, applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, observeUpdate, leftOutLayers, keyed, tabState, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, reconcile, target,
   AXES, acting, addLayer, control, geometry, readLayers, receiptLayers, saveOnce, until, validateUploads, writeLayer} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
@@ -102,7 +102,9 @@ export function request(value) {
   if (value?.mode === 'data') return dataRequest(value);
   if (value?.mode === 'create') return createRequest(value);
   if (value.mode !== 'update' || !value.repo || !value.to || !value.product) throw new Error('INVALID_REQUEST');
-  if (!Array.isArray(value.layers) || !value.layers.length || value.layers.some((v) => typeof v !== 'string' || !v.trim())
+  const each = Array.isArray(value.layers) && value.layers.some(plainObject);
+  if (each) value = {...value, layers: updateLayers(value)};
+  else if (!Array.isArray(value.layers) || !value.layers.length || value.layers.some((v) => typeof v !== 'string' || !v.trim())
     || new Set(value.layers).size !== value.layers.length) throw new Error('INVALID_LAYER_NAMES');
   const result = {...value, repo: realpathSync(value.repo)};
   result.to = sha(result.repo, value.to);
@@ -147,6 +149,36 @@ function createRequest(value) {
   if (!value.zip || !value.destination?.selector || !value.destination?.text || value.name !== '[WIDGET] ' + value.product) throw new Error('CREATE_IDENTITY_REQUIRED');
   const zip = resolve(value.zip);
   return {...common, zip, zipHash: zipHash(zip), layers: named ? [createLayer({name: names[0], ...beside})] : layers.map(createLayer)};
+}
+/** The layers of an update given as `{name, dir}`: each one's name and the folder of its widget at the update's two commits. */
+function updateLayers({layers, dir: beside}) {
+  if (beside !== undefined || layers.some((layer) => typeof layer === 'string')) throw new Error('UPDATE_LAYER_FORMS_MIXED');
+  if (layers.some((layer) => !plainObject(layer) || Object.keys(layer).some((key) => !['name', 'dir'].includes(key))
+    || (layer.dir !== undefined && !plainPath(layer.dir)))) throw new Error('INVALID_LAYER_REQUEST');
+  const names = layers.map(({name}) => name);
+  if (names.some((name) => typeof name !== 'string' || !name || name !== name.trim()) || new Set(names).size !== names.length) throw new Error('INVALID_LAYER_NAMES');
+  return layers.map(({name, dir}) => ({name, ...(dir === undefined ? {} : {dir})}));
+}
+/** The envelope of an update given as `{name, dir}`: one code plan per distinct folder, in order of first use, and each layer's. */
+function planUpdate(spec, folder) {
+  const dirs = [...new Set(spec.layers.map(({dir = ''}) => dir))];
+  const key = (dir) => 'code-' + (dirs.indexOf(dir) + 1);
+  const codes = Object.fromEntries(dirs.map((dir) => {
+    try { return [key(dir), plan({repo: spec.repo, from: spec.from, to: spec.to, ...(dir && {dir}), out: join(folder, 'upload-' + key(dir))})]; }
+    catch { throw keyed('UPDATE_CODE_PLAN_REFUSED', [dir || 'repository root']); }
+  }));
+  return {version: 2, request: spec, editor: spec.editor, codes, layers: spec.layers.map(({name, dir = ''}) => ({name, code: key(dir)}))};
+}
+/** Each layer of that envelope as the answers list it: the tabs its approval changes are its own folder's. */
+const updatedLayers = ({request: {to, layers}, codes, layers: planned}) => layers.map(({name, dir}, index) => (
+  {name, commit: to, dir, changedTabs: changedTabs(codes[planned[index].code])}));
+/** Stops unless every layer listed holds `from` in each tab its plan changes, so that those tabs are what the Save writes. */
+function requireAtFrom(envelope) {
+  const ahead = updatedLayers(envelope).flatMap(({name, changedTabs: tabs}) => {
+    const scan = envelope.baseline.scans[name];
+    return tabs.filter((tab) => !scan[tab].startsWith('OLD ')).map((tab) => tabState(name, tab, scan[tab]));
+  });
+  if (ahead.length) throw keyed('LAYER_NOT_AT_FROM', ahead);
 }
 const DASHBOARD = 'https://streamelements.com/dashboard/overlays';
 const CREATE_LINK = 'https://streamelements.com/overlay/new/editor?er=1';
@@ -432,6 +464,17 @@ export async function runEgo(runtime, config) {
             data: data && Object.keys(data), changedTabs: changedTabs(envelope.codes[envelope.layers[index].code])})),
           zipHash: spec.zipHash, destination: spec.destination.text, noteBinding: spec.noteBinding, saveCount: 1};
       }
+      if (spec.layers.some(plainObject)) {
+        envelope = planUpdate(spec, folder);
+        await page.goto(spec.editor);
+        stage = 'PLAN_BASELINE';
+        envelope.baseline = await observeUpdate(page, envelope);
+        requireAtFrom(envelope);
+        privateJSON(envelopeFile, envelope, true);
+        await task.finish({keep: []});
+        return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), from: spec.from, to: spec.to, layers: updatedLayers(envelope),
+          ...leftOutLayers(envelope.baseline), product: spec.product, editor: spec.editor, noteBinding: spec.noteBinding, saveCount: 1};
+      }
       const code = plan({repo: spec.repo, from: spec.from, to: spec.to, dir: spec.dir, out: join(folder, 'upload')});
       await page.goto(spec.editor);
       stage = 'PLAN_BASELINE';
@@ -459,16 +502,17 @@ export async function runEgo(runtime, config) {
       await task.finish({keep: []});
       return done;
     }
+    const eachLayer = envelope.codes ? {layers: updatedLayers(envelope)} : {};
     if (config.action === 'verify') {
       // A Save whose acknowledgement was lost is reconciled here: the four hashes per layer read back exactly move a
       // save-intent checkpoint to verified, with those hashes, and nothing clicks Save.
       const reconciledSave = await reconcile(page, envelope, checkpoint, persist);
       await task.finish({keep: []});
-      return {ok: true, state: 'verified-without-save', hashes: reconciledSave.hashes};
+      return {ok: true, state: 'verified-without-save', hashes: reconciledSave.hashes, ...eachLayer, ...(envelope.codes ? {leftOut: reconciledSave.leftOut} : {})};
     }
     const result = await applyTransaction(page, envelope, checkpoint, persist);
     await task.finish({keep: []});
-    return result;
+    return {...result, ...eachLayer};
   } catch (error) {
     if (stage === 'EXPORT') return {ok: false, state: 'stopped', stage, error: 'EXPORT_INCOMPLETE', taskSpaceId: task?.spaceId};
     // Keep the task's pages for diagnosis, never close someone else's tabs or dismiss a dialog.

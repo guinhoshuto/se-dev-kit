@@ -366,8 +366,8 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "return openEditorButton() ? {ok: true, name}",
-      "to": "return true ? {ok: true, name}",
+      "from": "return button ? {ok: true, name,",
+      "to": "return true ? {ok: true, name,",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^a call names its layer"
     },
@@ -688,8 +688,8 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "const savedLabels = await labels(page, envelope.layers, {...options, toggle: false, before: measured});",
-      "to": "const savedLabels = await labels(page, envelope.layers);",
+      "from": "const savedLabels = await perPlan(page, plans, labels, {...options, toggle: false, before: measured});",
+      "to": "const savedLabels = await perPlan(page, plans, labels);",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^a label in a closed group is measured"
     },
