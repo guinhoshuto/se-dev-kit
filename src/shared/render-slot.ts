@@ -1124,16 +1124,23 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
     // Without another handler, Node would keep running once this one returns.
     if (process.listenerCount(signal) === 0) process.exit(signal === 'SIGINT' ? 130 : 143);
   };
+  // Issue #48 of background-creator (2026-12-28): on before the ticket, or the slot, is on the disk. Node runs a handler
+  // only once the synchronous code ends, but a signal that finds none ends the process there, by the signal, and leaves
+  // what it wrote. They stay on until leaveQueue, also when the ticket cannot be written: a handler taken off right
+  // after its signal came loses it, and the process goes on. After a signal that did not end the process, because of
+  // another handler, only the one it spent goes on again.
+  const listen = () => {
+    if (!process.listeners('exit').includes(onQueueExit)) process.once('exit', onQueueExit);
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) if (!process.listeners(signal).includes(onQueueSignal)) process.once(signal, onQueueSignal);
+  };
   const joinQueue = () => {
     if (ticket !== null) return;
+    listen();
     const name = ticketName(arrival, process.pid);
     // A queue that cannot be written leaves this waiter without a ticket: it waits behind every
     // live ticket, as before the queue existed.
     if (!writeTicket(queue, name, ticketBody())) return;
     ticket = name;
-    process.once('exit', onQueueExit);
-    process.once('SIGINT', onQueueSignal);
-    process.once('SIGTERM', onQueueSignal);
   };
   const leaveQueue = () => {
     dropTicket();
@@ -1202,6 +1209,8 @@ export const acquireRenderSlot = async (options: SlotOptions): Promise<SlotHandl
           if (options.keepTicket === true) { joinQueue(); ticket = null; }
           return {inherited: false, release: () => {}};
         }
+        // A waiter that never queued has no handler yet: these hold until the slot's own, below, are on.
+        if (take) listen();
         if (take && makeSlotDir(dir)) {
           const owner: SlotOwner = {protocol: PROTOCOL, pid: process.pid, repo, command: options.command, startedAt: new Date().toISOString(), ...(cede ? {cede: true} : {})};
           const temporary = path.join(dir, `${OWNER_FILE}.tmp`);
