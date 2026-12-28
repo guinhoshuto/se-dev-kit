@@ -270,7 +270,9 @@
     }, 1500);
     const settings = await openSettings(name);
     if (!settings.ok) return settings;
-    const button = openEditorButton() || (settings.clicked ? await waitFor(openEditorButton, 1500) : null);
+    // The list can mark the layer before its panel is drawn, and with no Settings header clicked nothing had waited for the
+    // button (2026-12-27, #115). A layer that is not a custom widget has none, and is said so only after this wait.
+    const button = await waitFor(openEditorButton, 1500);
     if (!button) return {ok: false, error: `"${name}" shows no Open Editor button: it may not be a custom widget.`};
     press(button);
     return (await waitFor(dialog, 3000)) ? {ok: true} : {ok: false, error: `Open Editor did not open the code editor of "${name}".`};
@@ -461,7 +463,8 @@
     const stop = hidden();
     if (stop) return {...stop, clicked: false};
     const found = fieldLabels().filter((el) => el.textContent.trim() === text);
-    if (found.length !== 1) return {ok: false, text, clicked: false, error: found.length ? `${found.length} field labels read "${text}".` : `No field label reads "${text}".`};
+    // The status tells a label the panel does not hold yet, which the transaction asks for again, from the other stops.
+    if (found.length !== 1) return {ok: false, text, status: found.length ? 'ambiguous' : 'not found', clicked: false, error: found.length ? `${found.length} field labels read "${text}".` : `No field label reads "${text}".`};
     const [label] = found;
     const control = groupControl(label);
     if (!control || control.getAttribute('aria-expanded') !== 'false') {

@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import {fieldUpdateSchema, fixtureSchema, jsonObjectSchema, jsonValueSchema, readySchema, recipeSchema, scenarioSchema, sceneSchema, themeSchema} from '../src/config/schemas';
+import {CATALOG_MAX_ITEMS} from '../src/validation/catalog-limit';
 import {SCENARIO_MAX_STEPS, SCENARIO_MAX_WAIT_MS, scenarioWaitMs} from '../src/validation/scenario-limits';
 import type {WidgetSnapshot} from './model';
 import {HttpError} from './errors';
@@ -22,8 +23,8 @@ const snapshotSchema = z.object({
   schemaVersion:z.literal(1), name:z.string().trim().min(1).max(100),
   widget:z.object({html:z.string(),css:z.string(),js:z.string(),fields:jsonValueSchema,viewport:viewport.default({width:430,height:640}),ready:readySchema.optional(),fieldUpdate:fieldUpdateSchema.optional()}).strict(),
   channel:jsonObjectSchema.default({username:'streamer'}),
-  themes:z.array(themeSchema).max(48).default([]), fixtures:z.array(fixtureSchema).max(48).default([]),
-  scenes:z.array(sceneSchema).max(48).default([]), scenarios:z.array(scenarioSchema).max(48).default([]), recipes:z.array(recipeSchema).max(48).default([]),
+  themes:z.array(themeSchema).max(CATALOG_MAX_ITEMS).default([]), fixtures:z.array(fixtureSchema).max(CATALOG_MAX_ITEMS).default([]),
+  scenes:z.array(sceneSchema).max(CATALOG_MAX_ITEMS).default([]), scenarios:z.array(scenarioSchema).max(CATALOG_MAX_ITEMS).default([]), recipes:z.array(recipeSchema).max(CATALOG_MAX_ITEMS).default([]),
   assets:z.array(z.object({path:z.string().min(1),url:z.string().url().optional(),content:z.string().optional(),encoding:z.enum(['utf8','base64']).optional(),contentType:z.string().max(100).optional(),uploadId:z.string().optional()}).strict()).max(256).default([])
 }).strict();
 

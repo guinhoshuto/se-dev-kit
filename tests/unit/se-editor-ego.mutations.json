@@ -72,8 +72,8 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "entry?.status === 'whole' && !measured.panel?.overflow",
-      "to": "true",
+      "from": "entry.status === 'whole') return entry;",
+      "to": "true) return entry;",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^field mode: a missing, ambiguous or cut label"
     },
@@ -107,7 +107,7 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "  const measured = await fieldLabel(page, field.label);\n",
+      "from": "  const measured = await fieldLabel(page, field.layer, field.label, options);\n",
       "to": "  const measured = null;\n",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^field mode: a label cut between the plan and the apply"

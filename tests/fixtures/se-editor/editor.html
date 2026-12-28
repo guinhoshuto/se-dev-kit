@@ -54,6 +54,10 @@
   - quiet: no "Saved!" shows;
   - expanded: the section of ?ui=new and ?ui=collapsible open at each load ('' for none), Layers when unset: the
     editor keeps which one is open in the tab, and on 2026-12-07 loaded with Layers closed (#76).
+  - panelMs: the selected layer's panel is drawn again this long after a layer's click, 30 ms when unset; the list still
+    marks the layer at 60 ms;
+  - fieldsMs: at every draw of that panel (a layer's click, Done, the Settings section opened) the fields come this long
+    after its Open Editor button; unset, 15 ms after a layer's click and with the button at the others (#115).
   Once the Save keeps the overlay (pending or not), "Saved!" shows for 3 s, unless quiet.
   window.__fixture.stuckGroups = true makes a field group's control open the group but never close it again.
 
@@ -574,7 +578,8 @@
       groups.get(group).append(fieldRow(widget, key, field));
       }
     };
-    if (fieldsAfter) setTimeout(fill, fieldsAfter);
+    const after = OPTIONS.fieldsMs ?? fieldsAfter;
+    if (after) setTimeout(fill, after);
     else fill();
   };
 
@@ -797,7 +802,7 @@
           state.selected = state.widgets.indexOf(widget);
           renderSettings(15);
           renderPosition();
-        }, 30);
+        }, OPTIONS.panelMs ?? 30);
         setTimeout(() => {
           if (!state.unmarked) for (const other of list.children) other.toggleAttribute('data-selected', other === item);
         }, 60);
@@ -892,7 +897,7 @@
     header.addEventListener('click', () => {
       state.selections += 1;
       state.selected = index;
-      setTimeout(() => renderSettings(15), 30);
+      setTimeout(() => renderSettings(15), OPTIONS.panelMs ?? 30);
       setTimeout(() => {
         if (!state.unmarked) for (const other of layers.children) other.classList.toggle('selected', other === row);
       }, 60);

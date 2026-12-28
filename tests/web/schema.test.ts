@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSnapshot,safeKey} from '../../lib/schema';
+import {CATALOG_MAX_ITEMS} from '../../src/validation/catalog-limit';
 import {SCENARIO_MAX_STEPS,SCENARIO_MAX_WAIT_MS} from '../../src/validation/scenario-limits';
 const input = {schemaVersion:1,name:'Example',widget:{html:'<div></div>',css:'',js:'',fields:{}}};
 test('full snapshots default omitted catalogs to empty, without mutating input', () => {
@@ -41,6 +42,22 @@ test('the import takes a scenario of 100 steps and refuses one more', () => {
 test('the import takes 30 seconds of scenario waits and refuses one millisecond more', () => {
   assert.equal(importScenario([wait(SCENARIO_MAX_WAIT_MS - 1),wait(1)]),2);
   assert.throws(() => importScenario([wait(SCENARIO_MAX_WAIT_MS),wait(1)]),{status:422,message:'Scenario waits must not exceed 30 seconds.'});
+});
+// #113: a config of 50 scenes and 50 fixtures passed `validate` without a word and was refused here after 1 h 42 min of queue.
+// Both read the same constant now (tests/unit/catalog-limit.test.mjs covers `validate`).
+test('the import takes 48 of each catalog kind and refuses one more', () => {
+  assert.equal(CATALOG_MAX_ITEMS,48);
+  const many = (count: number,item: (id: string) => object) => Array.from({length:count},(_,index) => item(`item-${index}`));
+  const base = (id: string) => ({schemaVersion:1,id,name:id});
+  const kinds = {
+    themes:(id: string) => ({...base(id),fieldData:{}}), fixtures:base, scenes:base,
+    scenarios:(id: string) => ({...base(id),steps:[wait(0)]}), recipes:(id: string) => ({...base(id),scenes:['only']})
+  };
+  for (const [kind,item] of Object.entries(kinds)) {
+    const catalog = (count: number) => ({...input,...(kind === 'recipes' ? {scenes:[base('only')]} : {}),[kind]:many(count,item)});
+    assert.equal(parseSnapshot(catalog(48))[kind as keyof typeof kinds].length,48,kind);
+    assert.throws(() => parseSnapshot(catalog(49)),{status:422,message:`${kind}: Array must contain at most 48 element(s)`},kind);
+  }
 });
 // The video caps, which apply only on Vercel, are in limits.test.ts.
 test('caps raster work before execution', () => {

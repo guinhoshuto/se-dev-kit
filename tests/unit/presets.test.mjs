@@ -99,8 +99,32 @@ test("video planning rejects odd 4:2:0 dimensions before writing frames", async 
   };
   await assert.rejects(
     planRecipe(project, recipe),
-    (error) => error?.code === "VIDEO_DIMENSIONS_INVALID" && /431x641/.test(error.message)
+    {
+      code: "VIDEO_DIMENSIONS_INVALID",
+      message: `Variant "hero-${hero.value.theme ?? "default"}-${hero.value.background.id}-widget-default-${hero.value.camera.id}" is 431x641; 4:2:0 video requires even width and height. The nearest even size is 432x642.`
+    }
   );
+});
+
+test("video planning measures the crop, not the output it is cut from", async () => {
+  const project = await loadProject({inputDirectory: exampleRoot});
+  const hero = project.scenes.find((item) => item.id === "hero");
+  const recipe = {
+    schemaVersion: 1,
+    id: "cropped-video",
+    name: "Cropped video",
+    scenes: ["hero"],
+    outputs: {screenshots: false, video: {enabled: true, durationMs: 1000, fps: 30}}
+  };
+
+  hero.value.output = {width: 1920, height: 1080, format: "png"};
+  hero.value.crop = {x: 0, y: 0, width: 900, height: 171};
+  await assert.rejects(planRecipe(project, recipe), {code: "VIDEO_DIMENSIONS_INVALID", message: /is 900x171; .* 900x172\.$/});
+
+  hero.value.output = {width: 901, height: 601, format: "png"};
+  hero.value.crop = {x: 0, y: 0, width: 900, height: 600};
+  const {plan} = await planRecipe(project, recipe);
+  assert.deepEqual(plan.variants.map((variant) => variant.output), [{width: 900, height: 600}]);
 });
 
 test("planning rejects an oversized frame workload before expanding variants or target paths", async () => {

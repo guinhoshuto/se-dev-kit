@@ -1,0 +1,179 @@
+{
+  "mutations": [
+    {
+      "file": "src/validation/project.ts",
+      "from": "diagnostics.push(...videoSizeDiagnostics(project));",
+      "to": "void videoSizeDiagnostics;",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a 900x171 video is an error"
+    },
+    {
+      "file": "src/validation/project.ts",
+      "from": "diagnostics.push(...videoSizeDiagnostics(project));",
+      "to": "void videoSizeDiagnostics;",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "the validate command exits 1"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "if (problem) throw new StudioError(\"VIDEO_DIMENSIONS_INVALID\", problem);",
+      "to": "void problem;",
+      "test": "tests/unit/presets.test.mjs",
+      "name": "video planning rejects odd"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "status: \"error\"",
+      "to": "status: \"warning\"",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a 900x171 video is an error"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "width % 2 === 0 && height % 2 === 0",
+      "to": "width % 2 === 0",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a 900x171 video is an error"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "width % 2 === 0 && height % 2 === 0",
+      "to": "height % 2 === 0",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "an odd width"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "const {width, height} = crop ?? output;",
+      "to": "const {width, height} = output;",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a 900x171 video is an error"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "const {width, height} = crop ?? output;",
+      "to": "const {width, height} = output;",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "an even crop"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "if (!video?.enabled) return false;",
+      "to": "if (!video) return false;",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "no video"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "video.pixelFormat ?? \"yuv420p\"",
+      "to": "video.pixelFormat ?? \"none\"",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "both pixel formats"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": " || pixelFormat === \"yuva420p\"",
+      "to": "",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "both pixel formats"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "value + 1 > room && value > 1",
+      "to": "false",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a crop at the edge"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "value + 1 > room && value > 1",
+      "to": "value + 1 >= room && value > 1",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a crop at the edge"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "value + 1 > room && value > 1",
+      "to": "value + 1 > room",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a crop at the edge"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "output.width - crop.x",
+      "to": "output.width",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a crop at the edge"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "output.height - crop.y",
+      "to": "output.height",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a crop at the edge"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "scene.output ? [scene.output] : scene.crop",
+      "to": "scene.crop",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a 900x171 video is an error"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "recipe.matrix?.viewports?.length ? recipe.matrix.viewports : ",
+      "to": "",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "without an output"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "[scene.viewport ?? defaultViewport(project)]",
+      "to": "[defaultViewport(project)]",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "without an output"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "[...new Set(problems)]",
+      "to": "problems",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "one error per scene and size"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "if (!scene) return [];",
+      "to": "if (!scene) throw new Error(\"no scene\");",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a missing scene"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "variant.output, variant.scene.crop)",
+      "to": "variant.output, undefined)",
+      "test": "tests/unit/presets.test.mjs",
+      "name": "video planning measures the crop"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "scene.crop ? [smallest] : viewports",
+      "to": "viewports",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a crop without an output"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "Math.min(...viewports.map(({width}) => width))",
+      "to": "Math.max(...viewports.map(({width}) => width))",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a crop without an output"
+    },
+    {
+      "file": "src/validation/video-size.ts",
+      "from": "Math.min(...viewports.map(({height}) => height))",
+      "to": "Math.max(...viewports.map(({height}) => height))",
+      "test": "tests/unit/video-size.test.mjs",
+      "name": "a crop without an output"
+    }
+  ]
+}
