@@ -3,7 +3,8 @@
  * overlay editor (references/se-editor-update.md). Load it with or after `se-editor-read.js`, in the same tab, and only once
  * the owner approved the update: it selects layers, opens the code editor and its HTML, CSS, JS, and Fields tabs,
  * writes code, and clicks Done. Nothing here clicks Save. Only the Ego data and export modes open
- * the Data tab. Only writeData writes it. exportLayer returns private source to the local exporter only.
+ * the Data tab, and hashLayer, for the layers an update leaves out. Only writeData writes it. exportLayer returns private
+ * source to the local exporter only; hashLayer returns hashes, never text.
  *
  *   seEditor.attach()                  // a file input, for the browser tool's file upload of the plan's `upload` paths
  *   await seEditor.files()             // the uploaded files, checked against the plan
@@ -348,12 +349,14 @@
       const selected = layerRows().filter((other) => other.marked());
       return selected.length === 1 && selected[0].item === row.item;
     };
+    let previous = null;
     // A second click on a layer's name within 500 ms opens its rename input, so a selected layer gets no click, and one
     // left and come back to in that time waits for it.
     if (!isSelected()) {
       const early = (layerClicks.get(name) ?? 0) + RENAME_MS - Date.now();
       if (early > 0) await sleep(early);
       layerClicks.set(name, Date.now());
+      previous = openEditorButton();
       row.target.click();
       // After the click come the new panel's button, its fields, and last the mark in the layer list, 43 to 69 ms later
       // (measured on 2026-11-05). Until the mark, the list names the previous layer and the page may hold its fields.
@@ -363,9 +366,12 @@
     if (!isSelected()) return {ok: false, error: `"${name}" shows no field panel: it may not be a custom widget.`};
     const section = await openSettings(name);
     if (!section.ok) return section;
-    if (section.clicked) await waitFor(openEditorButton, 1500);
-    return openEditorButton() ? {ok: true, name}
-      : {ok: false, error: `"${name}" shows no field panel: it may not be a custom widget.`};
+    // As in open(): the list can mark the layer before its panel is drawn (#115), while the page still holds the button
+    // of the layer selected before. One that never leaves is `stale`: it may still open that layer's code.
+    await waitFor(() => { const current = openEditorButton(); return current && current !== previous; }, 1500);
+    const button = openEditorButton();
+    return button ? {ok: true, name, stale: button === previous}
+      : {ok: false, custom: false, error: `"${name}" shows no field panel: it may not be a custom widget.`};
   };
 
   // A closed group keeps its inputs in the page, and a group left open is saved with the overlay, so no group is opened.
@@ -514,13 +520,15 @@
     if (editors.length !== 1) return {ok: false, error: `The ${kind} panel holds ${editors.length} editors.`};
     return {ok: true, model: editors[0].getModel()};
   };
-  // Use the position in a checked list, since several layers may have the same name.
-  const exportLayer = async ({index, names}) => {
+  // One layer's five tabs, read and closed with Done, which writes nothing back. Use the position in a checked list,
+  // since several layers may have the same name. With `fresh`, a layer whose own panel never came is not read.
+  const layerTabs = async ({index, names}, {fresh = false} = {}) => {
     if (hidden() || dialog()) return {ok: false};
     const rows = await listedLayers();
     if (!rows[index] || rows.length !== names.length || rows.some((row, i) => row.name !== names[i])) return {ok: false};
     const selected = await selectRow(rows[index]);
     if (!selected.ok) return selected;
+    if (fresh && selected.stale) return {ok: false};
     press(openEditorButton());
     if (!(await waitFor(dialog, 3000))) return {ok: false};
     const tabs = {};
@@ -531,6 +539,19 @@
     }
     if (!(await done()).ok) return {ok: false};
     return {ok: true, tabs};
+  };
+  const exportLayer = async (spec) => {
+    const {custom, ...read} = await layerTabs(spec);
+    return read;
+  };
+  // The same walk for a layer an update leaves out: a hash per tab, and no text. A layer with no Open Editor button is not
+  // a custom widget and has none. FIELDS that do not parse are hashed as text, so a change in them still shows.
+  const hashLayer = async (spec) => {
+    const read = await layerTabs(spec, {fresh: true});
+    if (!read.ok) return read.custom === false ? {ok: true, custom: false} : {ok: false};
+    const hashes = {};
+    for (const [tab, text] of Object.entries(read.tabs)) hashes[tab] = await tabHash(tab, text) ?? await sha256(text);
+    return {ok: true, custom: true, hashes};
   };
   const short16 = async (text) => (await sha256(text)).slice(0, 16);
   const plainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -594,7 +615,8 @@
   api.setField = async (label, value, layer) => masked(await setField(label, value, layer));
   api.codeEditorOpen = () => out({ok: true, open: Boolean(dialog())});
   api.exportLayer = async (spec) => out(await exportLayer(spec));
+  api.hashLayer = async (spec) => out(await hashLayer(spec));
   api.readData = async (spec) => out(await readData(spec));
   api.writeData = async (text) => out(await writeData(text));
-  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'showLayers()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)', 'codeEditorOpen()', 'await readData(spec)', 'await writeData(text)']});
+  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'showLayers()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)', 'codeEditorOpen()', 'await hashLayer({index, names})', 'await readData(spec)', 'await writeData(text)']});
 })();
