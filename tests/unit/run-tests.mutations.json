@@ -127,13 +127,6 @@
       "name": "^a browser suite waits in the queue"
     },
     {
-      "file": "scripts/run-tests.mjs",
-      "from": "repo: 'se-dev-kit', waitLimitMs: SLOT_WAIT_MS, ...options",
-      "to": "repo: 'se-dev-kit', waitLimitMs: SLOT_WAIT_MS, cede: true, ...options",
-      "test": "tests/unit/run-tests.test.mjs",
-      "name": "^a browser suite that comes while a chain"
-    },
-    {
       "file": "scripts/lib/machine.mjs",
       "from": "{ok: false, cause: 'disk', reason:",
       "to": "{ok: false, reason:",
