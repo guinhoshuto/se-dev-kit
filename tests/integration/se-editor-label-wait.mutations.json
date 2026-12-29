@@ -9,15 +9,15 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "const measured = await labels(page, envelope.layers, options);",
-      "to": "const measured = await labels(page, envelope.layers, {...options, labelsMs: 0});",
+      "from": "const measured = await perPlan(page, plans, labels, options);",
+      "to": "const measured = await perPlan(page, plans, labels, {...options, labelsMs: 0});",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^Ego transaction waits for the fields"
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
-      "from": "labels(page, envelope.layers, {...options, toggle: false, before: measured})",
-      "to": "labels(page, envelope.layers, {...options, labelsMs: 0, toggle: false, before: measured})",
+      "from": "perPlan(page, plans, labels, {...options, toggle: false, before: measured})",
+      "to": "perPlan(page, plans, labels, {...options, labelsMs: 0, toggle: false, before: measured})",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^Ego transaction waits for the fields"
     },

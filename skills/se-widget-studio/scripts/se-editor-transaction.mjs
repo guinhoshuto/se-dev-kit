@@ -47,11 +47,20 @@ export async function target(page, url) {
   const seen = await page.evaluate(() => location.origin + location.pathname);
   if (seen.replace(/\/$/, '') !== editorURL(url).replace(/\/$/, '')) throw new Error('TARGET_CHANGED_OR_LOGIN');
 }
+/** A stop that names what it is about in `keys`, which runEgo prints: layer and tab names, never code or a field's value. */
+export const keyed = (code, keys) => Object.assign(new Error(code), {keys});
+/** A layer's tab and what it reads, for `keys`: `Timer: js OTHER`, without the hash the page adds to it. */
+export const tabState = (layer, tab, read) => `${layer}: ${tab} ${String(read).replace(/ [0-9a-f]{12}$/, '')}`;
 export async function scanLayers(page, names) {
   const result = {};
   for (const name of names) {
     requireOK(await call(page, 'seEditor.open', name), 'LAYER_MISSING_OR_AMBIGUOUS');
-    result[name] = requireOK(await call(page, 'seEditor.scan'), 'CODE_DIVERGED').tabs;
+    const scan = await call(page, 'seEditor.scan');
+    if (!scan?.ok) {
+      const diverged = TABS.filter((tab) => scan?.tabs && !/^(?:OLD|NEW)\b/.test(scan.tabs[tab]));
+      throw keyed('CODE_DIVERGED', diverged.length ? diverged.map((tab) => tabState(name, tab, scan.tabs[tab])) : [`${name}: code not read`]);
+    }
+    result[name] = scan.tabs;
     requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
   }
   return result;
@@ -160,14 +169,69 @@ export async function labels(page, names, {toggle = true, before, ...options} = 
   }
   return results;
 }
-export async function observe(page, plan, names, options) {
-  await load(page, plan);
+/**
+ * Both forms of an update as one list: each code plan with the names of its layers. The names form has one plan (`code`)
+ * for every layer; the object form has `codes`, and says which one each layer takes.
+ */
+const updatePlans = ({code, codes, layers}) => (codes
+  ? Object.entries(codes).map(([key, each]) => ({code: each, names: layers.filter((layer) => layer.code === key).map(({name}) => name)}))
+  : [{code, names: layers}]);
+const selected = (plans) => plans.flatMap(({names}) => names);
+// The page holds one code plan at a time: scan(), apply() and labels() all answer against the last one put in use.
+const usePlan = async (page, code) => requireOK(await call(page, 'seEditor.use', code), 'PLAN_REFUSED');
+/** Runs `read(page, names, options)` on each plan's layers with that plan in use, and joins the answers by layer name. */
+async function perPlan(page, plans, read, options) {
+  const answers = {};
+  for (const {code, names} of plans) {
+    await usePlan(page, code);
+    Object.assign(answers, await read(page, names, options));
+  }
+  return answers;
+}
+/** confirmed() for every plan's layers, each against its own code; null unless all of them read back exactly. */
+function confirmedPlans(scans, plans) {
+  const each = plans.map(({code, names}) => confirmed(scans, code, names));
+  return each.every(Boolean) ? Object.assign({}, ...each) : null;
+}
+/**
+ * Every layer an object-form update leaves out, by its place in the whole list (two may share a name), with a hash of
+ * each code tab and of its DATA; `hashes: null` for one that is not a custom widget. The names are read while ready()
+ * has the Layers section open: selecting a layer closes it, and its list leaves the page.
+ */
+async function readLeftOut(page, names, wanted) {
+  const leftOut = [];
+  for (const [index, layer] of names.entries()) {
+    if (wanted.includes(layer)) continue;
+    const read = await call(page, 'seEditor.hashLayer', {index, names});
+    if (!read?.ok) throw keyed('LEFT_OUT_LAYER_UNREADABLE', [layer]);
+    leftOut.push({index, layer, hashes: read.custom ? read.hashes : null});
+  }
+  return leftOut;
+}
+const listedNames = async (page) => requireOK(await call(page, 'seEditor.layers'), 'EDITOR_NOT_READY').layers;
+/** Stops with `code` when the layers left out are not the baseline's: `layer list`, or each layer and tab (`Timer: data`). */
+function requireLeftOut({baseline}, now, code) {
+  if (!baseline?.leftOut) return;
+  const places = (list) => JSON.stringify(list.map(({index, layer}) => [index, layer]));
+  const keys = places(baseline.leftOut) !== places(now) ? ['layer list']
+    : baseline.leftOut.flatMap(({layer, hashes}, at) => [...TABS, 'data'].filter((tab) => hashes?.[tab] !== now[at].hashes?.[tab]).map((tab) => `${layer}: ${tab}`));
+  if (keys.length) throw keyed(code, keys);
+}
+/** The layers left out as the answers list them; one that is no `custom` widget is compared by its name and place only. */
+export const leftOutLayers = ({leftOut}) => (leftOut ? {leftOut: leftOut.map(({layer, hashes}) => ({name: layer, custom: hashes !== null}))} : {});
+/** What an update reads: every selected layer against its own plan, then the canvas (names form) or the layers left out. */
+export async function observeUpdate(page, envelope, options) {
+  const plans = updatePlans(envelope);
+  const names = selected(plans);
+  await load(page, plans[0].code);
   // The loader and plan touch only the document body; the layer list and the Save control render later.
   await ready(page, names, options);
+  const all = envelope.codes ? await listedNames(page) : null;
   // Opening a layer uses the versioned finder and refuses duplicate names; no source text leaves the page.
-  const scans = await scanLayers(page, names);
-  return {scans, canvas: await call(page, 'seEditor.canvas')};
+  const scans = await perPlan(page, plans, scanLayers);
+  return all ? {scans, leftOut: await readLeftOut(page, all, names)} : {scans, canvas: await call(page, 'seEditor.canvas')};
 }
+export const observe = (page, code, layers, options) => observeUpdate(page, {code, layers}, options);
 /**
  * Clicks the one visible Save control, watching from that moment for the overlay's PUT: a Resource Timing observer keeps
  * the status of each response under `/kappa/v2/overlays/` (an observer still gets entries once the page's Resource
@@ -219,7 +283,8 @@ export async function saveConfirmed(page, {confirmMs = 30_000, intervalMs = 200}
     await sleep(intervalMs);
   }
 }
-// A save-intent checkpoint whose four hashes per layer read back exactly becomes verified, with those hashes.
+// A save-intent checkpoint whose four hashes per layer read back exactly becomes verified, with those hashes. The layers
+// left out are compared before it, so it never records an update that changed one of them.
 function settle(checkpoint, persist, matched) {
   if (checkpoint.phase === 'save-intent') {
     checkpoint.phase = 'verified';
@@ -228,8 +293,10 @@ function settle(checkpoint, persist, matched) {
   }
 }
 async function reconciled(page, envelope, checkpoint, persist, options) {
-  const observed = await observe(page, envelope.code, envelope.layers, options);
-  const matched = confirmed(observed.scans, envelope.code, envelope.layers);
+  const observed = await observeUpdate(page, envelope, options);
+  const matched = confirmedPlans(observed.scans, updatePlans(envelope));
+  const planned = checkpoint.phase === 'planned';
+  if (matched || planned) requireLeftOut(envelope, observed.leftOut, planned ? 'BASELINE_CHANGED' : 'LEFT_OUT_LAYER_CHANGED_NO_RETRY');
   if (matched) settle(checkpoint, persist, matched);
   return {observed, matched};
 }
@@ -241,7 +308,7 @@ export async function reconcile(page, envelope, checkpoint, persist, options) {
   await target(page, envelope.editor);
   const {observed, matched} = await reconciled(page, envelope, checkpoint, persist, options);
   if (!matched) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
-  return {ok: true, state: 'already-applied', hashes: observed.scans, matched};
+  return {ok: true, state: 'already-applied', hashes: observed.scans, matched, ...leftOutLayers(observed)};
 }
 /** The one Save: its intent persisted BEFORE the click, the editor's confirmation, then the editor reopened. */
 export async function saveOnce(page, editor, checkpoint, persist, options) {
@@ -258,33 +325,39 @@ export async function saveOnce(page, editor, checkpoint, persist, options) {
 }
 /** Re-entry past a save intent can only verify, never issue another Save. */
 export async function applyTransaction(page, envelope, checkpoint, persist, options) {
-  validateUploads(envelope.code);
+  const plans = updatePlans(envelope);
+  for (const {code} of plans) validateUploads(code);
   await target(page, envelope.editor);
   const {observed: before, matched: already} = await reconciled(page, envelope, checkpoint, persist, options);
-  if (already) return {ok: true, state: 'already-applied', hashes: before.scans, matched: already};
+  if (already) return {ok: true, state: 'already-applied', hashes: before.scans, matched: already, ...leftOutLayers(before)};
   if (['save-intent', 'verified', 'publication-verified'].includes(checkpoint.phase)) throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
   if (digest(before) !== digest(envelope.baseline)) throw new Error('BASELINE_CHANGED');
-  requireOK(await call(page, 'seEditor.attach'), 'UPLOAD_REFUSED');
-  await page.setInputFiles('#se-editor-update-files', envelope.code.upload);
-  requireOK(await call(page, 'seEditor.files'), 'UPLOAD_HASH_MISMATCH');
-  // Preflight all layers before writing any; apply() also rechecks all four tabs immediately before writing.
-  for (const name of envelope.layers) {
-    requireOK(await call(page, 'seEditor.open', name), 'LAYER_MISSING_OR_AMBIGUOUS');
-    requireOK(await call(page, 'seEditor.apply'), 'WRITE_REFUSED');
-    requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+  // Every layer was scanned above before any is written; apply() also rechecks all four tabs immediately before writing.
+  for (const {code, names} of plans) {
+    await uploadPlan(page, code);
+    for (const name of names) {
+      requireOK(await call(page, 'seEditor.open', name), 'LAYER_MISSING_OR_AMBIGUOUS');
+      requireOK(await call(page, 'seEditor.apply'), 'WRITE_REFUSED');
+      requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+    }
   }
-  const scans = await scanLayers(page, envelope.layers);
-  if (!confirmed(scans, envelope.code, envelope.layers)) throw new Error('PRE_SAVE_HASH_MISMATCH');
-  const measured = await labels(page, envelope.layers, options);
+  const scans = await perPlan(page, plans, scanLayers);
+  if (!confirmedPlans(scans, plans)) throw new Error('PRE_SAVE_HASH_MISMATCH');
+  if (envelope.codes) {
+    await ready(page, selected(plans), options);
+    requireLeftOut(envelope, await readLeftOut(page, await listedNames(page), selected(plans)), 'LEFT_OUT_LAYER_CHANGED');
+  }
+  const measured = await perPlan(page, plans, labels, options);
   await target(page, envelope.editor);
   const confirmation = await saveOnce(page, envelope.editor, checkpoint, persist, options);
-  const after = await observe(page, envelope.code, envelope.layers, options);
-  const matched = confirmed(after.scans, envelope.code, envelope.layers);
+  const after = await observeUpdate(page, envelope, options);
+  const matched = confirmedPlans(after.scans, plans);
   if (!matched) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
+  requireLeftOut(envelope, after.leftOut, 'LEFT_OUT_LAYER_CHANGED_NO_RETRY');
   settle(checkpoint, persist, matched);
   // Read-only after Save: toggling a group now would leave an unsaved change in the editor.
-  const savedLabels = await labels(page, envelope.layers, {...options, toggle: false, before: measured});
-  return {ok: true, state: 'saved-and-reopened', confirmation, hashes: after.scans, matched, labels: measured, savedLabels};
+  const savedLabels = await perPlan(page, plans, labels, {...options, toggle: false, before: measured});
+  return {ok: true, state: 'saved-and-reopened', confirmation, hashes: after.scans, matched, labels: measured, savedLabels, ...leftOutLayers(after)};
 }
 /**
  * One field's value, read in the reopened editor: the page scripts loaded with no code plan, the editor ready with the
@@ -683,13 +756,17 @@ export async function geometry(page, spec, write, {geometryMs = 5_000, intervalM
 async function opened(page, name, options) {
   if (!(await openLayer(page, name, options)).custom) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');
 }
-/** Writes a layer's four code tabs from its own plan, then its DATA when it has one; Done fills every other field's default. */
-export async function writeLayer(page, {name, code, data}, options) {
-  validateUploads(code);
-  requireOK(await call(page, 'seEditor.use', code), 'PLAN_REFUSED');
+/** Puts a code plan in use with its files uploaded and checked, which writing any of its layers needs. */
+async function uploadPlan(page, code) {
+  await usePlan(page, code);
   requireOK(await call(page, 'seEditor.attach'), 'UPLOAD_REFUSED');
   await acting(page.setInputFiles('#se-editor-update-files', code.upload), 'UPLOAD_REFUSED');
   requireOK(await call(page, 'seEditor.files'), 'UPLOAD_HASH_MISMATCH');
+}
+/** Writes a layer's four code tabs from its own plan, then its DATA when it has one; Done fills every other field's default. */
+export async function writeLayer(page, {name, code, data}, options) {
+  validateUploads(code);
+  await uploadPlan(page, code);
   await opened(page, name, options);
   requireOK(await call(page, 'seEditor.apply'), 'WRITE_REFUSED');
   requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
@@ -709,7 +786,7 @@ export async function readLayers(page, layers, {stop, measure = false, before, .
   const hashes = {};
   const measured = {};
   for (const {name, code, data, geometry: box} of layers) {
-    requireOK(await call(page, 'seEditor.use', code), 'PLAN_REFUSED');
+    await usePlan(page, code);
     const matched = confirmed(await scanLayers(page, [name]), code, [name]);
     if (!matched) differs(name, 'code');
     hashes[name] = matched[name];

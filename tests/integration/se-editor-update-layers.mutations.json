@@ -1,0 +1,88 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    await uploadPlan(page, code);\n",
+      "to": "    await saveButton(page);\n    await uploadPlan(page, code);\n",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^a layer left out"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    requireLeftOut(envelope, await readLeftOut(page, await listedNames(page), selected(plans)), 'LEFT_OUT_LAYER_CHANGED');\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^a layer left out"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  requireLeftOut(envelope, after.leftOut, 'LEFT_OUT_LAYER_CHANGED_NO_RETRY');\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^a layer left out"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    await usePlan(page, code);\n    Object.assign(answers",
+      "to": "    await usePlan(page, plans[0].code);\n    Object.assign(answers",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^a layer that is not at"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "    await ready(page, selected(plans), options);\n    requireLeftOut",
+      "to": "    requireLeftOut",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^a layer left out"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "  if (ahead.length) throw keyed('LAYER_NOT_AT_FROM', ahead);\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^a layer that is not at"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "    await waitFor(() => { const current = openEditorButton(); return current && current !== previous; }, 1500);\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^hashLayer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "return current && current !== previous;",
+      "to": "return current;",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^hashLayer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "    if (fresh && selected.stale) return {ok: false};\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^hashLayer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "return read.custom === false ? {ok: true, custom: false} : {ok: false};",
+      "to": "return {ok: false};",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^hashLayer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "return {ok: true, custom: true, hashes};",
+      "to": "return {ok: true, custom: true, hashes, tabs: read.tabs};",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^hashLayer"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "for (const [tab, text] of Object.entries(read.tabs)) hashes[tab]",
+      "to": "for (const [tab, text] of Object.entries(read.tabs)) if (tab !== 'data') hashes[tab]",
+      "test": "tests/integration/se-editor-update-layers.test.mjs",
+      "name": "^hashLayer"
+    }
+  ]
+}
