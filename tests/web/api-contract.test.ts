@@ -269,6 +269,12 @@ test('the local job POST carries the queue date through to the first worker tick
   await mkdir(slot);
   await writeFile(join(slot, 'owner.json'), JSON.stringify({protocol: 2, pid: process.pid, repo: 'fixture', command: 'hold: fixture', startedAt: new Date().toISOString()}));
   const since = String(Date.now() - 60_000);
+  // The worker publishes by rename. A directory read can see just the temporary file.
+  const queue = `${slot}.queue`;
+  await mkdir(queue);
+  await writeFile(join(queue, `.${since.padStart(15, '0')}-0058459.json.58459-2b15c0f1.tmp`), '');
+  const publishedTickets = async () => (await readdir(queue)).filter(name => /^\d{15}-\d{7}\.json$/.test(name));
+  assert.deepEqual(await publishedTickets(), []);
   // A missing recipe ends the worker before it would launch a browser.
   const response = await submitJob(request(`/api/studio/projects/${projectId}/jobs`, 'POST', token, {kind: 'render', selection: 'missing-recipe'}, {'X-Studio-Queue-Since': since}), context(projectId));
   assert.equal(response.status, 202, await response.clone().text());
@@ -279,7 +285,7 @@ test('the local job POST carries the queue date through to the first worker tick
     let tickets: string[] = [];
     while (!tickets.length && Date.now() < deadline && (await read())?.status !== 'failed') {
       await new Promise(done => setTimeout(done, 100));
-      tickets = await readdir(`${slot}.queue`).catch(() => []);
+      tickets = await publishedTickets();
     }
     assert.ok(tickets.some(name => name.startsWith(since.padStart(15, '0') + '-')), JSON.stringify(tickets));
   } finally {
