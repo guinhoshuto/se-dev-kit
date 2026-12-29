@@ -93,6 +93,10 @@ export type MachineWaitOptions = {
    * Never for a caller that holds the slot: it would wait in the queue for its own slot.
    */
   queue?: string;
+  /** Keep the client's live ticket while load subsides at the front (#95). */
+  keepTurn?: boolean;
+  /** Submit while the ticket still leads the queue. */
+  onReady?: () => Promise<void>;
   /** Waits for the turn (the tests); by default `render-slot vez --conferir`, the build next to this module. */
   turn?: (request: TurnRequest) => Promise<TurnResult>;
   /**
@@ -173,7 +177,7 @@ function waitForTurn({label, since, maxMinutes, answer, signal: abort}: TurnRequ
  * polling (#15): polling never saw free the slot of a chain that holds it step by step and cedes its turn (hold
  * --ceder), which lets only a ticket in the queue go first. At the turn, the ticket still first, the check is asked
  * again without the queue behind it: free, the wait ends, and the render that follows has the slot for 30 s;
- * otherwise the turn goes back, and after `pollMs` the loop asks again, from the same place in the queue. A check
+ * with keepTurn, the ticket stays live until the check clears. Otherwise the turn goes back, and after `pollMs` the loop asks again, from the same place in the queue. A check
  * that throws at the turn sends the turn back too and rejects at once with its error, with no wait after it (#61).
  * A check without kinds, or a ticket that cannot be taken, leaves the wait polling. The limit counts from
  * `startedAt`. The abort of `signal` ends the wait, in the queue or between two checks, and rejects with its reason.
@@ -216,6 +220,17 @@ export async function waitForMachine(options: MachineWaitOptions = {}): Promise<
       const result = await turn({label: queue, since: Date.now() - (now() - started), maxMinutes: Math.min(TURN_MAX_MINUTES, waitLimitMs / 60_000), answer: async () => {
         try {
           left = atTheTurn(await check());
+          while (options.keepTurn && left.length && now() - started < waitLimitMs) {
+            ended();
+            const message = `Waiting for the machine: keeping the render slot turn, ${left.join("; ")}`;
+            if (said !== message) log(message);
+            said = message;
+            await sleep(pollMs);
+            ended();
+            left = atTheTurn(await check());
+          }
+          ended();
+          if (!left.length && now() - started < waitLimitMs) await options.onReady?.();
         } catch (error) {
           failed = {error};
           return "back";

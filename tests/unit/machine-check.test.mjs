@@ -301,3 +301,22 @@ await m.withRenderSlot(async () => {
   assert.match(stdout, /"code": "BROWSER_NOT_FOUND"/, stdout);
   assert.equal(await exists(join(dir, "calls.log")), false, "the check was not asked");
 });
+
+test("a Studio turn stays first under load until the machine is free", async () => {
+  const check = answers([
+    {free: false, reasons: ["held"], kinds: ["trava"]},
+    {free: false, reasons: ["load 61", "behind"], kinds: ["carga", "fila"]},
+    {free: false, reasons: ["behind"], kinds: ["fila"]}
+  ]);
+  const replies = [];
+  const result = await waitForMachine({
+    queue: "se-widget-studio.job", keepTurn: true, check, log() {}, sleep: async () => {},
+    turn: async request => {
+      const answer = await request.answer();
+      replies.push(answer);
+      return {code: 0, answer, said: ""};
+    }
+  });
+  assert.deepEqual(replies, ["go"]);
+  assert.equal(result.turn, true);
+});

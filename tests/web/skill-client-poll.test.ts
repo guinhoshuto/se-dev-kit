@@ -39,6 +39,7 @@ async function studio({poll, artifact = (_count, request, response) => {response
   let polls = 0; let downloads = 0;
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     requests.push(`${request.method} ${request.url}`);
     response.setHeader('Content-Type', 'application/json');
     if (request.method === 'GET' && request.url === '/api/v1/version') return response.end('{}');

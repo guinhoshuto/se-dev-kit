@@ -10,6 +10,8 @@ import {PUT as upload} from '../../app/api/v1/projects/[id]/uploads/[uploadId]/r
 import {POST as restore} from '../../app/api/studio/projects/[id]/restore/route';
 import {GET as revision} from '../../app/api/studio/projects/[id]/revisions/[revisionId]/route';
 import {GET as download} from '../../app/api/studio/projects/[id]/artifacts/[artifactId]/route';
+import {mkdir, readdir, writeFile} from 'node:fs/promises';
+import {GET as projectJobs, POST as submitJob} from '../../app/api/studio/projects/[id]/jobs/route';
 import {GET as pollJob} from '../../app/api/studio/projects/[id]/jobs/[jobId]/route';
 import {GET as activeJobs} from '../../app/api/v1/active-jobs/route';
 import {LocalStore, readJson, writeJson} from '../../lib/storage';
@@ -217,16 +219,24 @@ test('the active job count needs no capability and says nothing but the count, o
   };
   assert.deepEqual(await count(), {schemaVersion: 1, activeJobs: 0});
   const jobs = [];
-  for (const created of [await newProject(), await newProject()]) {
+  const projects = [await newProject(), await newProject()];
+  const projectCount = async ({projectId, token}: Created) => {
+    const response = await projectJobs(request(`/api/studio/projects/${projectId}/jobs?active=1`, 'GET', token), context(projectId));
+    assert.equal(response.status, 200);
+    return (await response.json()).activeJobs;
+  };
+  for (const created of projects) {
     jobs.push(await createJob(store, created.projectId, await getRevision(store, created.projectId, created.revisionId), 'render', 'default'));
   }
   assert.deepEqual(await count(), {schemaVersion: 1, activeJobs: 2});
   await writeJson(store, `projects/${jobs[0]!.projectId}/jobs/${jobs[0]!.id}.json`, {...jobs[0], status: 'completed'}, {overwrite: true});
   assert.deepEqual(await count(), {schemaVersion: 1, activeJobs: 1});
+  assert.deepEqual(await Promise.all(projects.map(projectCount)), [0, 1]);
   // A lease past the job budget holds nothing, whatever its record says.
   const ledger = await readJson<{leases: {id: string; projectId: string; expires: number}[]}>(store, 'usage/active.json');
   await writeJson(store, 'usage/active.json', {leases: ledger!.leases.map(lease => ({...lease, expires: Date.now() - 1}))}, {overwrite: true});
   assert.deepEqual(await count(), {schemaVersion: 1, activeJobs: 0});
+  assert.deepEqual(await Promise.all(projects.map(projectCount)), [0, 0]);
 });
 
 test('creation keys and cross-origin guards reject writes without creating projects', async t => {
@@ -240,4 +250,42 @@ test('creation keys and cross-origin guards reject writes without creating proje
   assert.equal(allowed.status, 201);
   const created = await allowed.json() as Created;
   assert.equal((await get(request(`/api/v1/projects/${created.projectId}`, 'GET', created.token), context(created.projectId))).status, 200);
+});
+
+test('the local job POST carries the queue date through to the first worker ticket', async t => {
+  const store = await setup(t);
+  const {projectId, token} = await newProject();
+  const slot = join(process.env.STUDIO_DATA_DIR!, 'fake-slot');
+  const saved = {RENDER_SLOT_DIR: process.env.RENDER_SLOT_DIR, RENDER_SLOT_HELD: process.env.RENDER_SLOT_HELD, MACHINE_CHECK: process.env.MACHINE_CHECK};
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.RENDER_SLOT_DIR = slot;
+  delete process.env.RENDER_SLOT_HELD;
+  process.env.MACHINE_CHECK = join(slot, 'no-check');
+  await mkdir(slot);
+  await writeFile(join(slot, 'owner.json'), JSON.stringify({protocol: 2, pid: process.pid, repo: 'fixture', command: 'hold: fixture', startedAt: new Date().toISOString()}));
+  const since = String(Date.now() - 60_000);
+  // A missing recipe ends the worker before it would launch a browser.
+  const response = await submitJob(request(`/api/studio/projects/${projectId}/jobs`, 'POST', token, {kind: 'render', selection: 'missing-recipe'}, {'X-Studio-Queue-Since': since}), context(projectId));
+  assert.equal(response.status, 202, await response.clone().text());
+  const {id} = await response.json();
+  const read = () => readJson<{status: string}>(store, `projects/${projectId}/jobs/${id}.json`);
+  try {
+    const deadline = Date.now() + 25_000;
+    let tickets: string[] = [];
+    while (!tickets.length && Date.now() < deadline && (await read())?.status !== 'failed') {
+      await new Promise(done => setTimeout(done, 100));
+      tickets = await readdir(`${slot}.queue`).catch(() => []);
+    }
+    assert.ok(tickets.some(name => name.startsWith(since.padStart(15, '0') + '-')), JSON.stringify(tickets));
+  } finally {
+    await rm(slot, {recursive: true, force: true});
+    const deadline = Date.now() + 25_000;
+    while ((await read())?.status !== 'failed' && Date.now() < deadline) await new Promise(done => setTimeout(done, 100));
+    assert.equal((await read())?.status, 'failed');
+  }
 });

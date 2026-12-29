@@ -86,7 +86,7 @@
     },
     {
       "file": "src/shared/machine-check.ts",
-      "from": "        try {\n          left = atTheTurn(await check());\n        } catch (error) {\n          failed = {error};\n          return \"back\";\n        }\n",
+      "from": "        try {\n          left = atTheTurn(await check());\n          while (options.keepTurn && left.length && now() - started < waitLimitMs) {\n            ended();\n            const message = `Waiting for the machine: keeping the render slot turn, ${left.join(\"; \")}`;\n            if (said !== message) log(message);\n            said = message;\n            await sleep(pollMs);\n            ended();\n            left = atTheTurn(await check());\n          }\n          ended();\n          if (!left.length && now() - started < waitLimitMs) await options.onReady?.();\n        } catch (error) {\n          failed = {error};\n          return \"back\";\n        }\n",
       "to": "        left = atTheTurn(await check());\n",
       "test": "tests/unit/machine-check.test.mjs",
       "name": "^waitForMachine with a queue rejects at once with the error of a check that throws at its turn"

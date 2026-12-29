@@ -110,12 +110,12 @@ function validateJob(job: Job, revision: Revision) {
   if (revision.status !== 'ready' || !revision.prepared) throw new Error('The revision must finish preparation before running a job.');
   if (job.revisionId !== revision.id || job.projectId !== revision.projectId) throw new Error('Job revision does not match its immutable snapshot.');
 }
-export async function startJob(job: Job, revision: Revision, store: ObjectStore): Promise<Job> {
+export async function startJob(job: Job, revision: Revision, store: ObjectStore, queueSince: string | null = null): Promise<Job> {
   validateJob(job, revision);
   const mode = executionMode();
   if (mode === 'local') {
     // Local mode requires a persistent Node process; Vercel never uses this branch.
-    void runJob(job, revision, store).catch(async error => { await patchJob(store, job, {status: 'failed', error: error instanceof Error ? error.message : String(error), progress: 'Job failed.'}).catch(() => {}); });
+    void runJob(job, revision, store, {queueSince}).catch(async error => { await patchJob(store, job, {status: 'failed', error: error instanceof Error ? error.message : String(error), progress: 'Job failed.'}).catch(() => {}); });
     return job;
   }
   const {start} = await import('workflow/api');
@@ -222,9 +222,14 @@ function discoveredFonts(result: WorkerResult): string[] {
  * RENDER_SLOT_HELD: a Studio started under a held slot (`render-slot.ts hold`, then the server with
  * RENDER_SLOT_HELD=<hold pid>) runs its jobs under that hold, instead of queueing them behind it.
  */
-export function localWorkerEnvironment(): NodeJS.ProcessEnv {
+export function localWorkerEnvironment(queueSince?: string | null): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {PATH: process.env.PATH, TMPDIR: tmpdir(), NODE_ENV: 'production', STUDIO_EXECUTION: 'local'};
   for (const name of ['SE_WIDGET_STUDIO_BROWSER', 'STUDIO_FFMPEG_PATH', 'STUDIO_FFPROBE_PATH', 'RENDER_SLOT_DIR', 'RENDER_SLOT_HELD', 'MACHINE_CHECK']) if (process.env[name]) environment[name] = process.env[name];
+  // Only the first local pass inherits the client's arrival. Never accept a pid or a slot path.
+  const now = Date.now();
+  if (queueSince && /^\d{13}$/.test(queueSince) && Number(queueSince) <= now && now - Number(queueSince) <= 4 * 60 * 60_000) {
+    environment.RENDER_SLOT_SINCE = queueSince;
+  }
   return environment;
 }
 /** A worker's stdout line {"progress": "…"}, such as why it waits for the machine; anything else is no progress. */
@@ -234,8 +239,8 @@ function workerProgress(line: string): string | undefined {
   const progress = (value as {progress?: unknown} | null)?.progress;
   return typeof progress === 'string' && progress.trim() ? progress.trim().slice(0, 1000) : undefined;
 }
-async function runLocalWorker(input: string, pass: number, timeoutMs: number, onProgress: (progress: string) => Promise<unknown>): Promise<void> {
-  const environment = localWorkerEnvironment();
+async function runLocalWorker(input: string, pass: number, timeoutMs: number, onProgress: (progress: string) => Promise<unknown>, queueSince?: string | null): Promise<void> {
+  const environment = localWorkerEnvironment(pass === 1 ? queueSince : null);
   // One progress write at a time, all of them done before the pass ends; a failed one is only cosmetic.
   let reported: Promise<unknown> = Promise.resolve();
   try {
@@ -266,7 +271,7 @@ async function runLocalWorker(input: string, pass: number, timeoutMs: number, on
 }
 
 /** Local mode: the same pass loop as the hosted workflow, with a subprocess instead of a Sandbox. */
-export async function runJob(job: Job, revision: Revision, store: ObjectStore, deps: Pick<JobDependencies, 'fonts'> = {}): Promise<Job> {
+export async function runJob(job: Job, revision: Revision, store: ObjectStore, deps: Pick<JobDependencies, 'fonts'> & {queueSince?: string | null} = {}): Promise<Job> {
   validateJob(job, revision);
   if (executionMode() !== 'local') throw new Error('Hosted jobs must run through the durable workflow.');
   const directory = await realpath(await mkdtemp(resolve(tmpdir(), 'sws-job-')));
@@ -279,7 +284,7 @@ export async function runJob(job: Job, revision: Revision, store: ObjectStore, d
     await writeFile(input, JSON.stringify({job, project, sampleMedia: revision.prepared!.sampleMedia ?? {}}), {flag: 'wx'});
     await writeFontPackage(directory, await jobFontPackage(store, revision, deps.fonts), 1);
     for (let pass = 1; ; pass++) {
-      await runLocalWorker(input, pass, remainingJobTime(current), progress => patchJob(store, current, {progress}));
+      await runLocalWorker(input, pass, remainingJobTime(current), progress => patchJob(store, current, {progress}), deps.queueSince);
       const result = JSON.parse(await readFile(resolve(directory, `result-${pass}.json`), 'utf8')) as WorkerResult;
       if (result.needsFonts === undefined) {
         current = await publish(store, current, result, name => readFile(resolve(project.outputRoot, `pass-${pass}`, name)));
