@@ -1164,6 +1164,7 @@ test('label fallback measures one exact visible leaf and refuses absent, ambiguo
 });
 
 import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {egoRuntime} from '../fixtures/se-editor/ego-runtime.mjs';
 import {privateJSON} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 
 // The editor saves an overlay's name by itself and says so (2026-12-26): a "Saved!" already on screen at the click, gone
@@ -1509,7 +1510,7 @@ test('Ego export reads five exact tabs per layer without Save, writes or unrelat
   if (!session) return;
   const page = adapter(session.page);
   page.goto = (url) => session.page.goto(url + '?ui=collapsible');
-  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const runtime = egoRuntime(() => ({page: () => page}));
   const folder = join(root, 'export');
   await mkdir(folder);
   const input = join(folder, 'request.json');

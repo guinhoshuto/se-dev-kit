@@ -6,6 +6,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {request, runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {egoRuntime} from '../fixtures/se-editor/ego-runtime.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
 import {digest, privateJSON} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 
@@ -122,7 +123,7 @@ const ASKED = [{name: 'Follower', dir: 'widgets/latest'}, {name: 'Chat', dir: 'w
 function task(source, editor, spec) {
   const folder = source.task();
   privateJSON(join(folder, 'request.json'), spec);
-  const run = (action, approve) => runEgo({taskSpace: async () => ({spaceId: 1, page: () => editor.page, finish: async () => {}})},
+  const run = (action, approve) => runEgo(egoRuntime(() => ({spaceId: 1, page: () => editor.page})),
     {action, input: join(folder, 'request.json'), folder, approve});
   return {folder, run, envelope: () => JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8')),
     phase: () => existsSync(join(folder, 'checkpoint.json')) ? JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')).phase : 'none'};

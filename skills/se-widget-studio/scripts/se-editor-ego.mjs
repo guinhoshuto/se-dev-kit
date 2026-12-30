@@ -95,7 +95,13 @@ function dataRequest(value) {
   dataSource(repo, to, theme, reset);
   return {mode: 'data', editor, layer: value.layer, repo, to, theme, reset: [...reset]};
 }
+/** The pinned request of any mode, with the Ego profile only when it names one: the approval then binds that profile. */
 export function request(value) {
+  const profile = value?.profile;
+  if (profile !== undefined && (typeof profile !== 'string' || !profile.trim())) throw new Error('EGO_PROFILE_INVALID');
+  return {...modeRequest(value), ...(profile === undefined ? {} : {profile})};
+}
+function modeRequest(value) {
   if (value?.mode === 'private-test') return privateRequest(value);
   if (value?.mode === 'export') return {mode: 'export', editor: editorURL(value.editor)};
   if (value?.mode === 'field') return fieldRequest(value);
@@ -372,6 +378,21 @@ async function exportWidgets(page, editor, folder) {
   return {ok: true, mode: 'export', state: 'exported', saveCount: 0, layers};
 }
 
+// The Ego profile signed in to StreamElements, for a request that names none.
+const DEFAULT_PROFILE = 'Default';
+/**
+ * Opens a task space by name in one Ego profile, never in whichever one Ego would pick. Ego takes `profileId` only for a
+ * new space, so a space that a stopped run left open is resumed by its name alone, once its profile is the one asked for.
+ */
+async function openSpace(runtime, name, profile = DEFAULT_PROFILE) {
+  if (!(await runtime.profiles()).some(({id}) => id === profile)) throw keyed('EGO_PROFILE_NOT_FOUND', [profile]);
+  const open = (await runtime.listTaskSpaces()).filter((space) => space.name === name);
+  const elsewhere = open.find(({profileId}) => profileId !== profile);
+  if (elsewhere) throw keyed('EGO_PROFILE_MISMATCH', [profile, elsewhere.profileId]);
+  return open.length ? runtime.taskSpace(name) : runtime.taskSpace(name, {profileId: profile});
+}
+/** What a profile stop adds to the answer of a mode that names no other error's detail. */
+const profileStop = ({message, keys}) => (/^EGO_PROFILE_[A-Z_]+$/.test(message) ? {error: message, ...(keys ? {keys} : {})} : {});
 export async function runEgo(runtime, config) {
   let stage = 'START';
   let task;
@@ -384,20 +405,20 @@ export async function runEgo(runtime, config) {
       try {
         if (config.action !== input.mode) throw new Error('PRIVATE_ACTION_REQUIRED');
         const spec = request(input);
-        task = await runtime.taskSpace('SE private ' + randomBytes(12).toString('hex'));
+        task = await openSpace(runtime, 'SE private ' + randomBytes(12).toString('hex'), spec.profile);
         await privateTest(task.page('p1'), spec, report);
         await task.finish({keep: []});
         return {...report, ok: true, state: 'restored-without-save'};
       } catch (error) {
         return {...report, ok: false, state: 'stopped', taskSpaceId: task?.spaceId,
-          error: /^[A-Z_]+$/.test(error.message) ? error.message : 'PRIVATE_TEST_INCONCLUSIVE'};
+          error: /^[A-Z_]+$/.test(error.message) ? error.message : 'PRIVATE_TEST_INCONCLUSIVE', ...profileStop(error)};
       }
     }
     if (config.action === 'export' || input.mode === 'export') {
       stage = 'EXPORT';
       if (config.action !== 'export' || input.mode !== 'export') throw new Error('EXPORT_ACTION_REQUIRED');
-      const {editor} = request(input);
-      task = await runtime.taskSpace('SE export ' + digest({folder}).slice(0, 16));
+      const {editor, profile} = request(input);
+      task = await openSpace(runtime, 'SE export ' + digest({folder}).slice(0, 16), profile);
       const result = await exportWidgets(task.page('p1'), editor, folder);
       await task.finish({keep: []});
       return result;
@@ -427,7 +448,7 @@ export async function runEgo(runtime, config) {
     // A DATA swap rereads its theme and FIELDS at the commit, and the approval binds their hashes.
     const source = spec.mode === 'data' ? dataSource(spec.repo, spec.to, spec.theme, spec.reset) : null;
     if (envelope && source && (source.themeHash !== envelope.data?.themeHash || source.fieldsHash !== envelope.data?.fieldsHash)) throw new Error('DATA_THEME_CHANGED');
-    task = await runtime.taskSpace('SE publish ' + digest({folder}).slice(0, 16));
+    task = await openSpace(runtime, 'SE publish ' + digest({folder}).slice(0, 16), spec.profile);
     const page = task.page('p1');
     const checkpoint = checkpointAt(checkpointFile);
     const options = runtime.options ?? {}; // A test's shorter deadlines.
@@ -514,7 +535,7 @@ export async function runEgo(runtime, config) {
     await task.finish({keep: []});
     return {...result, ...eachLayer};
   } catch (error) {
-    if (stage === 'EXPORT') return {ok: false, state: 'stopped', stage, error: 'EXPORT_INCOMPLETE', taskSpaceId: task?.spaceId};
+    if (stage === 'EXPORT') return {ok: false, state: 'stopped', stage, error: 'EXPORT_INCOMPLETE', taskSpaceId: task?.spaceId, ...profileStop(error)};
     // Keep the task's pages for diagnosis, never close someone else's tabs or dismiss a dialog.
     return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', ...(Array.isArray(error.keys) ? {keys: error.keys} : {}), resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
   }
@@ -560,7 +581,7 @@ if (entryPoint()) {
     catch { console.log(JSON.stringify({ok: false, error: 'NEW_EXPORT_FOLDER_REQUIRED'})); process.exit(1); }
   }
   const mark = answerMark();
-  const script = `const m = await import(${JSON.stringify(modulePath)}); console.log(${JSON.stringify(mark)} + JSON.stringify(await m.runEgo({taskSpace}, ${JSON.stringify(config)})));`;
+  const script = `const m = await import(${JSON.stringify(modulePath)}); console.log(${JSON.stringify(mark)} + JSON.stringify(await m.runEgo({taskSpace, profiles, listTaskSpaces}, ${JSON.stringify(config)})));`;
   let result;
   const lock = join(config.folder, 'operation.lock');
   try { mkdirSync(lock); } catch { console.log(JSON.stringify({ok: false, error: 'OPERATION_LOCKED_RECONCILE'})); process.exit(1); }

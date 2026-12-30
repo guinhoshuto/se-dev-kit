@@ -105,13 +105,15 @@ function fixture(t) {
   const runner = join(folder, 'fake-ego.mjs');
   writeFileSync(runner, `import {readFileSync, writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
+import {egoRuntime} from ${JSON.stringify(new URL('../fixtures/se-editor/ego-runtime.mjs', import.meta.url).href)};
 import {tabHash} from ${JSON.stringify(pathToFileURL(join(skill, 'scripts/se-editor-plan.mjs')).href)};
 ${fakeEditor.toString()}
 const state = JSON.parse(readFileSync(${JSON.stringify(stateFile)}, 'utf8'));
 const persist = () => writeFileSync(${JSON.stringify(stateFile)}, JSON.stringify(state));
 state.launches += 1; persist();
 const page = fakeEditor({state, persist, tabHash, readFileSync});
-globalThis.taskSpace = async () => ({page: () => page, finish: async () => {}});
+const ego = egoRuntime(() => ({page: () => page}));
+for (const name of ['taskSpace', 'profiles', 'listTaskSpaces']) globalThis[name] = ego[name];
 const script = ${JSON.stringify(join(folder, 'script.mjs'))};
 writeFileSync(script, readFileSync(0, 'utf8'));
 await import(pathToFileURL(script).href);

@@ -11,6 +11,7 @@ import {after, before} from "node:test";
 import {closeStudioBrowser, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
 import {commitWidget} from "../../skills/se-widget-studio/scripts/se-editor-default.mjs";
 import {runEgo} from "../../skills/se-widget-studio/scripts/se-editor-ego.mjs";
+import {egoRuntime} from "../fixtures/se-editor/ego-runtime.mjs";
 
 const fixture = (name) => readFileSync(fileURLToPath(new URL(`../fixtures/se-editor/${name}.html`, import.meta.url)), "utf8");
 const DASHBOARD = fixture("dashboard");
@@ -117,22 +118,21 @@ export function editorAccounts(prefix) {
     await watcher.goto("https://streamelements.com/dashboard/overlays");
     const faults = {calls: []};
     let pages;
-    const runtime = {
+    const runtime = egoRuntime(async () => {
+      pages ??= [await context.newPage()];
+      return {
+        spaceId: 1,
+        page: () => egoPage(pages[0], faults),
+        newPage: async () => { pages.push(await context.newPage()); return egoPage(pages.at(-1), faults); },
+        finish: async () => {
+          for (const opened of pages) await opened.close();
+          pages = undefined;
+        }
+      };
+    }, {
       options: {intervalMs: 50, accountMs: 5_000, listMs: 5_000, addressMs: 5_000, layersMs: 5_000, confirmMs: 6_000, ...deadlines},
-      defaultWidget: async ({out}) => ({repo: out, commit: commitWidget(DEFAULT, out, "fixture")}),
-      taskSpace: async () => {
-        pages ??= [await context.newPage()];
-        return {
-          spaceId: 1,
-          page: () => egoPage(pages[0], faults),
-          newPage: async () => { pages.push(await context.newPage()); return egoPage(pages.at(-1), faults); },
-          finish: async () => {
-            for (const opened of pages) await opened.close();
-            pages = undefined;
-          }
-        };
-      }
-    };
+      defaultWidget: async ({out}) => ({repo: out, commit: commitWidget(DEFAULT, out, "fixture")})
+    });
     return {
       faults, watcher,
       firstPage: () => pages[0],

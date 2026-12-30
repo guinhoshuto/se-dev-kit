@@ -5,6 +5,7 @@ import {basename, join} from 'node:path';
 import {createContext, runInContext} from 'node:vm';
 import test from 'node:test';
 import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {egoRuntime} from '../fixtures/se-editor/ego-runtime.mjs';
 
 // Fake Ego only. Execute the actual page callbacks, loader, layer list, plan and upload checks.
 async function run(t, options = {}) {
@@ -13,7 +14,7 @@ async function run(t, options = {}) {
   const input = join(folder, 'request.json');
   const editor = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
   writeFileSync(input, JSON.stringify({mode: 'private-test', widget: folder, editor,
-    editorSource: 'current-note', events: ['gift', 'cheer']}));
+    editorSource: 'current-note', events: ['gift', 'cheer'], profile: options.profile}));
   for (const [file, text] of Object.entries({'index.html': '<p/>', 'style.css': '', 'script.js': 'secret',
     'fields.json': '{"volume":{"label":"Volume","value":40}}'})) writeFileSync(join(folder, file), text);
   const actions = [];
@@ -70,10 +71,10 @@ async function run(t, options = {}) {
     fill() { actions.push('fill'); },
     reload() { actions.push('reload'); names = options.reordered ? ['B', 'A'] : ['A', 'B']; hovered = false; menu = false; }
   };
-  const taskSpace = () => ({page: () => page, finish: () => actions.push('finish')});
-  const result = await runEgo({taskSpace}, {action: 'private-test', folder, input});
+  const ego = egoRuntime(() => ({page: () => page, finish: () => actions.push('finish')}));
+  const result = await runEgo(ego, {action: 'private-test', folder, input});
   assert.doesNotMatch(JSON.stringify(result), /secret|01234567/);
-  return {result, actions};
+  return {result, actions, opened: ego.opened};
 }
 
 test('private test rejects a stale address before input', async (t) => {
@@ -113,4 +114,12 @@ test('private test reports verified restoration with no Save', async (t) => {
   assert.deepEqual(actions.filter((action) => action.startsWith('loc=role:menuitem[name=')),
     ['loc=role:menuitem[name="Gift"]', 'loc=role:menuitem[name="1k"]']);
   assert.deepEqual(actions.slice(-4), ['reload', 'loc=role:button[name="Emulate"]', '#se-editor-load', 'finish']);
+});
+test('private test opens its space in the default profile, or in the one the request names', async (t) => {
+  for (const [profile, expected] of [[undefined, 'Default'], ['Profile 1', 'Profile 1']]) {
+    const {result, opened} = await run(t, {profile});
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(opened.map(([, used]) => used), [expected]);
+    assert.match(opened[0][0], /^SE private [a-f0-9]{24}$/);
+  }
 });
