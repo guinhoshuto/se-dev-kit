@@ -71,7 +71,7 @@ async function heldSlot(t: test.TestContext) {
     for (const item of [holder, ...started]) { item.child.kill('SIGKILL'); await item.exited; }
     await rm(root, {recursive: true, force: true});
   };
-  return {root, slot, holderPid, deadPid, startedAt, input, jobDirectory, tickets, cleanup, machineCheck: join(root, 'no-machine-check')};
+  return {root, slot, holder, holderPid, deadPid, startedAt, input, jobDirectory, tickets, cleanup, machineCheck: join(root, 'no-machine-check')};
 }
 
 test('the local worker environment carries RENDER_SLOT_HELD when the Studio has it, and only then', () => {
@@ -139,5 +139,31 @@ test('a job waiting for the machine says why on its progress, under the hold of 
     assert.deepEqual(await slot.tickets(), []);
   } finally {
     await slot.cleanup(worker);
+  }
+});
+
+test('a local job inherits the client arrival ahead of a later waiter in the slot queue', async t => {
+  const slot = await heldSlot(t);
+  const since = String(Date.now() - 60_000);
+  const env = {...localWorkerEnvironment(since), RENDER_SLOT_DIR: slot.slot, MACHINE_CHECK: slot.machineCheck};
+  delete env.RENDER_SLOT_HELD;
+  const later = start(t, process.execPath, [resolve('dist/shared/render-slot.js'), 'hold', '--rotulo', 'later', '--max', '1'], {env: {...env, RENDER_SLOT_SINCE: ''}});
+  const workerArgs = [WORKER, slot.input, '1'];
+  let worker: Started | undefined;
+  try {
+    assert.ok(await until(async () => (await slot.tickets()).length === 1, 15_000));
+    worker = start(t, process.execPath, workerArgs, {env});
+    assert.ok(await until(async () => (await slot.tickets()).length === 2, 15_000));
+    const [first] = (await slot.tickets()).sort();
+    assert.equal(first, `${since.padStart(15, '0')}-${String(worker.child.pid).padStart(7, '0')}.json`);
+    slot.holder.child.kill('SIGTERM');
+    await slot.holder.exited;
+    assert.ok(await until(() => worker!.done(), 15_000), worker.out.stderr);
+    assert.ok(!later.done());
+    for (const invalid of ['bad', String(Date.now() + 60_000), String(Date.now() - 5 * 3600_000)]) {
+      assert.equal(localWorkerEnvironment(invalid).RENDER_SLOT_SINCE, undefined);
+    }
+  } finally {
+    await slot.cleanup(later, ...(worker ? [worker] : []));
   }
 });

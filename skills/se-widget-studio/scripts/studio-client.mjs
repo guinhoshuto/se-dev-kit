@@ -618,7 +618,7 @@ export function engineBuilds({engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL} 
  * the check, and so the Studio, is asked only at the turn, which on 2026-11-26 came an hour later (#60). The ticket
  * leaves the queue with the wait.
  */
-export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL, check, listens = studioListens} = {}) {
+export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL, startedAt, waitLimitMs, onReady, check, listens = studioListens} = {}) {
   if (!isLoopback(origin)) return;
   const builds = engineBuilds({engineDist, liveSkill});
   let machine;
@@ -626,8 +626,7 @@ export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, li
     try {machine = await import(pathToFileURL(resolve(build, 'shared/machine-check.js')).href); break;} catch {/* the next build */}
   }
   if (!machine) {process.stderr.write(`[se-widget-studio] machine check skipped: no engine build at ${builds.join(' or ')}\n`); return;}
-  const given = Number(process.env.SE_WIDGET_STUDIO_MACHINE_POLL_MS);
-  const pollMs = Number.isSafeInteger(given) && given >= 50 && given <= 20_000 ? given : 20_000;
+  const pollMs = machinePollMs();
   const say = message => message.replace(/^Waiting for the machine\b/, 'Waiting for the machine before submitting').replace(/^(The machine is free.*); rendering\.$/, '$1; submitting the job.');
   const verdict = check ?? machine.machineVerdict;
   const stopped = new Error(notRunning(origin));
@@ -645,7 +644,7 @@ export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, li
   }, pollMs);};
   watch();
   try {
-    await machine.waitForMachine({queue: 'se-widget-studio.job', check: asked, pollMs, signal: watcher.signal, log: message => process.stderr.write(`[se-widget-studio] ${say(message)}\n`)});
+    await machine.waitForMachine({queue: 'se-widget-studio.job', keepTurn: true, startedAt, waitLimitMs, onReady, check: asked, pollMs, signal: watcher.signal, log: message => process.stderr.write(`[se-widget-studio] ${say(message)}\n`)});
   } catch (error) {
     if (error === stopped) throw error;
     fail([error instanceof Error ? error.message : String(error), error?.hint, 'No job was submitted.'].filter(Boolean).join(' '));
@@ -654,14 +653,80 @@ export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, li
   }
 }
 
+function machinePollMs() {
+  const given = Number(process.env.SE_WIDGET_STUDIO_MACHINE_POLL_MS);
+  return Number.isSafeInteger(given) && given >= 50 && given <= 20_000 ? given : 20_000;
+}
+
+// Hold only until the first worker joins, or briefly if it fails before reaching the queue.
+// The inherited arrival still orders the worker if startup takes longer.
+async function waitForWorker(command, deadline) {
+  const until = Math.min(deadline, Date.now() + 30_000);
+  for (const build of engineBuilds({engineDist: ENGINE_DIST, liveSkill: LIVE_SKILL})) {
+    let slot;
+    try {slot = await import(pathToFileURL(resolve(build, 'shared/render-slot.js')).href);} catch {continue;}
+    if (!slot.renderSlotQueue || !slot.renderSlotHolder) continue;
+    while (Date.now() < until) {
+      if (slot.renderSlotQueue().some(ticket => ticket.command === command) || slot.renderSlotHolder()?.owner?.command === command) return;
+      await sleep(200);
+    }
+    return;
+  }
+}
+
+// The server arbitrates the race at POST. Only an explicit refusal is safe to retry.
+async function submitJob(access, body) {
+  const {origin, projectId, token} = access;
+  const path = `/api/studio/projects/${projectId}/jobs`;
+  const post = headers => api(origin, path, {method: 'POST', token, body, headers});
+  if (!isLoopback(origin)) return post({});
+  const deadline = Date.now() + 4 * 60 * 60_000;
+  let startedAt;
+  while (Date.now() < deadline) {
+    const {running, activeJobs} = await countActiveJobs(origin);
+    if (!running) fail(notRunning(origin));
+    if (activeJobs > 0) {
+      const jobs = expect(await api(origin, path + '?active=1', {token}), [200], 'Project jobs');
+      // Older local builds ignore the filter and return the full job list.
+      const count = Array.isArray(jobs) ? jobs.filter(job => job.status === 'queued' || job.status === 'running').length : jobs?.activeJobs;
+      check(Number.isSafeInteger(count) && count >= 0, 'Invalid project job count.');
+      check(count === 0, 'This project already has an active job (HTTP 409).');
+    }
+    if (activeJobs < 2) {
+      startedAt ??= Date.now();
+      // Keep the live ticket across POST. A second product could otherwise take the free
+      // slot before the worker even starts. Older engines call no hook. Submit only once.
+      let pending;
+      const submit = () => pending ??= post({'X-Studio-Queue-Since': String(startedAt)});
+      const onReady = async () => {
+        const result = await submit();
+        if (result.status !== 202 || !['queued', 'running'].includes(result.data?.status)) return;
+        const command = `studio ${body.kind} job ${result.data.id} pass 1`;
+        await waitForWorker(command, deadline);
+      };
+      try {
+        await waitBeforeSubmitting(access.origin, {startedAt, waitLimitMs: deadline - startedAt, onReady});
+      } catch (error) {
+        // A submitted job can outlive the ticket or the Studio probe. Report its actual response.
+        if (!pending) throw error;
+      }
+      if (!pending && Date.now() >= deadline) break;
+      const result = await submit();
+      if (result.status !== 429) return result;
+    }
+    process.stderr.write('[se-widget-studio] Waiting for a free job on the local Studio.\n');
+    await sleep(Math.min(machinePollMs(), Math.max(0, deadline - Date.now())));
+  }
+  fail('Gave up after 4 hours waiting to submit a local job.');
+}
+
 async function runJob(flags) {
   const access = await readPrivate(required(flags, '--access'));
   const kind = required(flags, '--kind'); const selection = required(flags, '--selection');
   check(['test', 'render'].includes(kind), '--kind must be test or render.');
   check(ID.test(selection) || /^(scene|video):[a-zA-Z0-9_-]{1,100}$/.test(selection), '--selection must be all, a catalog ID, scene:<id>, or video:<id>.');
   const output = await ensureOutputAbsent(required(flags, '--output-dir'));
-  await waitBeforeSubmitting(access.origin);
-  const created = expect(await api(access.origin, `/api/studio/projects/${access.projectId}/jobs`, {method: 'POST', token: access.token, body: {kind, selection}}), [202], 'Job submission');
+  const created = expect(await submitJob(access, {kind, selection}), [202], 'Job submission');
   check(ID.test(created.id), 'Job submission returned an invalid ID.');
   const job = await pollUntilEnded(access, flags['--access'], created);
   await saveJob(access, flags['--access'], job, {kind, selection, output});
@@ -940,7 +1005,7 @@ the widget source references it. --recipes keeps only those recipes and the scen
 leaves scenarios out.
 Catalog writes that flattened catalog, the JSON that import --catalog takes, without contacting any Studio.
 Import and push check sws-sample: references against the selected deployment before any change; a blocked import prints its diagnostics.
-Run refuses an existing output directory, waits for the machine on a local Studio before submitting (failing at once when
+Run refuses an existing output directory or a busy local project, waits for local capacity and the machine (failing when
 no Studio answers, before the wait or during it), polls one job, verifies artifact hashes, and never forwards bearer authorization to Blob.
 A failed test still downloads its report, prints each failed check with its errors, and exits with 1.
 Run asks again after a poll that loses the Studio, up to 5 in a row; after that it names the job instead of failing

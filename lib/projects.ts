@@ -114,9 +114,10 @@ const TERMINAL:Job['status'][]=['completed','failed','cancelled'];
  * Jobs of every project that hold a lease: unexpired, neither finished nor orphaned by a local server that stopped.
  * Stopping the local Studio kills them. It reads job records only, never a capability, and changes nothing.
  */
-export async function activeJobs(store:ObjectStore):Promise<number> {
+export async function activeJobs(store:ObjectStore,projectId?:string):Promise<number> {
   let active=0;
   for(const lease of (await readJson<{leases:Lease[]}>(store,'usage/active.json'))?.leases??[]) {
+    if(projectId!==undefined&&lease.projectId!==projectId)continue;
     if(!(lease.expires>Date.now()))continue;
     const job=await readJson<Job>(store,`projects/${lease.projectId}/jobs/${lease.id}.json`);
     if(!job||(!TERMINAL.includes(job.status)&&!orphanedLocalJob(job)))active++;

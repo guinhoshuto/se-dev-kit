@@ -238,6 +238,7 @@ test('run prints the Google Fonts issues of the manifest it downloads, on one li
   const artifact = (id: string, name: string, bytes: Buffer, contentType: string) => ({id, name, key: `k/${id}`, contentType, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')});
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     if (request.method === 'POST' && request.url === '/api/studio/projects/project-test/jobs') {
       response.statusCode = 202; response.setHeader('Content-Type', 'application/json');
       return response.end(JSON.stringify({id: 'job-test', projectId: 'project-test', revisionId: 'revision-test', kind: 'render', selection: 'stills', status: 'completed', createdAt: new Date().toISOString(), progress: 'Done', artifacts: [artifact('image', 'stills/a.png', image, 'image/png'), artifact('manifest', 'stills/manifest.json', manifest, 'application/json')]}));
@@ -271,6 +272,7 @@ test('run downloads the report of a failed test, prints each failed check, and e
   const requests: string[] = [];
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     requests.push(`${request.method} ${request.url}`);
     if (request.method === 'POST' && request.url === '/api/studio/projects/project-test/jobs') {
       response.statusCode = 202; response.setHeader('Content-Type', 'application/json');
@@ -315,6 +317,7 @@ async function runAgainst(poll: (respond: (status: number, body: string) => void
   const requests: string[] = [];
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     requests.push(`${request.method} ${request.url}`);
     response.setHeader('Content-Type', 'application/json');
     const respond = (status: number, body: string | Buffer) => {response.statusCode = status; response.end(body);};
@@ -350,6 +353,7 @@ test('run records each artifact\'s path in job.json, and review reads that folde
   const artifacts = files.map(([id, name, bytes]) => ({id, name, key: `k/${id}`, contentType: 'application/octet-stream', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')}));
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     if (request.method === 'POST' && request.url === '/api/studio/projects/project-test/jobs') {
       response.statusCode = 202; response.setHeader('Content-Type', 'application/json');
       return response.end(JSON.stringify({id: 'job-test', projectId: 'project-test', revisionId: 'revision-test', kind: 'render', selection: 'all', status: 'completed', createdAt: new Date().toISOString(), progress: 'Done', artifacts}));

@@ -1,0 +1,74 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (activeJobs > 0) {",
+      "to": "if (activeJobs > 2) {",
+      "test": "tests/web/skill-client-machine.test.ts",
+      "name": "^run rejects an active project"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (activeJobs < 2) {",
+      "to": "if (activeJobs <= 2) {",
+      "test": "tests/web/skill-client-machine.test.ts",
+      "name": "^run rejects an active project"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "if (result.status !== 429) return result;",
+      "to": "return result;",
+      "test": "tests/web/skill-client-machine.test.ts",
+      "name": "^run rejects an active project"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "startedAt ??= Date.now();",
+      "to": "startedAt = Date.now();",
+      "test": "tests/web/skill-client-machine.test.ts",
+      "name": "^run rejects an active project"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "'X-Studio-Queue-Since': String(startedAt)",
+      "to": "",
+      "test": "tests/web/skill-client-machine.test.ts",
+      "name": "^run rejects an active project"
+    },
+    {
+      "file": "lib/jobs.ts",
+      "from": "environment.RENDER_SLOT_SINCE = queueSince;",
+      "to": "delete environment.RENDER_SLOT_SINCE;",
+      "test": "tests/web/held-slot.test.ts",
+      "name": "^a local job inherits"
+    },
+    {
+      "file": "src/shared/machine-check.ts",
+      "from": "while (options.keepTurn && left.length",
+      "to": "while (!options.keepTurn && left.length",
+      "test": "tests/unit/machine-check.test.mjs",
+      "name": "^a Studio turn stays first"
+    },
+    {
+      "file": "app/api/studio/projects/[id]/jobs/route.ts",
+      "from": "request.headers.get('X-Studio-Queue-Since')",
+      "to": "null",
+      "test": "tests/web/api-contract.test.ts",
+      "name": "^the local job POST carries"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "waitLimitMs, onReady, check: asked",
+      "to": "waitLimitMs, check: asked",
+      "test": "tests/web/skill-client-machine.test.ts",
+      "name": "^run on a local Studio waits in the render slot queue"
+    },
+    {
+      "file": "lib/projects.ts",
+      "from": "    if(projectId!==undefined&&lease.projectId!==projectId)continue;",
+      "to": "",
+      "test": "tests/web/api-contract.test.ts",
+      "name": "^the active job count"
+    }
+  ]
+}

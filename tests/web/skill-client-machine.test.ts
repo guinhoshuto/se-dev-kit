@@ -34,6 +34,7 @@ test('run on a local Studio submits the job only once the machine check says fre
   const requests: string[] = [];
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     requests.push(`${request.method} ${request.url}`);
     response.setHeader('Content-Type', 'application/json');
     if (request.method === 'POST' && request.url === '/api/studio/projects/project-test/jobs') {
@@ -85,12 +86,15 @@ test('run on a local Studio waits in the render slot queue with a ticket, and a 
   const status = () => JSON.parse(execFileSync(process.execPath, [RENDER_SLOT, 'status', '--json'], {env, encoding: 'utf8'}));
   // A Studio whose job's worker takes the render slot as a product, as scripts/job-worker.mjs does.
   const requests: string[] = [];
+  let ticketDuringPost = false;
   let worker: Promise<unknown> | undefined;
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     requests.push(`${request.method} ${request.url}`);
     response.setHeader('Content-Type', 'application/json');
     if (request.method === 'POST' && request.url === '/api/studio/projects/project-test/jobs') {
+      ticketDuringPost = status().queue.some((item: {command: string}) => item.command === 'vez: se-widget-studio.job');
       worker = productStep(env, log, 'job');
       response.statusCode = 202;
       return response.end(JSON.stringify({id: 'job-test', projectId: 'project-test', revisionId: 'revision-test', kind: 'render', selection: 'stills', status: 'completed', createdAt: new Date().toISOString(), progress: 'Done', artifacts: []}));
@@ -123,6 +127,7 @@ test('run on a local Studio waits in the render slot queue with a ticket, and a 
     assert.match(stderr, /\[se-widget-studio\] The machine is free at its turn in the render slot queue; submitting the job\.\n/);
     // The job takes the slot that the chain leaves it, and the chain goes on after it.
     await worker;
+    assert.ok(ticketDuringPost, 'the client keeps its ticket through submission');
     const job = () => steps(log).find(step => step.who === 'job')!;
     assert.ok(await until(() => steps(log).some(step => step.who === 'chain' && step.from > job().to), 20_000), 'the chain takes the slot again after the job');
     const chainSteps = steps(log).filter(step => step.who === 'chain');
@@ -202,6 +207,9 @@ test('run with no Studio listening fails at once with "No Studio is running", wi
   assert.ok(Date.now() - started < 15_000, `run took ${Date.now() - started} ms`);
   assert.equal(await exited, 1, stderr);
   assert.match(stderr, notRunning(port));
+  await assert.rejects(waitBeforeSubmitting(`http://127.0.0.1:${port}`, {
+    check: async () => null, listens: async () => false
+  }), error => error instanceof Error && /No Studio is running/.test(error.message) && !/No job was submitted/.test(error.message));
   assert.doesNotMatch(stderr, /Waiting for the machine|No job was submitted/);
   await assert.rejects(readFile(check.calls, 'utf8'), {code: 'ENOENT'}, 'the machine check was never asked');
   await assert.rejects(readFile(join(root, 'output')), {code: 'ENOENT'});
@@ -214,6 +222,7 @@ test('a Studio that stops while run waits for the machine ends the run at its ne
   const requests: string[] = [];
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     requests.push(`${request.method} ${request.url}`);
     response.setHeader('Content-Type', 'application/json');
     response.statusCode = request.url === '/api/v1/version' ? 200 : 500;
@@ -256,6 +265,7 @@ test('a Studio that stops while run waits in the render slot queue ends the run 
   const requests: string[] = [];
   const server = createServer(async (request, response) => {
     for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') return response.end(JSON.stringify({schemaVersion: 1, activeJobs: 0}));
     requests.push(`${request.method} ${request.url}`);
     response.setHeader('Content-Type', 'application/json');
     response.statusCode = request.url === '/api/v1/version' ? 200 : 500;
@@ -330,4 +340,51 @@ test('a client without dist/ next to it asks the machine check through the live 
   assert.deepEqual([asked, written.length], [1, 1], 'the check ran through the live checkout\'s build, without a word');
   await wait(join(root, 'no-skill'));
   assert.deepEqual([asked, written.slice(1)], [1, [`[se-widget-studio] machine check skipped: no engine build at ${worktree}\n`]], 'no skill link: only the path next to the client');
+});
+
+test('run rejects an active project before waiting and retries a full Studio without losing its arrival', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'sws-skill-capacity-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const check = await fakeMachineCheck(root, 'unused');
+  await rm(check.busy);
+  let conflict = true;
+  let counts = 0;
+  const posts: Array<[number, string | undefined]> = [];
+  const server = createServer(async (request, response) => {
+    for await (const _ of request) { /* drain */ }
+    if (request.url === '/api/v1/active-jobs') {
+      const activeJobs = conflict ? 1 : (++counts % 2 ? 2 : 1);
+      return response.end(JSON.stringify({schemaVersion: 1, activeJobs}));
+    }
+    if (request.url === '/api/v1/version') return response.end('{}');
+    if (request.method === 'GET') return response.end(JSON.stringify({activeJobs: conflict ? 1 : 0}));
+    posts.push([counts, request.headers['x-studio-queue-since'] as string | undefined]);
+    if (posts.length === 1) {response.statusCode = 429; return response.end('{}');}
+    response.statusCode = 202;
+    response.end(JSON.stringify({id: 'job-test', projectId: 'project-test', revisionId: 'revision-test', kind: 'render', selection: 'stills', status: 'completed', createdAt: new Date().toISOString(), progress: 'Done', artifacts: []}));
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => {server.close(); server.closeAllConnections();});
+  const address = server.address(); assert.ok(address && typeof address === 'object');
+  const access = await accessFile(root, `http://127.0.0.1:${address.port}`);
+  const run = async () => {
+    const child = spawn(process.execPath, [script, 'run', '--access', access, '--kind', 'render', '--selection', 'stills', '--output-dir', join(root, 'output')], {
+      env: {...process.env, MACHINE_CHECK: check.script, SE_WIDGET_STUDIO_MACHINE_POLL_MS: '50'}, timeout: 20_000
+    });
+    let stderr = '';
+    child.stderr.on('data', chunk => { stderr += String(chunk); });
+    const code = await new Promise(done => child.once('close', done));
+    return {code, stderr};
+  };
+  const refused = await run();
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /already has an active job/);
+  assert.equal(posts.length, 0);
+  await assert.rejects(readFile(check.calls), {code: 'ENOENT'});
+  conflict = false;
+  const accepted = await run();
+  assert.equal(accepted.code, 0, accepted.stderr);
+  assert.deepEqual(posts.map(([count]) => count), [2, 4]);
+  assert.match(posts[0]![1] ?? '', /^\d{13}$/);
+  assert.equal(posts[1]![1], posts[0]![1]);
 });
