@@ -2,6 +2,13 @@
   "mutations": [
     {
       "file": "skills/se-widget-studio/references/se-editor-update.md",
+      "from": "createTaskSpace(name, {profileId: \"Default\"})",
+      "to": "createTaskSpace(name)",
+      "test": "tests/unit/se-editor-reference.test.mjs",
+      "name": "^the manual layer steps select the Ego profile"
+    },
+    {
+      "file": "skills/se-widget-studio/references/se-editor-update.md",
       "from": "`await seEditor.scan()` (all four tabs `NEW`), `await seEditor.done()`",
       "to": "`await seEditor.done()`",
       "test": "tests/unit/se-editor-reference.test.mjs",

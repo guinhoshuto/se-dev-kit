@@ -16,6 +16,19 @@ const section = (title) => {
   return found;
 };
 
+test("the manual layer steps select the Ego profile and check it before resuming", () => {
+  const layer = section("Add a layer to an overlay");
+  for (const step of [
+    'createTaskSpace(name, {profileId: "Default"})',
+    "profiles()",
+    "listTaskSpaces()",
+    "useTaskSpace(name)",
+    "(se-editor-ego.md#ego-profile)",
+  ]) {
+    assert.ok(layer.includes(step), `the manual layer steps omit ${step}`);
+  }
+});
+
 test("the reference creates a product overlay from the default code with the update's steps, and SKILL.md links it", () => {
   const create = section("Create a product overlay");
   for (const step of [
