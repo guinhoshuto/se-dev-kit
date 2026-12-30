@@ -189,7 +189,7 @@
 // The second read (BGC-62, 2026-12-26): a waiter reads the queue and only then makes the slot folder, so one that
 // cedes and stalls in between, on a loaded machine, took the slot a product had just released to the next one.
 // With the folder made it reads the queue again, and gives the slot back for a product ticket ahead of it.
-// The limit of the cession (HAR-817, 2026-12-26): a `run` with RENDER_SLOT_CEDE=1 cedes until CEDE_LIMIT_MS (90 min) after
+// The limit of the cession (HAR-817, 2026-12-26): a `run` with RENDER_SLOT_CEDE=1 cedes until CEDE_LIMIT_MS (120 min) after
 // it first came; then it writes its ticket again without "cede", under the same name, so in the same place, and waits as any
 // product: ahead of the ones that cede and of whoever came later. Without it a test that cedes never ran on a full day. Both
 // tickets carry "cedeUntil", that moment in ms, which only `status` reads. Every waiter, of an older copy too, reads the
@@ -325,13 +325,13 @@ export const HELD_ENV = 'RENDER_SLOT_HELD';
 /** `run` cedes its turn with RENDER_SLOT_CEDE=1 in its environment (HAR-301), and takes it out of its command's. */
 export const CEDE_ENV = 'RENDER_SLOT_CEDE';
 /**
- * How long a `run` with RENDER_SLOT_CEDE=1 cedes, from when it first came (HAR-817, 2026-12-26). Measured by replaying the
- * queue of the 7 days before, 2470 waits, with the tests and the mutations of the repos ceding: at 90 minutes the product
- * renders that wait an hour or more go from 186 to 108 (148 at 60 minutes), and the tests that do, from 100 to 190 (as many
- * at 60), two of them 2 h 10 min more than they had waited. To be measured again once the mutations that open no Chrome leave
- * the queue. RENDER_SLOT_CEDE_LIMIT_MS changes it (tests).
+ * How long a `run` with RENDER_SLOT_CEDE=1 cedes, from when it first came (HAR-817): 120 minutes since 2026-12-29, 90 from
+ * 2026-12-26. Measured on the queue of 2026-12-27 09:20 to 2026-12-29 09:30, with the six repos ceding: 67 of 285 product
+ * renders waited an hour or more. The replay of that queue gives 101 without the cession, 56 at 90 minutes and 26 at 120,
+ * while the waits of its 114 tests and mutations add up to 147 h at 90 and 169 h at 120. Over the 7 days to 2026-12-29 the
+ * renders that wait an hour or more are 185 at 90 and 122 at 120. RENDER_SLOT_CEDE_LIMIT_MS changes it (tests).
  */
-export const CEDE_LIMIT_MS = 90 * 60_000;
+export const CEDE_LIMIT_MS = 120 * 60_000;
 const cedeLimitMs = () => {
   const own = Number(process.env.RENDER_SLOT_CEDE_LIMIT_MS);
   return Number.isFinite(own) && own >= 0 && (process.env.RENDER_SLOT_CEDE_LIMIT_MS ?? '') !== '' ? own : CEDE_LIMIT_MS;

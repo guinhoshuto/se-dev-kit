@@ -1,6 +1,13 @@
 {
   "mutations": [
     {
+      "file": "src/shared/render-slot.ts",
+      "from": "export const CEDE_LIMIT_MS = 120 * 60_000;",
+      "to": "export const CEDE_LIMIT_MS = 90 * 60_000;",
+      "test": "tests/unit/slot-turns.test.mjs",
+      "name": "a browser suite waiting"
+    },
+    {
       "file": "scripts/run-tests.mjs",
       "from": "cedeOptions(slotModule)), command",
       "to": "{}), command",

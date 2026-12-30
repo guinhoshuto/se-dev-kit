@@ -5,11 +5,15 @@ import {checkFonts} from "../../dist/capture/fonts.js";
 
 const CSS = "https://fonts.googleapis.com/css2?family=Archivo:wght@700&family=Open+Sans";
 
-test("a blocked Google Fonts request fails with FONT_UNAVAILABLE naming each family, with the hosted hint", () => {
+test("a blocked Google Fonts request fails with FONT_UNAVAILABLE naming each family, with the local Studio hint", () => {
   assert.throws(() => checkFonts([{url: CSS, detail: "net::ERR_BLOCKED_BY_CLIENT"}]), (error) => {
     assert.equal(error.code, "FONT_UNAVAILABLE");
     assert.match(error.message, /"Archivo", "Open Sans" \(https:\/\/fonts\.googleapis\.com\/css2\?family=Archivo:wght@700&family=Open\+Sans\): net::ERR_BLOCKED_BY_CLIENT/);
-    assert.match(error.hint, /hosted Studio/);
+    assert.match(error.hint, /local Studio.*npm run serve/);
+    assert.match(error.hint, /node <checkout>\/skills\/se-widget-studio\/scripts\/studio-client\.mjs import --config/);
+    assert.match(error.hint, /--widget-root.*--catalog/);
+    assert.match(error.hint, /accessFile.*run --access <access-file> --kind test --selection <scenario-id\|all> --output-dir <new-dir>/);
+    assert.match(error.hint, /--kind render.*recipe ID.*scene:<scene-id>.*video:<scene-id>/);
     return true;
   });
   // A font file names the family folder of its path.

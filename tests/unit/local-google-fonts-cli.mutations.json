@@ -1,0 +1,67 @@
+{
+  "mutations": [
+    {
+      "name": "^static validation warns",
+      "file": "src/cli/google-fonts.ts",
+      "from": "field.type === \"googlefont\"",
+      "to": "false",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs"
+    },
+    {
+      "name": "^static validation warns",
+      "file": "src/cli/google-fonts.ts",
+      "from": "isGoogleFontsHost(url.hostname)",
+      "to": "(Boolean(url.hostname) && isGoogleFontsHost(\"invalid.example\"))",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs"
+    },
+    {
+      "name": "^static validation warns",
+      "file": "src/cli/google-fonts.ts",
+      "from": "!fieldsHaveGoogleFontsUrl(project.rawFields)",
+      "to": "!fieldsHaveGoogleFontsUrl(null)",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs"
+    },
+    {
+      "file": "src/cli/google-fonts.ts",
+      "from": "(?:[^\\s\"'`<>\\\\/?#]*@)?",
+      "to": "",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs",
+      "name": "similar hosts, userinfo, local fonts"
+    },
+    {
+      "file": "src/capture/fonts.ts",
+      "from": "studio-client.mjs import --config <config-file>",
+      "to": "studio-client.mjs import --widget-root <widget-root>",
+      "test": "tests/unit/font-check.test.mjs",
+      "name": "with the local Studio hint"
+    },
+    {
+      "name": "^static validation warns",
+      "file": "src/cli/index.ts",
+      "from": "    if (fontWarning) diagnostics.push(fontWarning);",
+      "to": "    void fontWarning;",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs"
+    },
+    {
+      "name": "^Google Fonts refusal is prompt",
+      "file": "src/cli/index.ts",
+      "from": "    await requireLocalFonts(project);\n    const result = await runScenarios",
+      "to": "    const result = await runScenarios",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs"
+    },
+    {
+      "name": "^Google Fonts refusal is prompt",
+      "file": "src/cli/index.ts",
+      "from": "    if (!options.dryRun) await requireLocalFonts(project);",
+      "to": "",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs"
+    },
+    {
+      "name": "^Google Fonts refusal is prompt",
+      "file": "src/cli/index.ts",
+      "from": "    if (!options.dryRun) await requireLocalFonts(project);",
+      "to": "    await requireLocalFonts(project);",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs"
+    }
+  ]
+}

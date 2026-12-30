@@ -185,7 +185,7 @@ test("glossy pattern: a link created by JS, and a protocol-relative //fonts… U
     assert.equal(error.code, "FONT_UNAVAILABLE");
     assert.match(error.message, /"Unbounded" \(http:\/\/fonts\.googleapis\.com\/css2\?family=Unbounded\)/);
     assert.doesNotMatch(error.message, /content security policy/);
-    assert.match(error.hint, /hosted Studio/);
+    assert.match(error.hint, /local Studio.*studio-client\.mjs import --config/);
     return true;
   });
 });

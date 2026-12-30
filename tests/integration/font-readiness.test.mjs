@@ -443,7 +443,7 @@ test("Google Fonts outcomes: blocked is FONT_UNAVAILABLE, a refused family is a 
   await assert.rejects(render(context, blocked, STILL), (error) => {
     assert.equal(error.code, "FONT_UNAVAILABLE");
     assert.match(error.message, /"Unbounded" \(https:\/\/fonts\.googleapis\.com\/css2\?family=Unbounded\)/);
-    assert.match(error.hint, /hosted Studio/);
+    assert.match(error.hint, /local Studio.*studio-client\.mjs import --config/);
     return true;
   });
 

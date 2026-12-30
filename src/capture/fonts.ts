@@ -3,8 +3,12 @@ import {StudioError} from "../shared/errors.js";
 import {canonicalGoogleFontsUrl, familiesFromUrl} from "../runtime/google-fonts-url.js";
 import type {FontRequestIssue} from "./browser.js";
 
-const LOCAL_HINT =
-  "The local CLI blocks Google Fonts. Validate widgets that use them in the hosted Studio, which serves them from its font cache; never vendor the font or edit the widget for it.";
+export const LOCAL_GOOGLE_FONTS_HINT =
+  "The local CLI blocks Google Fonts. If the local Studio is stopped, start it with npm run serve from a built checkout. " +
+  "Use node <checkout>/skills/se-widget-studio/scripts/studio-client.mjs import --config <config-file> to keep the widget's catalog. " +
+  "Without a config, use import --widget-root <absolute-widget-root> and add --catalog <catalog-json> when running catalog jobs. " +
+  "Use the returned accessFile with run --access <access-file> --kind test --selection <scenario-id|all> --output-dir <new-dir>. " +
+  "For --kind render, select a recipe ID, scene:<scene-id>, or video:<scene-id> with --selection.";
 
 /** Families a Google Fonts URL stands for: those a stylesheet requests, or the family folder of a font file. */
 function familyNames(url: string): string[] {
@@ -100,7 +104,7 @@ export function checkFonts(
     unavailable.push(`${describe(failure.url)}: ${failure.detail}`);
   }
   if (unavailable.length > 0) {
-    throw new StudioError("FONT_UNAVAILABLE", `Google Fonts could not be loaded: ${unavailable.join("; ")}.`, LOCAL_HINT);
+    throw new StudioError("FONT_UNAVAILABLE", `Google Fonts could not be loaded: ${unavailable.join("; ")}.`, LOCAL_GOOGLE_FONTS_HINT);
   }
   return {warnings};
 }

@@ -676,17 +676,19 @@ async function runOneScenario(
   };
 }
 
+export function scenarioForId(project: ResolvedProject, id: string): ScenarioDefinition {
+  const scenario = project.scenarios.find((item) => item.id === id)?.value;
+  if (!scenario) throw new StudioError("SCENARIO_NOT_FOUND", `Scenario not found: ${id}`);
+  return scenario;
+}
+
 export async function runScenarios(
   project: ResolvedProject,
   options: {scenarioIds?: string[]; browserPath?: string; headed?: boolean; fonts?: FontResolver} = {}
 ): Promise<{results: ScenarioResult[]; browserPath: string}> {
   assertPublicSafeProject(project);
   const selected = options.scenarioIds?.length
-    ? options.scenarioIds.map((id) => {
-        const scenario = project.scenarios.find((item) => item.id === id)?.value;
-        if (!scenario) throw new StudioError("SCENARIO_NOT_FOUND", `Scenario not found: ${id}`);
-        return scenario;
-      })
+    ? options.scenarioIds.map((id) => scenarioForId(project, id))
     : project.scenarios.map((item) => item.value);
   if (selected.length === 0) throw new StudioError("NO_SCENARIOS", "No scenarios are configured for this widget.");
 
