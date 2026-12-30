@@ -1,0 +1,67 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "argument === undefined ? page.evaluate(probe) : page.evaluate(probe, argument)",
+      "to": "page.evaluate(probe, argument)",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^create passes its two waits"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "argument === undefined ? page.evaluate(probe) : page.evaluate(probe, argument)",
+      "to": "page.evaluate(probe)",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^until\\(\\) asks a page that throws again"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "last === undefined ? {} : {pageError: last}",
+      "to": "{}",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^create: a wait that ran out names"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "...(error.pageError === undefined ? {} : {pageError: error.pageError}), ",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^create: a wait that ran out names"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "{ last = pageLine(thrown); return null; }",
+      "to": "{ throw thrown; }",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^until\\(\\) asks a page that throws again"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "last = pageLine(thrown);",
+      "to": "last ??= pageLine(thrown);",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^until\\(\\) stops with its name"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "String(thrown?.message ?? thrown).split('\\n')[0]",
+      "to": "String(thrown?.message ?? thrown)",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^until\\(\\) stops with its name"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": ".split('; expression: ')[0]",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^until\\(\\) stops with its name"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": ".slice(0, 300);",
+      "to": ";",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^until\\(\\) stops with its name"
+    }
+  ]
+}

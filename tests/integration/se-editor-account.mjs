@@ -11,7 +11,7 @@ import {after, before} from "node:test";
 import {closeStudioBrowser, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
 import {commitWidget} from "../../skills/se-widget-studio/scripts/se-editor-default.mjs";
 import {runEgo} from "../../skills/se-widget-studio/scripts/se-editor-ego.mjs";
-import {egoRuntime} from "../fixtures/se-editor/ego-runtime.mjs";
+import {egoEvaluate, egoRuntime} from "../fixtures/se-editor/ego-runtime.mjs";
 
 const fixture = (name) => readFileSync(fileURLToPath(new URL(`../fixtures/se-editor/${name}.html`, import.meta.url)), "utf8");
 const DASHBOARD = fixture("dashboard");
@@ -41,7 +41,7 @@ export function egoPage(target, faults, timeout = 5_000) {
   };
   const once = {strict: true, timeout};
   return {
-    evaluate: (...args) => target.evaluate(...args),
+    evaluate: egoEvaluate((...args) => target.evaluate(...args)),
     goto: wrap("goto", (url) => target.goto(url)),
     click: wrap("click", (selector) => target.click(selector, once)),
     dblclick: wrap("dblclick", (selector) => target.dblclick(selector, once)),

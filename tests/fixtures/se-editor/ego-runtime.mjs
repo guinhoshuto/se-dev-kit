@@ -3,6 +3,14 @@
 // opens a new space given no profile in one of its own choosing; this stand-in refuses it, so no test passes by that luck.
 export const PROFILES = [{id: 'Default', isDefault: true, name: 'Your ego'}, {id: 'Profile 1', isDefault: false, name: 'Second'}];
 /**
+ * A page's `evaluate` under the rule of Ego's own (2.3.1, 2026-12-30, #126): a second argument given as undefined is an
+ * error, which Playwright and a hand-written page would take.
+ */
+export const egoEvaluate = (evaluate) => async (...args) => {
+  if (args.length > 1 && args[1] === undefined) throw new TypeError('page.evaluate argument must be JSON-serializable');
+  return evaluate(...args);
+};
+/**
  * `open` gives the task of a space: its pages and `finish`, which closes the space. `spaces` are the ones already open,
  * and `opened` lists every space asked for, with its profile or `resumed`.
  */
