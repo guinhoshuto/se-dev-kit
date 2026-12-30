@@ -10,7 +10,7 @@ import {loadMarketplacePresets} from "../config/presets.js";
 import {loadSampleMediaCatalog, sampleMediaReferencesByKind} from "../config/sample-media.js";
 import {fieldInventory, fieldInventoryLines, validateProject, hasValidationErrors} from "../validation/project.js";
 import {runDoctor} from "../validation/doctor.js";
-import {runBrowserSmoke, runScenarios} from "../scenarios/runner.js";
+import {runBrowserSmoke, runScenarios, scenarioForId} from "../scenarios/runner.js";
 import {createDefaultScene} from "../scenarios/state.js";
 import {startStudioServer} from "../server/server.js";
 import {tutorialPreviewIndex} from "../tutorial/preview.js";
@@ -35,6 +35,7 @@ import {acquireRenderSlot, RenderSlotError} from "../shared/render-slot.js";
 import {waitForMachine} from "../shared/machine-check.js";
 import {STUDIO_VERSION} from "../version.js";
 import {cliFlags} from "./flags.js";
+import {localFontDiagnostic, requireLocalFonts} from "./google-fonts.js";
 
 interface GlobalOptions {
   config?: string;
@@ -188,6 +189,8 @@ program
   .action(async (root: string, options: {browser?: boolean; browserPath?: string; headed?: boolean}, command: Command) => {
     const project = await projectFor(root, command);
     const diagnostics = await validateProject(project);
+    const fontWarning = await localFontDiagnostic(project);
+    if (fontWarning) diagnostics.push(fontWarning);
     if (options.browser && !hasValidationErrors(diagnostics)) {
       const smoke = await runBrowserSmoke(project, options);
       diagnostics.push({
@@ -297,6 +300,8 @@ program
     command: Command
   ) => {
     const project = await projectFor(root, command);
+    for (const id of options.scenario) scenarioForId(project, id);
+    await requireLocalFonts(project);
     const result = await runScenarios(project, {
       ...(options.scenario.length > 0 ? {scenarioIds: options.scenario} : {}),
       ...(options.browserPath ? {browserPath: options.browserPath} : {}),
@@ -475,6 +480,11 @@ program
     });
     const modes = [options.planOnly && "--plan-only", options.sheetAt && "--sheet-at", options.dryRun && "--dry-run"].filter(Boolean);
     if (modes.length > 1) throw new StudioError("RENDER_MODE", `Pass one of ${modes.join(", ")}, not several.`);
+    // Check browser mode arguments before refusing known Google Fonts locally.
+    if (options.planOnly) recipes.forEach(tutorialVideo);
+    const instants = options.sheetAt;
+    if (instants) recipes.forEach((recipe) => sheetInstants(recipe, instants));
+    if (!options.dryRun) await requireLocalFonts(project);
     const renderOptions = {
       cliFlags: cliFlags(command),
       ...(options.output ? {outputRoot: resolve(options.output)} : {}),
@@ -496,8 +506,6 @@ program
       print(results.length === 1 ? results[0] : results, globals(command).json);
     };
     if (options.planOnly) {
-      // Every recipe is checked before the render slot, so a wrong one never waits for the machine.
-      recipes.forEach(tutorialVideo);
       assertSupportedNode(options.allowUnsupportedNode === true);
       const plans: TutorialPlanResult[] = [];
       await inRenderSlot(async (machineFree) => {
@@ -517,10 +525,7 @@ program
       print(json ? (plans.length === 1 ? plans[0] : plans) : tutorialPlanSummary(plans), json);
       return;
     }
-    if (options.sheetAt) {
-      const instants = options.sheetAt;
-      // Every recipe is checked before the render slot, so a wrong one never waits for the machine.
-      recipes.forEach((recipe) => sheetInstants(recipe, instants));
+    if (instants) {
       assertSupportedNode(options.allowUnsupportedNode === true);
       const sheets: SheetAtResult[] = [];
       await inRenderSlot(async (machineFree) => {

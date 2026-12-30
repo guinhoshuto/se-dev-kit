@@ -141,6 +141,10 @@ se-widget-studio render examples/basic-chat --recipe etsy-listing-video --dry-ru
 
 For a recipe with video, `--fps <count>` and `--duration <ms>` replace `outputs.video.fps` and `durationMs` for one run; the manifest records the replaced recipe. For a tutorial video, `--plan-only` prints each variant's measured layout and camera plan from one browser, without frames or files. For any video, `--sheet-at <ms,...>` draws only those instants into `<recipe>/sheet-at.png`, without frames, video, or manifest (`--force` replaces an earlier sheet). See [Tutorial videos](TUTORIAL.md#iterating-on-a-script).
 
+`validate` warns with `FONT_UNAVAILABLE` when it finds a `googleFont` field or a literal Google Fonts URL in the widget's HTML, CSS, JavaScript, or FIELDS. `test` and browser-backed `render` modes, including `--plan-only` and `--sheet-at`, refuse those widgets before starting Chrome or entering the render queue. `render --dry-run` still plans the recipe, and `validate --browser` still runs the local browser smoke check. The browser also checks requests made by URLs assembled at runtime or supplied by adapters, catalogs, or other inputs outside the widget files.
+
+Use `node <checkout>/skills/se-widget-studio/scripts/studio-client.mjs` to import and run a job through the local Studio. See [Start the local Studio](../skills/se-widget-studio/references/studio-workflow.md#start-the-local-studio), [Import a production widget](../skills/se-widget-studio/references/studio-workflow.md#import-a-production-widget), and [Test and render](../skills/se-widget-studio/references/studio-workflow.md#test-and-render) for commands and examples.
+
 Matrix cardinality is calculated with integer-safe arithmetic before variants are expanded. The default matrix limit is 48 variants; a larger matrix requires `--allow-large-matrix`.
 
 An independent render-workload guard counts video frames and every planned file before frame paths are created. The default limit is 10,000 planned files. A reviewed dry run or render can opt in with `--allow-large-render`; neither large-render flag can bypass the safe-integer boundary.
@@ -209,7 +213,7 @@ The example includes separate Etsy image and video recipes because their canvase
 - The iframe bridge validates the origin, `event.source`, session id, and a 128-bit nonce.
 - Widget assets come from a precomputed allowlist; URL paths are never translated directly into filesystem paths.
 - Built-in `sws-sample:` media come from the package's fixed, hash-verified `sample-media/manifest.json` through a separate exact-lookup route, never from the widget directory.
-- Automated contexts are fresh, block service workers, and block non-loopback network requests. The local CLI blocks Google Fonts too and fails with `FONT_UNAVAILABLE`, pointing to the hosted Studio, which serves them from its cache; see [Google Fonts](RUNTIME.md#google-fonts).
+- Automated contexts are fresh, block service workers, and block non-loopback network requests. The CLI blocks Google Fonts, and the local Studio serves supported Google Fonts from its cache. [Google Fonts](RUNTIME.md#google-fonts)
 - Config modules, scenario modules, and adapters are trusted local code with Node or browser privileges appropriate to where they run.
 - Fixtures containing token, cookie, authorization, webhook, secret, password, or live StreamElements API values fail validation.
 - No real messages, identities, cookies, tokens, webhooks, or StreamElements sessions belong in tests or public media.
