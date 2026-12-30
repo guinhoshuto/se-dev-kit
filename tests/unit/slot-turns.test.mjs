@@ -58,7 +58,7 @@ test("a browser suite waiting for the render slot lets a product render that cam
   await until("the suite's ticket", () => tickets(dir).length === 1);
   const ticket = JSON.parse(readFileSync(join(`${dir}.queue`, tickets(dir)[0]), "utf8"));
   assert.equal(ticket.cede, true);
-  assert.ok(Math.abs(ticket.cedeUntil - came - 90 * 60_000) < 10_000, `it cedes for 90 min from when it came, not until ${ticket.cedeUntil}`);
+  assert.ok(Math.abs(ticket.cedeUntil - came - 120 * 60_000) < 10_000, `it cedes for 120 min from when it came, not until ${ticket.cedeUntil}`);
   const render = spawn(process.execPath, [join(REPO, SLOT), "run", "--", process.execPath, "-e", `require('node:fs').writeFileSync(${JSON.stringify(join(root, "rendered"))}, '')`], {env: {...process.env, RENDER_SLOT_DIR: dir, RENDER_SLOT_CHECK: "off"}, stdio: "ignore"});
   t.after(() => render.kill("SIGKILL"));
   await until("the render's ticket", () => tickets(dir).length === 2);
@@ -92,7 +92,7 @@ test("a suite that gives the slot back to a busy machine says only once that it 
 
 test("a render-slot module from before the limit does not make a suite cede, which would have no end", () => {
   assert.deepEqual(cedeOptions({}), {});
-  assert.deepEqual(cedeOptions(slotModule), {cede: true, cedeLimitMs: 90 * 60_000});
+  assert.deepEqual(cedeOptions(slotModule), {cede: true, cedeLimitMs: 120 * 60_000});
 });
 
 test("the gate's build and heavy plans run with the mark that cedes, a light plan without it, and none with a dist/ from before the limit", async t => {

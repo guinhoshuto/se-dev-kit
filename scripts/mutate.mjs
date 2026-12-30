@@ -18,7 +18,7 @@
  * the machine check, and holds the slot until its last test ends; the tests inherit it
  * (RENDER_SLOT_HELD). A held slot or a busy machine stops the run before any test or mutation, and it prints
  * the command that runs it again in the render slot queue (render-slot.js run), which a chain of the harness that
- * cedes (hold --ceder, HAR-301) lets in between two of its steps, and which cedes its turn to a product render for up to 90 min.
+ * cedes (hold --ceder, HAR-301) lets in between two of its steps, and which cedes its turn to a product render for up to 120 min.
  *
  * A run whose tests may start no Chrome, render nothing and call no ffmpeg (isLight) stays out of that queue: it waits only for
  * the other light runs of the machine, one at a time, then for the disk, the memory, the game and renders outside the slot

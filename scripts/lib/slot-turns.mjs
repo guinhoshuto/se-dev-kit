@@ -1,5 +1,5 @@
 // The turns of tests and mutations against a product render (HAR-817, the owner's decision of 2026-12-26):
-// - what waits in the render slot's queue for a test cedes its turn to a product render for up to CEDE_LIMIT_MS (90 min)
+// - what waits in the render slot's queue for a test cedes its turn to a product render for up to CEDE_LIMIT_MS (120 min)
 //   from when it first came: the browser suites (cedeOptions), the gate's build and heavy plans (cedeEnv);
 // - a mutation run whose tests open no Chrome, render nothing and call no ffmpeg waits in a queue of its own instead, one
 //   run at a time on the machine, whatever the repo: the same render-slot.ts in another folder, ~/.cache/light-mutations.

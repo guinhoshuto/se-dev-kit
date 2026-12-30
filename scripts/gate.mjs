@@ -16,7 +16,7 @@
  * runner waits for that check before each browser suite, and again after a Chrome launch that ran out of its time
  * twice (#46), so nothing goes in front of the gate. The browser suites of npm test, the build and a plan whose tests may
  * start Chrome, render or call ffmpeg wait in the render-slot queue, which moves in the order the waiters came, between two
- * steps of a chain of the harness too; they cede their turn to a product render for up to 90 min, then keep their place
+ * steps of a chain of the harness too; they cede their turn to a product render for up to 120 min, then keep their place
  * (HAR-817). Any other plan waits only for the other light mutations of the machine (mutate.mjs). A hand-written chain that waited on
  * `maquina_livre.py --esperar` before the build stood still while that queue moved (86 min before each build, #38).
  * Only when npm test left browser suites NOT COVERED for low disk, and every step passed, does the gate ask that check
@@ -256,7 +256,7 @@ let stopSignal;
 
 /**
  * Runs one step as a child (no shell), its stdout and stderr to its log; resolves with its exit code and its output's tail.
- * A step that waits in the render slot's queue cedes its turn to a product render, for up to 90 min (HAR-817): asked of dist/
+ * A step that waits in the render slot's queue cedes its turn to a product render, for up to 120 min (HAR-817): asked of dist/
  * as the step starts, since npm test builds it.
  */
 export function runStep(step, {root, logPath}) {

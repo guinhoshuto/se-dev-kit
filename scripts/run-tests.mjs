@@ -4,7 +4,7 @@
 //   gate, holding the machine-wide render slot (~/.cache/render-slot, shared with background-creator):
 //   they wait for it in the queue, and for a free machine, up to four hours, and are skipped with the
 //   reason when the disk is low, this checkout left an orphan, or that wait runs out, NOT COVERED with
-//   the step that runs them; a product render that comes meanwhile goes first, for up to 90 minutes (HAR-817);
+//   the step that runs them; a product render that comes meanwhile goes first, for up to 120 minutes (HAR-817);
 // - the run stops at the first suite that fails, and names each suite after it NOT COVERED, with the command
 //   that runs them;
 // - each suite gets a temporary folder of its own (TMPDIR), which must be empty when the suite ends,
@@ -93,7 +93,7 @@ export const leftovers = entries => entries.filter(entry => !/^tsx-\d+$/.test(en
  * The machine-wide render slot for one browser suite. It waits its turn in the queue, up to SLOT_WAIT_MS from
  * `since`, the moment it first came, which keeps its place after it gave the slot back; `wait: false` answers at once,
  * and a refusal that waiting can end (the slot held, or others ahead in the queue) says `wait`, as the machine gate does.
- * In the queue it cedes its turn to a product render for up to 90 min from `since`, then keeps its place (HAR-817); with
+ * In the queue it cedes its turn to a product render for up to 120 min from `since`, then keeps its place (HAR-817); with
  * `wait: false` it does not cede, or it would refuse the free slot that npm run wait-free left for it.
  */
 export async function takeBrowserSlot(options = {}) {
