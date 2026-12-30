@@ -537,7 +537,7 @@ export async function runEgo(runtime, config) {
   } catch (error) {
     if (stage === 'EXPORT') return {ok: false, state: 'stopped', stage, error: 'EXPORT_INCOMPLETE', taskSpaceId: task?.spaceId, ...profileStop(error)};
     // Keep the task's pages for diagnosis, never close someone else's tabs or dismiss a dialog.
-    return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', ...(Array.isArray(error.keys) ? {keys: error.keys} : {}), resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
+    return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', ...(Array.isArray(error.keys) ? {keys: error.keys} : {}), ...(error.pageError === undefined ? {} : {pageError: error.pageError}), resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
   }
 }
 /**

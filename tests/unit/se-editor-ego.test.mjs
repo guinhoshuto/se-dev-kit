@@ -8,8 +8,8 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
-import {egoRuntime} from '../fixtures/se-editor/ego-runtime.mjs';
-import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt, axisNumber} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {egoEvaluate, egoRuntime} from '../fixtures/se-editor/ego-runtime.mjs';
+import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt, axisNumber, until} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {commitWidget} from '../../skills/se-widget-studio/scripts/se-editor-default.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
 function fixture(t) {
@@ -67,16 +67,25 @@ test('a create takes one layer beside its name or a list, and both become the sa
 });
 const DASHBOARD = 'https://streamelements.com/dashboard/overlays';
 const CREATE = 'https://streamelements.com/overlay/new/editor?er=1';
-/** The task's page on an empty account's dashboard and on the creation page, whose address never becomes an overlay's. */
+/**
+ * The task's page on an empty account's dashboard and on the creation page. After Start its address becomes
+ * `state.overlay`, which shows one name field and, with `state.listed`, a layer list; without it, it never becomes an
+ * overlay's. `state.failure` gives the message with which the page throws on a function's source, if any.
+ */
 function creationPage(spec, {phase = () => undefined} = {}) {
-  const state = {visits: [], starts: [], linkClicks: 0, redirect: false, ambiguous: false};
+  const state = {visits: [], starts: [], linkClicks: 0, redirect: false, ambiguous: false, overlay: undefined, listed: false, failure: () => undefined};
   const shown = (textContent) => ({textContent, getClientRects: () => [1], getAttribute: () => null, setAttribute: () => {}});
   const link = {...shown('New overlay'), tagName: 'A', href: CREATE, target: '_blank', rel: 'noopener noreferrer', click: () => { state.linkClicks += 1; }};
   let location;
-  const start = {...shown('Start'), click: () => state.starts.push([location.href, phase()])};
+  const start = {...shown('Start'), click: () => {
+    state.starts.push([location.href, phase()]);
+    if (state.overlay) location = new URL(state.overlay);
+  }};
   const document = {
-    body: {}, createTreeWalker: () => ({nextNode: () => false}), querySelector: () => start,
+    body: {innerText: ''}, createTreeWalker: () => ({nextNode: () => false}),
+    querySelector: (selector) => selector.includes('.widget-layers-list-item') ? (state.listed ? {} : null) : start,
     querySelectorAll: (selector) => {
+      if (selector === 'input[aria-label="Overlay name"]') return location.href === state.overlay ? [shown('')] : [];
       if (selector === '#account') return [shown(spec.destination.text)];
       if (selector.startsWith('[data-') || selector.includes('href*=') || selector.startsWith('input')) return [];
       if (location.href !== DASHBOARD) return [start];
@@ -85,11 +94,15 @@ function creationPage(spec, {phase = () => undefined} = {}) {
   };
   const page = {
     goto: async (url) => { state.visits.push([url, phase()]); location = new URL(state.redirect && url === CREATE ? spec.defaultPage : url); },
-    evaluate: async (fn, arg) => runInNewContext('(' + fn + ')(arg)', {document, location, arg, NodeFilter: {}})
+    evaluate: egoEvaluate((fn, arg) => {
+      const failure = state.failure(String(fn));
+      if (failure) throw new Error(failure);
+      return runInNewContext('(' + fn + ')(arg)', {document, location, arg, NodeFilter: {}});
+    })
   };
   return {state, link, page};
 }
-const quick = {intervalMs: 1, accountMs: 20, listMs: 20, controlMs: 20, addressMs: 20};
+const quick = {intervalMs: 1, accountMs: 20, listMs: 20, controlMs: 20, addressMs: 20, readyMs: 20};
 /** A create envelope whose code no browser step of these tests reaches past Start. */
 function createEnvelope(folder, spec) {
   const code = {tabs: {}, upload: []};
@@ -133,6 +146,79 @@ test('create navigates the unique noopener link in the task page and fences an u
   assert.equal((await apply()).error, 'CREATE_ID_UNCERTAIN_RECONCILE');
   assert.equal(state.visits.length, count);
   assert.equal(state.starts.length, 1);
+});
+/** One apply of a fresh create, on a page set up by `arrange`, and the checkpoint it left. */
+async function applyCreate(t, arrange) {
+  const {folder, spec} = fixture(t);
+  const {config} = createEnvelope(folder, spec);
+  const {state, page} = creationPage(spec);
+  arrange(state);
+  const result = await runEgo(egoRuntime(() => ({page: () => page}), {options: quick}), config);
+  assert.equal(state.starts.length, 1);
+  return {result, checkpoint: checkpointAt(join(folder, 'checkpoint.json'))};
+}
+const OVERLAY = 'https://streamelements.com/overlay/aaaaaaaaaaaaaaaaaaaaaaaa/editor';
+// Ego 2.3.1's own message for an exception in the page (2026-12-30, #126).
+const thrown = (text) => `JavaScript evaluation failed at line 2, column 37: Error: ${text}\n    at <anonymous>:2:37\n    at __egoPageEvaluate (<anonymous>:9:3); expression: () => { secret(); }`;
+const pageSaid = (text) => `JavaScript evaluation failed at line 2, column 37: Error: ${text}`;
+test('create passes its two waits on a page that refuses an argument given as undefined', async (t) => {
+  const {result, checkpoint} = await applyCreate(t, (state) => { state.overlay = OVERLAY; state.listed = true; });
+  assert.deepEqual([result.stage, result.error], ['CONFIGURE', 'CREATE_OVERLAY_NOT_EMPTY_RECONCILE']);
+  assert.equal('pageError' in result, false);
+  assert.deepEqual([checkpoint.phase, checkpoint.editor], ['created', OVERLAY]);
+});
+test('create: a wait that ran out names the last exception of the page, and only when there was one', async (t) => {
+  // The first wait reads the name field; the second one, the layer list. target() asks in between and is answered.
+  const address = (source) => source.includes('Overlay name') ? thrown('no address') : undefined;
+  const layers = (source) => source.includes('Start building your stream') ? thrown('no layers') : undefined;
+  const unsure = await applyCreate(t, (state) => { state.overlay = OVERLAY; state.failure = address; });
+  assert.deepEqual([unsure.result.stage, unsure.result.error, unsure.result.pageError], ['START_CREATE', 'CREATE_ID_UNCERTAIN_RECONCILE', pageSaid('no address')]);
+  assert.equal(unsure.checkpoint.phase, 'create-intent');
+  const unready = await applyCreate(t, (state) => { state.overlay = OVERLAY; state.failure = layers; });
+  assert.deepEqual([unready.result.stage, unready.result.error, unready.result.pageError], ['CONFIGURE', 'EDITOR_NOT_READY', pageSaid('no layers')]);
+  assert.equal(unready.checkpoint.phase, 'created');
+  const slow = await applyCreate(t, (state) => { state.overlay = OVERLAY; });
+  assert.equal(slow.result.error, 'EDITOR_NOT_READY');
+  assert.equal('pageError' in slow.result, false, 'a slow editor is not a page that throws');
+});
+/**
+ * The error of a wait of `until` on a page that throws these messages in turn (undefined: it answers null). The clock
+ * stands still until the last one is asked for, so a loaded machine cannot end the wait before it.
+ */
+async function waitError(t, ...messages) {
+  t.mock.timers.enable({apis: ['Date']});
+  const evaluate = egoEvaluate(() => {
+    const message = messages.shift();
+    if (!messages.length) t.mock.timers.tick(20);
+    if (message !== undefined) throw new Error(message);
+    return null;
+  });
+  try {
+    return await until({evaluate}, () => null, undefined, {ms: 20, intervalMs: 1, error: 'WAIT_OVER'}).then(() => assert.fail('no answer to accept'), (error) => error);
+  } finally { t.mock.timers.reset(); }
+}
+test('until() asks a page that throws again, and passes every argument but undefined', async () => {
+  let asked = 0;
+  const busy = {evaluate: egoEvaluate(() => { asked += 1; if (asked < 4) throw new Error('between two documents'); return 'ready'; })};
+  assert.equal(await until(busy, () => null, undefined, {ms: 10_000, intervalMs: 1, error: 'WAIT_OVER'}), 'ready');
+  assert.equal(asked, 4);
+  const echo = {evaluate: egoEvaluate((_probe, ...rest) => rest)};
+  for (const argument of [null, 0, '', {axis: 'left'}]) {
+    assert.deepEqual(await until(echo, () => null, argument, {ms: 20, intervalMs: 1, error: 'WAIT_OVER'}), [argument]);
+  }
+  assert.deepEqual(await until(echo, () => null, undefined, {ms: 20, intervalMs: 1, error: 'WAIT_OVER'}), []);
+});
+test('until() stops with its name and the page\'s last exception as one short line', async (t) => {
+  const silent = await waitError(t, undefined);
+  assert.equal(silent.message, 'WAIT_OVER');
+  assert.equal('pageError' in silent, false);
+  const last = await waitError(t, thrown('first'), thrown('second'));
+  assert.deepEqual([last.message, last.pageError], ['WAIT_OVER', pageSaid('second')]);
+  assert.equal((await waitError(t, thrown('early'), undefined)).pageError, pageSaid('early'), 'an exception before the page went quiet still counts');
+  // A thrown string has no stack: its message is one line, with the probe's source at the end.
+  assert.equal((await waitError(t, 'failed at line 0, column 0: a plain string; expression: () => { secret(); }')).pageError, 'failed at line 0, column 0: a plain string');
+  assert.equal((await waitError(t, 'failed: first line\nsecond line')).pageError, 'failed: first line');
+  assert.equal((await waitError(t, 'x'.repeat(301))).pageError, 'x'.repeat(300));
 });
 test('a create plan has one code plan per widget and binds each layer, and a plan of an earlier version opens nothing', async (t) => {
   const {folder, spec, git} = fixture(t);

@@ -588,16 +588,21 @@ export async function verifyData(page, envelope, checkpoint, persist, source, op
   settleData(checkpoint, persist, state);
   return {ok: true, state: 'verified-without-save', layer: data.layer, layers: layerReport(state, data, checkpoint)};
 }
+/** A page's exception as one short line: Ego's message goes on with the stack and the probe's whole source. */
+const pageLine = (thrown) => String(thrown?.message ?? thrown).split('\n')[0].split('; expression: ')[0].slice(0, 300);
 /**
  * Polls a page function from Node (page timers stall in a background tab) until `accept` takes its value; past the
- * deadline it throws `error`. A page busy for a moment, or between two documents, is asked again.
+ * deadline it throws `error`, with the last exception the page threw meanwhile, if any, in `pageError`. A page busy for
+ * a moment, or between two documents, is asked again. Ego refuses an argument given as undefined, so none is passed (#126).
  */
 export async function until(page, probe, argument, {ms, error, intervalMs = 200, accept = Boolean}) {
   const end = Date.now() + ms;
+  let last;
   for (;;) {
-    const value = await page.evaluate(probe, argument).catch(() => null);
+    const asked = argument === undefined ? page.evaluate(probe) : page.evaluate(probe, argument);
+    const value = await asked.catch((thrown) => { last = pageLine(thrown); return null; });
     if (accept(value)) return value;
-    if (Date.now() >= end) throw new Error(error);
+    if (Date.now() >= end) throw Object.assign(new Error(error), last === undefined ? {} : {pageError: last});
     await sleep(intervalMs);
   }
 }
