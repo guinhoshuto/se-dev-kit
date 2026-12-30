@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {confirmed, ready, reconcile, labels, fieldLabel, observe, digest, privateJSON, saveConfirmed, listed} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {egoRuntime} from '../fixtures/se-editor/ego-runtime.mjs';
 
 const EDITOR = 'https://streamelements.com/overlay/0123456789abcdef01234567/editor';
 const TABS = ['html', 'css', 'js', 'fields'];
@@ -275,7 +276,7 @@ test('Ego verify reconciles a save-intent checkpoint from the persisted hashes w
   privateJSON(join(folder, 'plan.json'), envelope);
   privateJSON(join(folder, 'checkpoint.json'), {phase: 'save-intent'});
   const page = fakePage({scans: {a: fresh()}});
-  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const runtime = egoRuntime(() => ({page: () => page}));
   const result = await runEgo(runtime, {action: 'verify', input: join(folder, 'plan.json'), folder, approve: digest(envelope)});
   assert.equal(result.state, 'verified-without-save', JSON.stringify(result));
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')), {phase: 'verified', hashes: {a: HASH}});

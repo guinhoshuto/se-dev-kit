@@ -538,6 +538,97 @@
       "to": "[\\d,]+",
       "test": "tests/unit/se-editor-ego.test.mjs",
       "name": "^a size or position reads"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "randomBytes(12).toString('hex'), spec.profile)",
+      "to": "randomBytes(12).toString('hex'))",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test opens its space in the default profile"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "digest({folder}).slice(0, 16), profile)",
+      "to": "digest({folder}).slice(0, 16))",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: export opens its space"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "digest({folder}).slice(0, 16), spec.profile)",
+      "to": "digest({folder}).slice(0, 16))",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: plan, apply and verify open"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "const DEFAULT_PROFILE = 'Default';",
+      "to": "const DEFAULT_PROFILE = 'Profile 1';",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: plan, apply and verify open"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (!(await runtime.profiles()).some(({id}) => id === profile))",
+      "to": "if (false)",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: an unknown one stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "typeof profile !== 'string' || !profile.trim()",
+      "to": "false",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: an unknown one stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "if (elsewhere) throw",
+      "to": "if (false) throw",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: a stopped publication resumes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "open.length ? runtime.taskSpace(name) : ",
+      "to": "",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: a stopped publication resumes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "digest({folder}).slice(0, 16), spec.profile)",
+      "to": "digest({folder}).slice(0, 16), input.profile)",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: apply and verify use the approved plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "(profile === undefined ? {} : {profile})",
+      "to": "(profile === undefined ? {profile: DEFAULT_PROFILE} : {profile})",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: plan, apply and verify open"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "'PRIVATE_TEST_INCONCLUSIVE', ...profileStop(error)}",
+      "to": "'PRIVATE_TEST_INCONCLUSIVE'}",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: an unknown one stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "taskSpaceId: task?.spaceId, ...profileStop(error)}",
+      "to": "taskSpaceId: task?.spaceId}",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^profile: an unknown one stops"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "{taskSpace, profiles, listTaskSpaces}",
+      "to": "{taskSpace}",
+      "test": "tests/unit/se-editor-ego.test.mjs",
+      "name": "^publish: the real entry point hands"
     }
   ]
 }

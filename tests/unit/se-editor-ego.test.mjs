@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {request, runEgo, egoAnswer, answerMark} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
+import {egoRuntime} from '../fixtures/se-editor/ego-runtime.mjs';
 import {digest, privateJSON, editorURL, validateUploads, openLayer, applyField, checkpointAt, axisNumber} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {commitWidget} from '../../skills/se-widget-studio/scripts/se-editor-default.mjs';
 import {tabHash} from '../../skills/se-widget-studio/scripts/se-editor-plan.mjs';
@@ -106,7 +107,9 @@ test('create navigates the unique noopener link in the task page and fences an u
   const {config} = createEnvelope(folder, spec);
   const phase = () => checkpointAt(join(folder, 'checkpoint.json')).phase;
   const {state, link, page} = creationPage(spec, {phase});
-  const apply = () => runEgo({options: quick, taskSpace: async () => ({page: (label) => label === 'p1' ? page : undefined})}, config);
+  // One Ego for every apply: each stop leaves the space open, and the next one resumes it.
+  const runtime = egoRuntime(() => ({page: (label) => label === 'p1' ? page : undefined}), {options: quick});
+  const apply = () => runEgo(runtime, config);
   link.href = CREATE.replace('.com/', '.com.invalid/');
   assert.equal((await apply()).error, 'INVALID_CREATE_LINK');
   assert.deepEqual(state.visits, [[DASHBOARD, 'planned']]);
@@ -146,8 +149,8 @@ test('a create plan has one code plan per widget and binds each layer, and a pla
   privateJSON(join(out, 'request.json'), input);
   let finished = 0;
   const {page, state} = creationPage(spec);
-  const runtime = {options: quick, defaultWidget: async ({out: base}) => ({repo: base, commit: commitWidget(tabs, base, 'fixture')}),
-    taskSpace: async () => ({page: () => page, finish: async () => { finished += 1; }})};
+  const runtime = egoRuntime(() => ({page: () => page, finish: async () => { finished += 1; }}),
+    {options: quick, defaultWidget: async ({out: base}) => ({repo: base, commit: commitWidget(tabs, base, 'fixture')})});
   const result = await runEgo(runtime, {action: 'plan', input: join(out, 'request.json'), folder: out});
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(finished, 1);
@@ -164,7 +167,7 @@ test('a create plan has one code plan per widget and binds each layer, and a pla
   assert.deepEqual(Object.values(envelope.codes).map((code) => code.tabs.js.old), [tabHash('js', tabs.js), tabHash('js', tabs.js)], 'both start from the default widget');
   assert.deepEqual(Object.values(envelope.codes).map((code) => code.tabs.js.new), [tabHash('js', 'start();'), tabHash('js', 'start();\n')]);
 
-  const unopened = {taskSpace: () => assert.fail('must not open UI')};
+  const unopened = egoRuntime(() => assert.fail('must not open UI'));
   const apply = (changed) => {
     writeFileSync(result.plan, JSON.stringify(changed));
     return runEgo(unopened, {action: 'apply', input: join(out, 'request.json'), folder: out, approve: digest(changed)});
@@ -179,10 +182,10 @@ test('create uncertain allocation and altered authorized plan stop before anothe
   const {folder, spec} = fixture(t);
   const {config} = createEnvelope(folder, spec);
   privateJSON(join(folder, 'checkpoint.json'), {phase: 'create-intent'});
-  const runtime = {taskSpace: async () => ({page: () => ({}), spaceId: 42})};
+  const runtime = egoRuntime(() => ({page: () => ({}), spaceId: 42}));
   let result = await runEgo(runtime, config);
   assert.equal(result.error, 'CREATE_ID_UNCERTAIN_RECONCILE');
-  const unopened = {taskSpace: () => assert.fail('must not open UI')};
+  const unopened = egoRuntime(() => assert.fail('must not open UI'));
   result = await runEgo(unopened, {...config, approve: 'wrong'});
   assert.equal(result.error, 'PLAN_APPROVAL_HASH_MISMATCH');
   writeFileSync(spec.zip, 'changed');
@@ -226,7 +229,7 @@ import {pathToFileURL} from 'node:url';
 const script = ${JSON.stringify(join(folder, 'script.mjs'))};
 writeFileSync(script, readFileSync(0, 'utf8'));
 if (${JSON.stringify(stream)} === 'stderr') console.log = (...values) => process.stderr.write(values.join(' ') + '\\n');
-globalThis.taskSpace = () => { throw new Error('UI_MUST_NOT_OPEN'); };
+for (const name of ['taskSpace', 'profiles', 'listTaskSpaces']) globalThis[name] = () => { throw new Error('UI_MUST_NOT_OPEN'); };
 await import(pathToFileURL(script).href);
 `);
     const body = stream === 'interrupted'
@@ -328,7 +331,7 @@ async function fieldRun(t, page, input, {tamper, options} = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'se-ego-field-'));
   t.after(() => rmSync(folder, {recursive: true, force: true}));
   privateJSON(join(folder, 'request.json'), input);
-  const runtime = {options, taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const runtime = egoRuntime(() => ({page: () => page}), {options});
   const config = {action: 'plan', input: join(folder, 'request.json'), folder};
   const planned = await runEgo(runtime, config);
   if (!planned.ok) return {planned, folder};
@@ -353,7 +356,7 @@ test('field mode plans, then writes one field with one Save, and the reopened ed
   assert.deepEqual([...new Set(page.counts.reads)], ['Items'], 'no other field is read');
   assert.deepEqual(page.saved()['Custom widget'].map((entry) => entry.value), ['x, y', 'kept']);
   assert.equal(JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')).phase, 'verified');
-  const again = await runEgo({taskSpace: async () => ({page: () => page, finish: async () => {}})}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: planned.approval});
+  const again = await runEgo(egoRuntime(() => ({page: () => page})), {action: 'apply', input: join(folder, 'request.json'), folder, approve: planned.approval});
   assert.equal(again.state, 'already-applied');
   assert.equal(page.counts.saveClicks, 1, 'a second apply finds the value and does not Save');
 });
@@ -404,7 +407,7 @@ test('field mode: a reopened editor without the new value stops, with no second 
   const {applied, folder, planned} = await fieldRun(t, page, fieldInput());
   assert.equal(applied.error, 'FIELD_NOT_SAVED_NO_RETRY', JSON.stringify(applied));
   assert.equal(page.counts.saveClicks, 1);
-  const again = await runEgo({taskSpace: async () => ({page: () => page, finish: async () => {}})}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: planned.approval});
+  const again = await runEgo(egoRuntime(() => ({page: () => page})), {action: 'apply', input: join(folder, 'request.json'), folder, approve: planned.approval});
   assert.equal(again.error, 'SAVE_UNCERTAIN_RECONCILE_NO_RETRY', 'a save-intent checkpoint never clicks Save again');
   assert.equal(page.counts.saveClicks, 1);
 });
@@ -442,7 +445,7 @@ test('field mode: verify reads the field back and never clicks Save', async (t) 
   const page = fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}]), saveKeeps: false});
   const {applied, folder, planned} = await fieldRun(t, page, fieldInput());
   assert.equal(applied.error, 'FIELD_NOT_SAVED_NO_RETRY');
-  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const runtime = egoRuntime(() => ({page: () => page}));
   const verify = () => runEgo(runtime, {action: 'verify', input: join(folder, 'request.json'), folder, approve: planned.approval});
   const phase = () => JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')).phase;
   const missing = await verify();
@@ -593,7 +596,7 @@ function wheelLayers(repo, {data = {title: 'Plain', color: '#ffffff', alwaysShow
 }
 const dataInput = (repo, extra = {}) => ({mode: 'data', editor: FIELD_EDITOR, layer: 'Wheel', repo: repo.folder, to: repo.to, theme: THEME_PATH, reset: [], ...extra});
 const checkpointOf = (folder) => JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8'));
-const again = (page, folder, approve, action = 'apply') => runEgo({taskSpace: async () => ({page: () => page, finish: async () => {}})},
+const again = (page, folder, approve, action = 'apply') => runEgo(egoRuntime(() => ({page: () => page})),
   {action, input: join(folder, 'request.json'), folder, approve});
 
 test('data mode plans, swaps one layer\'s DATA for the theme with one Save, and no DATA value leaves the page', async (t) => {
@@ -628,11 +631,11 @@ test('data mode: the approval binds the plan, and the theme and FIELDS are read 
   const envelope = JSON.parse(readFileSync(join(folder, 'plan.json'), 'utf8'));
   const themeHash = envelope.data.themeHash;
   envelope.data.themeHash = 'f'.repeat(64); privateJSON(join(folder, 'plan.json'), envelope);
-  const changed = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)});
+  const changed = await runEgo(egoRuntime(() => assert.fail('must not open UI')), {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)});
   assert.equal(changed.error, 'DATA_THEME_CHANGED');
   // The theme as planned, the FIELDS hash not the commit's: the same stop, before the UI opens.
   envelope.data.themeHash = themeHash; envelope.data.fieldsHash = 'f'.repeat(64); privateJSON(join(folder, 'plan.json'), envelope);
-  const fields = await runEgo({taskSpace: () => assert.fail('must not open UI')}, {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)});
+  const fields = await runEgo(egoRuntime(() => assert.fail('must not open UI')), {action: 'apply', input: join(folder, 'request.json'), folder, approve: digest(envelope)});
   assert.equal(fields.error, 'DATA_THEME_CHANGED', 'the FIELDS at the commit are hashed again');
   assert.ok(planned.ok);
   assert.deepEqual([page.counts.saveClicks, other.counts.saveClicks, page.counts.writes, other.counts.writes], [0, 1, 0, 1]);
@@ -816,7 +819,7 @@ test('field mode: a Save never confirmed stops at its save intent, and a later a
   const folder = mkdtempSync(join(tmpdir(), 'se-ego-field-'));
   t.after(() => rmSync(folder, {recursive: true, force: true}));
   privateJSON(join(folder, 'request.json'), fieldInput());
-  const runtime = {taskSpace: async () => ({page: () => page, finish: async () => {}})};
+  const runtime = egoRuntime(() => ({page: () => page}));
   const config = {input: join(folder, 'request.json'), folder};
   const planned = await runEgo(runtime, {...config, action: 'plan'});
   assert.equal(planned.state, 'planned', JSON.stringify(planned));
@@ -842,6 +845,7 @@ test('field mode: a Save never confirmed stops at its save intent, and a later a
 // The publication entry point as the reference gives it for a field write, with a fake ego-browser on PATH that runs the
 // Ego script against the in-memory field editor above (rebuilt from its source in that process).
 const publishEntry = fileURLToPath(new URL('../../skills/se-widget-studio/scripts/se-editor-publish.mjs', import.meta.url));
+const egoRuntimeURL = new URL('../fixtures/se-editor/ego-runtime.mjs', import.meta.url).href;
 function fieldEgo(t) {
   const folder = mkdtempSync(join(tmpdir(), 'se-ego-publish-'));
   t.after(() => rmSync(folder, {recursive: true, force: true}));
@@ -850,10 +854,13 @@ function fieldEgo(t) {
   writeFileSync(runner, `import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
+import {egoRuntime} from ${JSON.stringify(egoRuntimeURL)};
 const FIELD_EDITOR = ${JSON.stringify(FIELD_EDITOR)};
 ${fieldEditor.toString()}
 const page = fieldEditor({fields: {'Custom widget': [{label: 'Items', value: 'a, b'}]}});
-globalThis.taskSpace = async () => ({page: () => page, finish: async () => {}});
+const ego = egoRuntime(() => ({page: () => page}));
+for (const name of ['taskSpace', 'profiles', 'listTaskSpaces']) globalThis[name] = ego[name];
+process.on('exit', () => writeFileSync(${JSON.stringify(join(folder, 'opened.json'))}, JSON.stringify(ego.opened)));
 const script = ${JSON.stringify(join(folder, 'script.mjs'))};
 writeFileSync(script, readFileSync(0, 'utf8'));
 await import(pathToFileURL(script).href);
@@ -865,7 +872,9 @@ await import(pathToFileURL(script).href);
     const run = spawnSync(process.execPath, [publishEntry, ...args], {encoding: 'utf8', env});
     return {status: run.status, printed: JSON.parse(run.stdout.trim())};
   };
-  return {folder, publish};
+  /** The profile of each space the last call opened. */
+  const profiles = () => JSON.parse(readFileSync(join(folder, 'opened.json'), 'utf8')).map(([, profile]) => profile);
+  return {folder, publish, profiles};
 }
 
 test('publish: a field plan needs no --vault or --scope, apply hands the approval to Ego, resume-note refuses it', (t) => {
@@ -915,4 +924,113 @@ test('publish: export needs no vault or approval, keeps DATA private and refuses
 test('a size or position reads as shown, with or without its thousands separators, and nothing else reads as a number', () => {
   assert.deepEqual(['0', '-12', '1000', '1,000', '-1,234,567'].map(axisNumber), [0, -12, 1000, 1000, -1234567]);
   assert.deepEqual(['', '1,00', '1,0000', ',100', '12.5', '1 000', 'auto', '1,000px'].map(axisNumber), Array(8).fill(null));
+});
+
+// The Ego profile (#124): Ego opens a space without one in a profile of its own choosing, which may be signed out.
+const spaceName = (kind, folder) => `SE ${kind} ${digest({folder}).slice(0, 16)}`;
+/** One request file in a folder of its own, and `run` for each action on it. */
+function profileTask(t, input, ego) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'se-ego-profile-')));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const write = (value) => privateJSON(join(folder, 'request.json'), value);
+  write(input);
+  return {folder, write, run: (action, approve) => runEgo(ego, {action, input: join(folder, 'request.json'), folder, approve})};
+}
+const itemsEditor = () => fieldEditor({fields: oneLayer([{label: 'Items', value: 'a, b'}])});
+const exportInput = {mode: 'export', editor: FIELD_EDITOR};
+const privateInput = {mode: 'private-test', editor: FIELD_EDITOR, editorSource: 'owner', widget: tmpdir(), events: ['gift']};
+
+test('profile: plan, apply and verify open their space in the default profile, or in the one the request names', async (t) => {
+  for (const profile of [undefined, 'Profile 1']) {
+    const page = itemsEditor();
+    const ego = egoRuntime(() => ({page: () => page}));
+    const {folder, run} = profileTask(t, {...fieldInput(), ...(profile && {profile})}, ego);
+    const planned = await run('plan');
+    assert.equal(planned.state, 'planned', JSON.stringify(planned));
+    const envelope = JSON.parse(readFileSync(planned.plan, 'utf8'));
+    assert.equal(envelope.request.profile, profile);
+    assert.equal(Object.hasOwn(envelope.request, 'profile'), Boolean(profile), 'a plan binds a profile only when the request names one');
+    assert.equal((await run('apply', planned.approval)).state, 'saved-and-reopened');
+    assert.equal((await run('verify', planned.approval)).ok, true);
+    assert.deepEqual(ego.opened, Array(3).fill([spaceName('publish', folder), profile ?? 'Default']));
+  }
+});
+test('profile: export opens its space in the default profile, or in the one the request names', async (t) => {
+  for (const profile of [undefined, 'Profile 1']) {
+    const page = itemsEditor();
+    const ego = egoRuntime(() => ({page: () => page}));
+    const {folder, run} = profileTask(t, {...exportInput, ...(profile && {profile})}, ego);
+    const result = await run('export');
+    assert.equal(result.state, 'exported', JSON.stringify(result));
+    assert.deepEqual(ego.opened, [[spaceName('export', folder), profile ?? 'Default']]);
+  }
+});
+test('profile: an unknown one stops every mode by name with no space opened, and a value that is no id is refused', async (t) => {
+  for (const [action, input] of [['private-test', privateInput], ['export', exportInput], ['plan', fieldInput()]]) {
+    const ego = egoRuntime(() => assert.fail('must not open UI'));
+    const {write, run} = profileTask(t, {...input, profile: 'Profile 99'}, ego);
+    const unknown = await run(action);
+    assert.deepEqual([unknown.ok, unknown.state, unknown.error, unknown.keys], [false, 'stopped', 'EGO_PROFILE_NOT_FOUND', ['Profile 99']], action);
+    for (const profile of ['', ' ', 1, null]) {
+      write({...input, profile});
+      assert.equal((await run(action)).error, 'EGO_PROFILE_INVALID', `${action} ${JSON.stringify(profile)}`);
+    }
+    assert.deepEqual(ego.opened, [], action);
+  }
+});
+test('profile: a stopped publication resumes in its own space, and a space of that name in another profile is left alone', async (t) => {
+  const page = itemsEditor();
+  const ego = egoRuntime(() => ({page: () => page}));
+  const {folder, run} = profileTask(t, fieldInput(), ego);
+  const planned = await run('plan');
+  const name = spaceName('publish', folder);
+  const {goto} = page;
+  page.goto = async () => { throw new Error('page crashed'); };
+  assert.equal((await run('apply', planned.approval)).error, 'EGO_OR_UI_INCONCLUSIVE');
+  assert.deepEqual(ego.spaces, [{name, profileId: 'Default'}], 'a stop leaves its space open');
+  page.goto = goto;
+  const resumed = await run('apply', planned.approval);
+  assert.equal(resumed.state, 'saved-and-reopened', JSON.stringify(resumed));
+  assert.deepEqual(ego.opened, [[name, 'Default'], [name, 'Default'], [name, 'resumed']]);
+  ego.spaces.push({name, profileId: 'Profile 1'});
+  const other = await run('verify', planned.approval);
+  assert.deepEqual([other.ok, other.error, other.keys], [false, 'EGO_PROFILE_MISMATCH', ['Default', 'Profile 1']]);
+  assert.equal(ego.opened.length, 3, 'the other profile\'s space is not opened');
+  assert.deepEqual(ego.spaces, [{name, profileId: 'Profile 1'}]);
+});
+test('profile: apply and verify use the approved plan\'s profile, never an edited request', async (t) => {
+  for (const [planProfile, edited, expected] of [['Profile 1', 'Default', 'Profile 1'], [undefined, 'Profile 1', 'Default']]) {
+    const page = itemsEditor();
+    const ego = egoRuntime(() => ({page: () => page}));
+    const {write, run} = profileTask(t, {...fieldInput(), ...(planProfile && {profile: planProfile})}, ego);
+    const planned = await run('plan');
+    write({...fieldInput(), profile: edited});
+    assert.equal((await run('apply', planned.approval)).state, 'saved-and-reopened');
+    assert.equal((await run('verify', planned.approval)).ok, true);
+    assert.deepEqual(ego.opened.map(([, profile]) => profile), Array(3).fill(expected));
+  }
+});
+test('profile: update and create requests keep it in the plan the approval binds', (t) => {
+  const {folder, spec} = fixture(t);
+  const update = {mode: 'update', product: 'Fixture', repo: folder, from: spec.to, to: spec.to, editor: FIELD_EDITOR, layers: ['Custom widget']};
+  for (const input of [spec, update]) {
+    assert.equal(request({...input, profile: 'Profile 1'}).profile, 'Profile 1', input.mode);
+    assert.ok(!Object.hasOwn(request(input), 'profile'), input.mode);
+  }
+});
+test('publish: the real entry point hands Ego\'s profiles over, and the request\'s profile reaches plan, apply and export', (t) => {
+  const {folder, publish, profiles} = fieldEgo(t);
+  const input = join(folder, 'request.json');
+  for (const [profile, expected] of [[undefined, 'Default'], ['Profile 1', 'Profile 1']]) {
+    const named = profile && {profile};
+    const out = join(folder, 'field ' + expected);
+    privateJSON(input, {...fieldInput(), ...named});
+    const planned = publish('plan', '--input', input, '--out', out);
+    assert.deepEqual([planned.printed.state, profiles()], ['planned', [expected]], JSON.stringify(planned));
+    const applied = publish('apply', '--out', out, '--approve', planned.printed.approval);
+    assert.deepEqual([applied.printed.state, profiles()], ['saved-and-reopened', [expected]], JSON.stringify(applied));
+    privateJSON(input, {...exportInput, ...named});
+    const exported = publish('export', '--input', input, '--out', join(folder, 'export ' + expected));
+    assert.deepEqual([exported.printed.state, profiles()], ['exported', [expected]], JSON.stringify(exported));
+  }
 });
