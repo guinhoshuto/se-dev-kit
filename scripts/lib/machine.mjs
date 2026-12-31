@@ -112,7 +112,11 @@ export function familyOf(processes, roots) {
   return family;
 }
 
+// The queued wrapper already names the render. Its child appears separately once the slot is free.
+const SLOT_RUNNER = /^(?:\S*\/)?node\s+(?:-\S+\s+)*(?:\S*\/)?render-slot\.ts\s+run(?:\s|$)/;
+
 export function isHeavy(command) {
+  if (SLOT_RUNNER.test(command)) return false;
   return !WRAPPERS.has(executable(command)) && HEAVY.some(pattern => pattern.test(command));
 }
 

@@ -169,6 +169,16 @@ test("ugrep, caffeinate and a login shell only wrap a render: the render they st
   assert.deepEqual(otherSessionsWork(list, [900]).map((item) => item.pid), [510]);
 });
 
+test("render-slot.ts run can wait in the queue while only its render child counts as heavy", () => {
+  const child = "node /x/dist/cli/index.js render latest";
+  const wrapper = `node render-slot.ts run -- ${child}`;
+  assert.equal(isHeavy(wrapper), false);
+  assert.equal(isHeavy(`/opt/homebrew/bin/node --no-warnings --experimental-strip-types /x/render-slot.ts run -- ${child}`), false);
+  assert.equal(isHeavy(child), true);
+  assert.equal(isHeavy(`/bin/zsh -c '${wrapper}'`), false);
+  assert.equal(isHeavy(`tail -f '${wrapper}'`), true);
+});
+
 test("the heavy patterns and wrappers are the machine check's, string for string", async (t) => {
   // The fallback saw neither ffmpeg nor caffeinate long after the check did (HAR-32). Not machineCheckScript():
   // the test runner points MACHINE_CHECK at a missing file.
