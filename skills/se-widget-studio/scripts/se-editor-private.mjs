@@ -1,8 +1,8 @@
 /** A fresh task tab is disposable. Never close another tab, click Save, or remove a layer by name. */
 import {readFileSync, realpathSync} from 'node:fs';
 import {join} from 'node:path';
-import {LAYOUTS, TABS, changedLabels, tabHash} from './se-editor-plan.mjs';
-import {call, editorURL, labels, load, ready, requireOK, target} from './se-editor-transaction.mjs';
+import {LAYOUTS, TABS, changedLabels, tabHash, template} from './se-editor-plan.mjs';
+import {call, callWith, geometry, selectLayer, editorURL, labels, load, ready, requireOK, target} from './se-editor-transaction.mjs';
 
 export const editorSources = ['current-note', 'owner', 'editor'];
 const events = new Map([
@@ -10,13 +10,27 @@ const events = new Map([
   ['cheer', ['Cheer event', '1k']], ['tip', ['Tip event', '$10']]
 ]);
 
+function validStep(step) {
+  const text = value => typeof value === 'string' && value.length <= 2000;
+  const dimension = value => Number.isInteger(value) && value > 0 && value <= 16384;
+  switch (step?.type) {
+    case 'field': return text(step.label) && step.label.trim() && (text(step.value) || Number.isFinite(step.value));
+    case 'resize': return dimension(step.width) && dimension(step.height);
+    case 'chat': return text(step.text) && step.text.trim();
+    default: return false;
+  }
+}
+
 export function privateRequest(input) {
+  const steps = input.steps === undefined ? [] : input.steps;
+  const emulations = input.events === undefined ? [] : input.events;
   if (!editorSources.includes(input.editorSource)
     || typeof input.widget !== 'string' || !input.widget.trim()
-    || !Array.isArray(input.events) || !input.events.length || input.events.length > 20
-    || !input.events.every((key) => events.has(key))) throw new Error('INVALID_PRIVATE_REQUEST');
+    || !Array.isArray(emulations) || emulations.length > 20 || !emulations.every(key => events.has(key))
+    || !Array.isArray(steps) || steps.length > 20 || !steps.every(validStep)
+    || !(emulations.length || steps.length)) throw new Error('INVALID_PRIVATE_REQUEST');
   return {mode: 'private-test', editor: editorURL(input.editor), editorSource: input.editorSource,
-    widget: realpathSync(input.widget), events: input.events};
+    widget: realpathSync(input.widget), events: emulations, steps};
 }
 
 function localWidget(root) {
@@ -28,16 +42,19 @@ function localWidget(root) {
   if (layouts.length !== 1) throw new Error('PRIVATE_WIDGET_LAYOUT_REQUIRED');
   const upload = [];
   const tabs = {};
-  let fields;
+  let fields, js;
   for (const key of TABS) {
     const file = layouts[0][key];
     const path = join(root, file);
     const text = readFileSync(path, 'utf8');
+    if (key === 'js') js = text;
     if (key === 'fields') fields = JSON.parse(text);
     tabs[key] = {file, new: tabHash(key, text)};
     upload.push(path);
   }
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new Error('INVALID_FIELDS');
+  const pieces = template(js, Object.keys(fields));
+  if (pieces) tabs.js.templates = {new: pieces};
   return {version: 1, tabs, labels: changedLabels({}, fields), upload};
 }
 
@@ -90,7 +107,7 @@ function guarded(raw, url) {
     return fn(...args);
   };
   const page = {escape: wrap(() => raw.keyboard.press('Escape')), arrowRight: wrap(() => raw.keyboard.press('ArrowRight'))};
-  for (const method of ['evaluate', 'setInputFiles', 'click', 'focus', 'hover', 'fill', 'reload', 'waitForFunction', 'waitForSelector']) {
+  for (const method of ['evaluate', 'cdp', 'press', 'setInputFiles', 'click', 'focus', 'hover', 'fill', 'reload', 'waitForFunction', 'waitForSelector']) {
     page[method] = wrap((...args) => raw[method](...args));
   }
   return page;
@@ -114,7 +131,7 @@ async function baseline(raw, page) {
   await ready(page, []);
   return list(page, 1);
 }
-async function install(page, before, code) {
+async function install(page, before, code, report) {
   await page.click('loc=role:button[name="Add widget"]');
   await page.fill('input[aria-label="Search widgets"]', 'Custom widget');
   await page.waitForFunction(() => [...document.querySelectorAll('[role="menuitem"]')]
@@ -133,14 +150,63 @@ async function install(page, before, code) {
   await page.setInputFiles('#se-editor-update-files', code.upload);
   requireOK(await call(page, 'seEditor.files'), 'PRIVATE_UPLOAD_MISMATCH');
   requireOK(await call(page, 'seEditor.open', name), 'PRIVATE_OPEN_FAILED');
-  requireOK(await call(page, 'seEditor.apply'), 'PRIVATE_WRITE_REFUSED');
+  const applied = await call(page, 'seEditor.apply');
+  if (!applied?.ok) {
+    // Never forward page errors, hashes or arbitrary keys from a refused write.
+    report.refusedTabs = TABS.filter(key => Array.isArray(applied?.refusedTabs) && applied.refusedTabs.includes(key));
+    report.tabStates = Object.fromEntries(TABS.map(key => {
+      const rollback = applied?.restored?.[key];
+      if (rollback === 'restored') return [key, 'restored'];
+      if (rollback === 'NOT RESTORED') return [key, 'not restored'];
+      return [key, applied?.tabs?.[key] === 'written' ? 'written' : 'not written'];
+    }));
+    throw new Error('PRIVATE_WRITE_REFUSED');
+  }
   requireOK(await call(page, 'seEditor.done'), 'PRIVATE_DONE_FAILED');
   const tabs = await read();
   const hashes = Object.fromEntries(TABS.map((key) => [key, tabHash(key, tabs[key])]));
   if (TABS.some((key) => hashes[key] !== code.tabs[key].new)) throw new Error('PRIVATE_READBACK_MISMATCH');
   const measured = (await labels(page, [name]))[name].labels;
   if (JSON.stringify(measured.map((entry) => entry.text)) !== JSON.stringify(code.labels)) throw new Error('PRIVATE_FIELDS_MISSING');
-  return {hashes, fieldsChecked: measured.length};
+  Object.assign(report, {hashes, fieldsChecked: measured.length});
+  return name;
+}
+
+// Match the installed script on the canvas, including field substitutions. Never broadcast to other layers.
+async function chat(page, text, existing) {
+  const url = await page.evaluate(async previous => {
+    const urls = () => [...document.querySelectorAll('iframe')].map(el => el.src).filter(src => src.startsWith('blob:'));
+    const before = urls();
+    if (before.length !== previous.length + 1 || previous.some(src => !before.includes(src))) return null;
+    const canvas = await globalThis.seEditor.core.canvasState();
+    if (JSON.stringify(before) !== JSON.stringify(urls()) || canvas.js.NEW !== 1 || canvas.js.UNREADABLE) return null;
+    return before[canvas.each.findIndex(entry => entry.js === 'NEW')];
+  }, existing);
+  if (!url || existing.includes(url)) throw new Error('PRIVATE_CHAT_TARGET_UNCONFIRMED');
+  const {frameTree} = await page.cdp('Page.getFrameTree');
+  const frames = frameTree.childFrames?.filter(child => child.frame.url === url);
+  if (frames?.length !== 1) throw new Error('PRIVATE_CHAT_TARGET_UNCONFIRMED');
+  const {executionContextId} = await page.cdp('Page.createIsolatedWorld', {frameId: frames[0].frame.id});
+  if (!Number.isInteger(executionContextId)) throw new Error('PRIVATE_CHAT_TARGET_UNCONFIRMED');
+  const detail = {listener: 'message', event: {data: {text, nick: 'tester', displayName: 'Tester',
+    userId: '1', msgId: crypto.randomUUID(), tags: {}, badges: [], emotes: []}}};
+  const answer = await page.cdp('Runtime.evaluate', {
+    contextId: executionContextId, returnByValue: true,
+    expression: `location.href === ${JSON.stringify(url)} && document.readyState === "complete" &&
+      window.dispatchEvent(new CustomEvent("onEventReceived", {detail: ${JSON.stringify(detail)}}))`
+  });
+  if (answer.result?.value !== true) throw new Error('PRIVATE_CHAT_FAILED');
+}
+
+async function perform(page, name, step, existing) {
+  await selectLayer(page, name);
+  if (step.type === 'field') {
+    requireOK(await callWith(page, 'seEditor.setField', [step.label, String(step.value), name]), 'PRIVATE_FIELD_REFUSED');
+  } else if (step.type === 'resize') {
+    await geometry(page, step, true, {sizeOnly: true});
+  } else {
+    await chat(page, step.text, existing);
+  }
 }
 
 export async function privateTest(raw, spec, report) {
@@ -151,7 +217,15 @@ export async function privateTest(raw, spec, report) {
   report.layerCount = before.length;
   report.restored = false;
   try {
-    Object.assign(report, await install(page, before, code));
+    const existing = spec.steps.some(step => step.type === 'chat')
+      ? await page.evaluate(() => [...document.querySelectorAll('iframe')].map(frame => frame.src).filter(src => src.startsWith('blob:')))
+      : [];
+    const name = await install(page, before, code, report);
+    report.completedSteps = [];
+    for (const step of spec.steps) {
+      await perform(page, name, step, existing);
+      report.completedSteps.push(step.type);
+    }
     for (const key of spec.events) {
       await exercise(page, key);
       report.emulated.push(key);

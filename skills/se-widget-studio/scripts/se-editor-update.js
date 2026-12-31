@@ -182,7 +182,7 @@
     const found = {};
     for (const tab of TABS) {
       const item = tabButton(box, tab);
-      if (!item) return {ok: false, error: `The code editor has no ${tab} tab.`};
+      if (!item) return {ok: false, refusedTabs: [tab], error: `The code editor has no ${tab} tab.`};
       press(item);
       const models = await waitFor(() => {
         const matching = monaco.editor.getModels().filter((model) => model.getLanguageId() === LANGUAGE[tab]);
@@ -218,7 +218,7 @@
     const {found} = result;
     const unexpected = TABS.filter((tab) => !['OLD', 'NEW'].includes(found[tab].status));
     if (unexpected.length) {
-      return {ok: false, tabs: report(found), error: `Unexpected code in ${unexpected.join(', ')}: nothing was written.`};
+      return {ok: false, refusedTabs: unexpected, tabs: report(found), error: `Unexpected code in ${unexpected.join(', ')}: nothing was written.`};
     }
     const written = [];
     for (const tab of TABS) {
@@ -235,7 +235,7 @@
         restored[entry.tab] = (await tabHash(entry.tab, entry.model.getValue())) === plan().tabs[entry.tab].old ? 'restored' : 'NOT RESTORED';
       }
       const left = Object.keys(restored).filter((name) => restored[name] !== 'restored');
-      return {ok: false, tabs: report(found), restored,
+      return {ok: false, refusedTabs: [tab], tabs: report(found), restored,
         error: `The editor changed the ${tab} code as it was written (${short(after)}): `
           + (left.length ? `the tabs written were put back but ${left.join(', ')}, which holds neither commit's code: click neither Done nor Save.`
             : 'the tabs written were put back.')};

@@ -41,6 +41,55 @@
       "name": "^private test reports",
       "from": "report.restored = true;",
       "to": "report.restored = false;"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test reports only",
+      "from": "applied.refusedTabs.includes(key)",
+      "to": "true"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test reports only",
+      "from": "return [key, 'not restored']",
+      "to": "return [key, 'restored']"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test runs ordered",
+      "from": "await perform(page, name, step, existing);",
+      "to": "if (step.type !== \"field\") await perform(page, name, step, existing);"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test runs ordered",
+      "from": "await geometry(page, step, true, {sizeOnly: true});",
+      "to": "void step;"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test runs ordered",
+      "from": "canvas.js.NEW !== 1",
+      "to": "false"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test runs ordered",
+      "from": "listener: 'message'",
+      "to": "listener: 'tip'"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-private.mjs",
+      "test": "tests/unit/se-editor-private.test.mjs",
+      "name": "^private test runs ordered",
+      "from": "existing.includes(url)",
+      "to": "false"
     }
   ]
 }

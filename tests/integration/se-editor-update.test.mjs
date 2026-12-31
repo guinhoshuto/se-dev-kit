@@ -249,6 +249,18 @@ test("files that are not the plan's new commit are refused, and nothing runs wit
   assert.equal((await session.state()).opens, 0);
 });
 
+test("a missing tab button identifies the refused tab without writing", {timeout: chromeTimeout(60_000)}, async (t) => {
+  const session = await editor(t, [widget("minimal")]);
+  if (!session) return;
+  assert.equal((await upload(session)).ok, true);
+  assert.equal((await session.call("seEditor.open('minimal')")).ok, true);
+  await session.page.evaluate(() => document.querySelector('.md-nav-item[name="css"]').remove());
+  const applied = await session.call("seEditor.apply()");
+  assert.equal(applied.ok, false);
+  assert.deepEqual(applied.refusedTabs, ["css"]);
+  assert.equal((await session.state()).writes, 0);
+});
+
 test("a tab the editor changes as it is written puts every written tab back", {timeout: chromeTimeout(60_000)}, async (t) => {
   const session = await editor(t, [widget("minimal")]);
   if (!session) return;
@@ -257,6 +269,7 @@ test("a tab the editor changes as it is written puts every written tab back", {t
   const result = await session.call("seEditor.run(['minimal'])");
   assert.equal(result.ok, false);
   assert.match(result.widgets[0].error, /^The editor changed the js code as it was written \([0-9a-f]{12}\): the tabs written were put back\. The code editor is still open\.$/);
+  assert.deepEqual(result.widgets[0].refusedTabs, ["js"]);
   assert.deepEqual(result.widgets[0].restored, {js: "restored", css: "restored", html: "restored"});
   const models = await session.page.evaluate(() => Object.fromEntries(monaco.editor.getModels().map((model) => [model.tab, model.getValue()])));
   assert.deepEqual({html: models.html, css: models.css, js: models.js}, {html: OLD.html, css: OLD.css, js: OLD.js});
@@ -424,6 +437,7 @@ for (const [ui, markup] of Object.entries(UIS)) {
     assert.deepEqual(Object.fromEntries(Object.entries(scanned.tabs).map(([tab, value]) => [tab, value.split(" ")[0]])), {html: "OLD", css: "OLD", js: "OTHER", fields: "OLD"});
     const applied = await session.call("seEditor.apply()");
     assert.equal(applied.ok, false);
+    assert.deepEqual(applied.refusedTabs, ["js"]);
     assert.match(applied.error, /^Unexpected code in js: nothing was written\.$/);
     assert.equal((await session.state()).writes, 0);
     assert.equal(await session.page.locator(SHOWN[ui]).count(), 1, "the editor stays open to look at");

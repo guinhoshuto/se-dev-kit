@@ -69,6 +69,41 @@
       "to": "phase(home) !== 'recording'",
       "test": "tests/unit/obs-bench.test.mjs",
       "name": "^OBS fixture"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS 1080p60",
+      "from": "FPSInt=${fps}",
+      "to": "FPSInt=30"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS 1080p60",
+      "from": "url, width, height, fps, fps_custom",
+      "to": "url, width: 640, height, fps, fps_custom"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS 1080p60",
+      "from": "* 100000 /",
+      "to": "* 1000 /"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS 1080p60",
+      "from": "track: 1, ...video, cpuPercent,",
+      "to": "track: 1, ...video,"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/obs-bench.mjs",
+      "test": "tests/unit/obs-bench.test.mjs",
+      "name": "^OBS 1080p60",
+      "from": "n > limit",
+      "to": "false"
     }
   ]
 }
