@@ -202,7 +202,7 @@ Preparation validates every reference against the deployed `sample-media/manifes
 
 ## Deployed version
 
-`GET /api/v1/version` needs no capability and returns `{schemaVersion: 1, version, commit, dirty}`: the `dist/build-info.json` written while this deployment was built (`commit` is the Git SHA Vercel built, and `dirty` is `false` there). It is never cached, answers 503 when the file is missing or malformed, and a deployment that predates it answers 404. `node scripts/verify-hosted.mjs --base-url <origin> --allow-hosted --wait-for <sha>` polls it until a push is live.
+`GET /api/v1/version` needs no capability and returns `{schemaVersion: 1, version, commit, dirty}`: the `dist/build-info.json` written while this deployment was built (`commit` is the Git SHA Vercel built, and `dirty` is `false` there). It is never cached, answers 503 when the file is missing or malformed, and a deployment that predates it answers 404. Local execution adds `workerUserOk`, a boolean reporting whether a fresh Node process with the worker environment could resolve its home directory and OS user within three seconds. `node scripts/verify-hosted.mjs --base-url <origin> --allow-hosted --wait-for <sha>` polls it until a push is live.
 
 ## Active jobs
 

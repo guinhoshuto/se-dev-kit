@@ -1,0 +1,32 @@
+{
+  "mutations": [
+    {
+      "file": "lib/jobs.ts",
+      "from": "['HOME', 'SE_WIDGET_STUDIO_BROWSER'",
+      "to": "['SE_WIDGET_STUDIO_BROWSER'",
+      "test": "tests/web/limits.test.ts",
+      "name": "^the local Studio starts its workers in local execution"
+    },
+    {
+      "file": "app/api/v1/version/route.ts",
+      "from": "!os.homedir() || ",
+      "to": "",
+      "test": "tests/web/version.test.ts",
+      "name": "^the local version probe"
+    },
+    {
+      "file": "app/api/v1/version/route.ts",
+      "from": " || !os.userInfo().username",
+      "to": "",
+      "test": "tests/web/version.test.ts",
+      "name": "^the local version probe"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "    if (!(await studioReady(origin))) fail(notRunning(origin));",
+      "to": "",
+      "test": "tests/web/skill-client-machine.test.ts",
+      "name": "^run refuses a failed worker user lookup"
+    }
+  ]
+}

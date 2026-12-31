@@ -79,20 +79,30 @@ export function connectionError(error) {
   return undefined;
 }
 
+class WorkerUserError extends Error {}
+
 /**
  * Whether a Studio listens at a loopback origin: one request without a capability, which only a refused connection
  * fails. Any answer counts, and so does none within 10 s: a Studio slowed by a busy machine still runs, and the job
  * submission reports what else is wrong.
  */
-export async function studioListens(origin, {timeoutMs = 10_000} = {}) {
+export async function studioListens(origin, {timeoutMs = 10_000, requireWorkerUser = false} = {}) {
   try {
     const response = await fetch(new URL('/api/v1/version', origin), {redirect: 'manual', signal: AbortSignal.timeout(timeoutMs)});
-    await response.body?.cancel().catch(() => {});
+    // Older builds have no worker check. Only an explicit failure blocks a job.
+    if (requireWorkerUser && response.ok) {
+      if ((await response.json())?.workerUserOk === false) {
+        throw new WorkerUserError('The local Studio worker could not resolve the OS user or home directory. Have the session that started the Studio stop it when idle and restart it from the Studio checkout with `npm run serve`.');
+      }
+    } else await response.body?.cancel().catch(() => {});
   } catch (error) {
+    if (error instanceof WorkerUserError) throw error;
     if (refused(error)) return false;
   }
   return true;
 }
+
+const studioReady = origin => studioListens(origin, {requireWorkerUser: true});
 
 export function normalizeOrigin(value) {
   let url;
@@ -618,7 +628,7 @@ export function engineBuilds({engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL} 
  * the check, and so the Studio, is asked only at the turn, which on 2026-11-26 came an hour later (#60). The ticket
  * leaves the queue with the wait.
  */
-export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL, startedAt, waitLimitMs, onReady, check, listens = studioListens} = {}) {
+export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL, startedAt, waitLimitMs, onReady, check, listens = studioReady} = {}) {
   if (!isLoopback(origin)) return;
   const builds = engineBuilds({engineDist, liveSkill});
   let machine;
@@ -634,11 +644,12 @@ export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, li
     if (!(await listens(origin))) throw stopped;
     return verdict();
   };
-  // Only a refused connection counts as a stopped Studio, as in `asked`. A build older than #60 ignores the signal.
+  // A stopped Studio or a failed worker lookup ends the wait, as in `asked`. A build older than #60 ignores the signal.
   const watcher = new AbortController();
   let watching = true; let timer;
   const watch = () => {timer = setTimeout(async () => {
-    const listening = await listens(origin);
+    let listening;
+    try {listening = await listens(origin);} catch (error) {if (watching) watcher.abort(error); return;}
     if (!watching) return;
     if (listening) watch(); else watcher.abort(stopped);
   }, pollMs);};
@@ -683,6 +694,7 @@ async function submitJob(access, body) {
   const deadline = Date.now() + 4 * 60 * 60_000;
   let startedAt;
   while (Date.now() < deadline) {
+    if (!(await studioReady(origin))) fail(notRunning(origin));
     const {running, activeJobs} = await countActiveJobs(origin);
     if (!running) fail(notRunning(origin));
     if (activeJobs > 0) {

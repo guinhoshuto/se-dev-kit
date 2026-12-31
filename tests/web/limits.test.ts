@@ -191,12 +191,14 @@ test('a local Studio job holding the slot waits while the machine check says bus
 });
 
 test('the local Studio starts its workers in local execution, with the slot directory and the machine check it was given', () => {
-  const saved = {RENDER_SLOT_DIR: process.env.RENDER_SLOT_DIR, MACHINE_CHECK: process.env.MACHINE_CHECK};
+  const saved = {HOME: process.env.HOME, RENDER_SLOT_DIR: process.env.RENDER_SLOT_DIR, MACHINE_CHECK: process.env.MACHINE_CHECK};
+  process.env.HOME = '/tmp/home-for-test';
   process.env.RENDER_SLOT_DIR = '/tmp/slot-for-test';
   process.env.MACHINE_CHECK = '/tmp/machine-check-for-test.py';
   try {
     const environment = localWorkerEnvironment();
     assert.equal(environment.STUDIO_EXECUTION, 'local');
+    assert.equal(environment.HOME, '/tmp/home-for-test');
     assert.equal(environment.RENDER_SLOT_DIR, '/tmp/slot-for-test');
     assert.equal(environment.MACHINE_CHECK, '/tmp/machine-check-for-test.py');
   } finally {
