@@ -224,7 +224,7 @@ function discoveredFonts(result: WorkerResult): string[] {
  */
 export function localWorkerEnvironment(queueSince?: string | null): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {PATH: process.env.PATH, TMPDIR: tmpdir(), NODE_ENV: 'production', STUDIO_EXECUTION: 'local'};
-  for (const name of ['SE_WIDGET_STUDIO_BROWSER', 'STUDIO_FFMPEG_PATH', 'STUDIO_FFPROBE_PATH', 'RENDER_SLOT_DIR', 'RENDER_SLOT_HELD', 'MACHINE_CHECK']) if (process.env[name]) environment[name] = process.env[name];
+  for (const name of ['HOME', 'SE_WIDGET_STUDIO_BROWSER', 'STUDIO_FFMPEG_PATH', 'STUDIO_FFPROBE_PATH', 'RENDER_SLOT_DIR', 'RENDER_SLOT_HELD', 'MACHINE_CHECK']) if (process.env[name]) environment[name] = process.env[name];
   // Only the first local pass inherits the client's arrival. Never accept a pid or a slot path.
   const now = Date.now();
   if (queueSince && /^\d{13}$/.test(queueSince) && Number(queueSince) <= now && now - Number(queueSince) <= 4 * 60 * 60_000) {

@@ -388,3 +388,29 @@ test('run rejects an active project before waiting and retries a full Studio wit
   assert.match(posts[0]![1] ?? '', /^\d{13}$/);
   assert.equal(posts[1]![1], posts[0]![1]);
 });
+
+test('run refuses a failed worker user lookup before the capacity or machine queue and explains recovery', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'sws-skill-worker-user-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const check = await fakeMachineCheck(root, 'unused');
+  const requests: string[] = [];
+  const server = createServer((request, response) => {
+    requests.push(`${request.method} ${request.url}`);
+    response.end(JSON.stringify({schemaVersion: 1, workerUserOk: false, activeJobs: 0}));
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => {server.close(); server.closeAllConnections();});
+  const address = server.address(); assert.ok(address && typeof address === 'object');
+  const origin = `http://127.0.0.1:${address.port}`;
+  const access = await accessFile(root, origin);
+  const child = spawn(process.execPath, [script, 'run', '--access', access, '--kind', 'render', '--selection', 'stills', '--output-dir', join(root, 'output')], {
+    env: {...process.env, MACHINE_CHECK: check.script, RENDER_SLOT_DIR: join(root, 'slot')}, timeout: 10_000
+  });
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += String(chunk); });
+  assert.equal(await new Promise(done => child.once('close', done)), 1, stderr);
+  assert.match(stderr, /OS user or home directory.*restart.*npm run serve/);
+  assert.deepEqual(requests, [PROBE]);
+  await assert.rejects(readFile(check.calls), {code: 'ENOENT'});
+  assert.equal(await studioListens(origin), true, 'stop must still see the server');
+});

@@ -1,6 +1,7 @@
 // GET /api/v1/version: the deployed dist/build-info.json, which verify-hosted --wait-for polls.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import childProcess from 'node:child_process';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -14,7 +15,7 @@ test('GET /api/v1/version answers the built dist/build-info.json, uncached and w
   const response = await version();
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(await response.json(), {schemaVersion: 1, version: built.version, commit: built.commit, dirty: built.dirty});
+  assert.deepEqual(await response.json(), {schemaVersion: 1, version: built.version, commit: built.commit, dirty: built.dirty, workerUserOk: true});
 });
 
 test('without dist/build-info.json the version route answers 503 instead of guessing', async t => {
@@ -39,4 +40,32 @@ test('the deployed build is read strictly: a short or missing commit, a non-bool
     await assert.rejects(deployedBuild(file), /build-info\.json has/, JSON.stringify(bad));
   }
   await assert.rejects(deployedBuild(join(folder, 'missing.json')), /ENOENT/);
+});
+
+test('the local version probe reports either failed worker lookup without leaking details and skips hosted execution', async t => {
+  const built = JSON.parse(await readFile('dist/build-info.json', 'utf8'));
+  const expected = {schemaVersion: 1, version: built.version, commit: built.commit, dirty: built.dirty};
+  const saved = process.env.STUDIO_EXECUTION;
+  t.after(() => {if (saved === undefined) delete process.env.STUDIO_EXECUTION; else process.env.STUDIO_EXECUTION = saved;});
+  const {execFile} = childProcess;
+  let lookup = 'homedir';
+  // Fail only in the fresh Node process, even though HOME is set and the server itself is healthy.
+  const probe = t.mock.method(childProcess, 'execFile', (file, args, options, callback) => {
+    const fault = `require('node:os').${lookup} = () => { throw new Error('/private/identity'); };\n`;
+    return execFile(file, ['-e', fault + args[1]], options, callback);
+  });
+  for (lookup of ['homedir', 'userInfo']) {
+    const response = await version();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {...expected, workerUserOk: false}, lookup);
+  }
+  process.env.STUDIO_EXECUTION = 'vercel';
+  assert.deepEqual(await (await version()).json(), expected);
+  assert.equal(probe.mock.callCount(), 2);
+  for (const {arguments: [file, , options]} of probe.mock.calls) {
+    assert.equal(file, process.execPath);
+    assert.equal(options.env.STUDIO_EXECUTION, 'local');
+    assert.equal(options.env.HOME, process.env.HOME);
+    assert.equal(options.timeout, 3000);
+  }
 });
