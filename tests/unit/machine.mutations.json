@@ -2,6 +2,13 @@
   "mutations": [
     {
       "file": "scripts/lib/machine.mjs",
+      "from": "  if (SLOT_RUNNER.test(command)) return false;\n",
+      "to": "",
+      "test": "tests/unit/machine.test.mjs",
+      "name": "^render-slot\\.ts run can wait"
+    },
+    {
+      "file": "scripts/lib/machine.mjs",
       "from": "const isTestWorker = command => executable(command) === 'node' &&",
       "to": "const isTestWorker = command => /\\bnode\\b/.test(command) &&",
       "test": "tests/unit/machine.test.mjs",
