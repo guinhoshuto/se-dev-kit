@@ -1,0 +1,95 @@
+{
+  "mutations": [
+    {
+      "file": "tests/integration/browser-lifecycle.test.mjs",
+      "from": "timedOut ? \"browser close timed out\" : \"browser closed\"",
+      "to": "\"browser closed\"",
+      "test": "tests/integration/browser-lifecycle.test.mjs",
+      "name": "^a render whose Chrome does not close in time"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "    trace(\"manifest written\");\n",
+      "to": "",
+      "test": "tests/integration/browser-lifecycle.test.mjs",
+      "name": "^a render whose Chrome does not close in time"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "step(\"manifest\");",
+      "to": "trace(\"manifest written\");",
+      "test": "tests/integration/browser-lifecycle.test.mjs",
+      "name": "^a render reports each phase in order"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "const closing = await closeStudioBrowser(browser);",
+      "to": "const closing = await closeStudioBrowser(browser, {timeoutMs: 1_000});",
+      "test": "tests/integration/browser-lifecycle.test.mjs",
+      "name": "^a render whose Chrome does not close in time"
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "    await closeStudioBrowser(browser);\n    await server.close();\n  });\n",
+      "to": "    await browser.close();\n    await server.close();\n  });\n",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^the Chrome of openWithReady is closed"
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "readyMs = () => chromeTimeout(SETTLE_DEADLINE_MS)",
+      "to": "readyMs = () => chromeTimeout(10_000)",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^a Google stylesheet whose fetch finished"
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "readyMs = () => chromeTimeout(SETTLE_DEADLINE_MS)",
+      "to": "readyMs = () => chromeTimeout(10_000)",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^a load event while the link has no sheet"
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "stall(chromeTimeout(20_000)); captureFrom = Date.now();",
+      "to": "stall(chromeTimeout(20_000));",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^se-windows pattern"
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "captureMs = Date.now() - captureFrom; stall(chromeTimeout(20_000));",
+      "to": "stall(chromeTimeout(20_000)); captureMs = Date.now() - captureFrom;",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^se-windows pattern"
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "Date.now() - again < chromeTimeout(5_000)",
+      "to": "Date.now() - again < 5_000",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^se-windows pattern"
+    },
+    {
+      "file": "src/runtime/frame.ts",
+      "from": "if (reassigned && sheet && sheetHref(sheet) === href) {",
+      "to": "if (false) {",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^se-windows pattern"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "const closing = browser.close();",
+      "to": "const closing = new Promise<void>(() => undefined);",
+      "test": "tests/integration/browser-lifecycle.test.mjs",
+      "name": "^a render reports each phase in order"
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "--proxy-server=${url} ",
+      "to": "",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^a render served from the package makes zero external attempts"
+    }
+  ]
+}

@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import type {Browser, Frame, Page} from 'playwright-core';
-import {detectBrowser, launchStudioBrowser} from '../../src/capture/browser';
+import {closeStudioBrowser, detectBrowser, launchStudioBrowser} from '../../src/capture/browser';
 import {FontMemory, cssForPreview, fontFileResponse, previewFontAnswer} from '../../lib/fonts';
 import {prepareSnapshot, type PublicLookup, type PublicTransport} from '../../lib/importer';
 import {previewDocument, previewState} from '../../lib/preview';
@@ -265,7 +265,7 @@ test('[browser] the preview broker loads runtime and static Google Fonts through
     assert.ok(csp.some(message => message.includes(css2('Inner Face'))), 'the markup link hit the CSP first, as documented');
     await page.close();
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await studio.close();
   }
 });
@@ -299,7 +299,7 @@ test('[browser] text that arrives after the first load gets its subsets without 
     assert.deepEqual(await probe(frame), {loads: 1, errors: 0}, 'the widget\'s onload ran exactly once');
     await page.close();
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await studio.close();
   }
 });
@@ -319,7 +319,7 @@ test('[browser] an answer that arrives after the preview became ready updates th
     }, undefined, {timeout: 0}), 'the late answer\'s loaded Late Face', 10_000);
     await page.close();
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await studio.close();
   }
 });
@@ -340,7 +340,7 @@ test('[browser] a hosted preview loads the vendored jQuery from the engine path 
     assert.deepEqual(problems, []);
     await page.close();
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await studio.close();
   }
 });

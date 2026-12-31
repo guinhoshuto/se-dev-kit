@@ -7,11 +7,12 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 
-import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
 import {captureHostDispatch, openScene} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const WIDGET_JS = `window.order = [];
 window.updates = [];
@@ -40,10 +41,10 @@ test("onWidgetLoad delivers the fixture's session data over the defaults, and co
   }});
   const viewport = {width: 200, height: 100};
   const scene = {schemaVersion: 1, id: "still", name: "Still", fixture: "night", viewport, output: {...viewport, format: "png"}, background: {id: "dark", color: "#10172b"}};
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   const server = await startStudioServer(project, {port: 0, watch: false});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, scene);
@@ -92,10 +93,10 @@ test("a reload for a field change starts the new frame from the session data so 
   }});
   const viewport = {width: 200, height: 100};
   const scene = {schemaVersion: 1, id: "still", name: "Still", fixture: "night", viewport, output: {...viewport, format: "png"}, background: {id: "dark", color: "#10172b"}};
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   const server = await startStudioServer(project, {port: 0, watch: false});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, scene);

@@ -59,11 +59,32 @@ export async function eventually(check, label, ms, {read = machineLoad} = {}) {
 }
 
 /**
- * The node:test `timeout` of a test that waits for Chrome: `ms` under a load of at least 3 per core, the machine
- * check's limit for starting a suite, so never less than 3x. node:test takes it when the file registers its tests,
- * minutes before a late one runs, and cannot move it; and the load average does not show every stall (on 2026-12-20 a
- * test of 4 s took 151.8 s at load 9.6 on 8 cores, issue #91). It only has to end a test that hangs.
+ * The machine's load, counted as at least 3 per core, the machine check's limit for starting a suite. As the `read` of
+ * `withinLoad` or `eventually` it gives a wait never less than 3x its `ms`: the load average misses many a stall (a wait
+ * of 5 s ran out at load 10 on 8 cores, issue #117).
  */
-export function chromeTimeout(ms, {load = loadavg()[0], cores = availableParallelism()} = {}) {
-  return underLoad(ms, {load: Math.max(load, 3 * cores), cores});
+export function busyLoad({load = loadavg()[0], cores = availableParallelism()} = {}) {
+  return {load: Math.max(load, 3 * cores), cores};
+}
+
+/**
+ * The node:test `timeout` of a test that waits for Chrome: `ms` under `busyLoad`, so never less than 3x. node:test takes
+ * it when the file registers its tests, minutes before a late one runs, and cannot move it; and the load average does
+ * not show every stall (on 2026-12-20 a test of 4 s took 151.8 s at load 9.6 on 8 cores, issue #91). It only has to end
+ * a test that hangs. A limit the product takes as a number, such as a launch's, comes from here too, read as it begins.
+ */
+export function chromeTimeout(ms, at) {
+  return underLoad(ms, busyLoad(at));
+}
+
+/**
+ * Moves this process's clock on when told to, as a stall of the machine does to every deadline read from it: a test
+ * forces a delay past an old limit without waiting for it. `t.after` puts the clock back.
+ */
+export function stallableClock(t) {
+  const now = Date.now;
+  let stalledMs = 0;
+  Date.now = () => now() + stalledMs;
+  t.after(() => { Date.now = now; });
+  return {stall: (ms) => { stalledMs += ms; }};
 }

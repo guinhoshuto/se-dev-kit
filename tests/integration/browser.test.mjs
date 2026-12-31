@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   CLEANUP_TIMEOUT_MS,
   CLOSE_TIMEOUT_MS,
+  closeStudioBrowser,
   LAUNCH_RETRIES,
   LAUNCH_TIMEOUT_MS,
   createIsolatedContext,
@@ -19,6 +20,7 @@ import {SETTLE_DEADLINE_MS, captureHostDispatch, captureHostUpdateFields, frameE
 import {createDefaultScene} from "../../dist/scenarios/state.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {chromeTimeout, withinLoad} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
 
@@ -243,7 +245,7 @@ test("timer-based readiness advances in fixed quanta and unmanaged previews keep
   const project = await loadProject({inputDirectory: root});
   const scene = createDefaultScene(project);
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   try {
     const elapsed = [];
     for (let run = 0; run < 3; run += 1) {
@@ -276,7 +278,7 @@ test("timer-based readiness advances in fixed quanta and unmanaged previews keep
       await context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   }
 });
@@ -342,7 +344,7 @@ test("built-in sample media reach widgets as absolute same-origin URLs in fields
     background: {id: "blueprint", image: "sws-sample:backdrops/blueprint.jpg"}
   };
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   try {
     const opened = await openScene(project, server, browser, scene);
     try {
@@ -378,7 +380,7 @@ test("built-in sample media reach widgets as absolute same-origin URLs in fields
       {code: "EXTERNAL_BACKGROUND_BLOCKED"}
     );
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   }
 });
@@ -412,7 +414,7 @@ test("widget files named by their widget-relative path reach widgets as absolute
     fieldData: {image: "studio/media/a.png", gallery: ["studio/media/b c.png", "/__sws/widget/studio/media/a.png"]}
   };
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   try {
     const assetMap = await (await fetch(`${server.frameOrigin}/__sws/asset-map.json`)).json();
     assert.deepEqual(assetMap, {
@@ -441,7 +443,7 @@ test("widget files named by their widget-relative path reach widgets as absolute
       await opened.context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   }
 });

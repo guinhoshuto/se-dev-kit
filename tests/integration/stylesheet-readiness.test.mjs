@@ -6,8 +6,9 @@ import {createServer} from "node:http";
 import {fileURLToPath} from "node:url";
 import test from "node:test";
 
-import {createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, createIsolatedContext, detectBrowser} from "../../dist/capture/browser.js";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const distRoot = fileURLToPath(new URL("../../dist/", import.meta.url));
 const RUNTIME_FILES = new Set(["/dist/runtime/frame.js", "/dist/runtime/google-fonts-url.js", "/dist/version.js"]);
@@ -83,13 +84,13 @@ async function openPage(browser, fixture, mode) {
 }
 
 for (const mode of ["continue", "fulfill", "plain", "plain-same-origin"]) {
-  test(`asset readiness waits for a stylesheet whose href a widget swaps at runtime (${mode})`, {timeout: chromeTimeout(60_000)}, async (t) => {
+  test(`asset readiness waits for a stylesheet whose href a widget swaps at runtime (${mode})`, {timeout: chromeTimeout(120_000)}, async (t) => {
     if (!(await detectBrowser()).executablePath) {
       t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
       return;
     }
     const fixture = await startFixtureServer();
-    const {browser} = await launchStudioBrowser({});
+    const {browser} = await launchChrome({});
     try {
       const {page, close} = await openPage(browser, fixture, mode);
       try {
@@ -146,7 +147,7 @@ for (const mode of ["continue", "fulfill", "plain", "plain-same-origin"]) {
         await close();
       }
     } finally {
-      await browser.close();
+      await closeStudioBrowser(browser);
       await fixture.close();
     }
   });

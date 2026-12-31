@@ -8,11 +8,12 @@ import {promisify} from "node:util";
 import {setTimeout as sleep} from "node:timers/promises";
 import test from "node:test";
 
-import {BROWSER_MARKER, closeStudioBrowser, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {BROWSER_MARKER, CLOSE_TIMEOUT_MS, closeStudioBrowser, closeTimeoutDetail, detectBrowser} from "../../dist/capture/browser.js";
 import {detectMediaTooling} from "../../dist/capture/media.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {chromeTimeout, eventually} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const execFileAsync = promisify(execFile);
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
@@ -34,16 +35,21 @@ const alive = (pid) => {
   }
 };
 
+/** The PID of this process's Chrome, by its launch marker. */
+async function chromePid() {
+  const marked = (await children()).filter((item) => item.command.includes(`${BROWSER_MARKER}=${process.pid}-`));
+  assert.equal(marked.length, 1, "the launched Chrome, and it alone, carries this process's launch marker");
+  return marked[0].pid;
+}
+
 test("a Chrome frozen at close is killed at the deadline, found by its launch marker", {timeout: chromeTimeout(120_000), skip: process.platform === "win32"}, async (t) => {
   const detection = await detectBrowser();
   if (!detection.executablePath) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
     return;
   }
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
-  const marked = (await children()).filter((item) => item.command.includes(`${BROWSER_MARKER}=${process.pid}-`));
-  assert.equal(marked.length, 1, "the launched Chrome carries this process's launch marker");
-  const pid = marked[0].pid;
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
+  const pid = await chromePid();
   t.after(() => { try { process.kill(-pid, "SIGKILL"); } catch {} });
   // A stopped process never answers Browser.close, like the Chrome that held renders forever.
   process.kill(pid, "SIGSTOP");
@@ -61,7 +67,7 @@ test("a launched Chrome rasters in software and still gives a page WebGL", {time
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
     return;
   }
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(() => closeStudioBrowser(browser));
   const page = await browser.newPage();
   await page.setContent("<p>webgl</p>");
@@ -92,7 +98,7 @@ test("a launched Chrome runs a transition on the main thread: a blocked page dra
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
     return;
   }
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(() => closeStudioBrowser(browser));
   const page = await browser.newPage({viewport: {width: 100, height: 100}});
   await page.setContent(`<!doctype html><style>html, body { margin: 0; background: #000; } #box { width: 100px; height: 100px; background: #fff; transition: opacity 20s linear; }</style><div id="box"></div>`);
@@ -124,12 +130,24 @@ test("a launched Chrome runs a transition on the main thread: a blocked page dra
   await session.send("Page.stopScreencast");
 });
 
-test("a render reports each phase in order, and two renders can share one browser", {timeout: chromeTimeout(120_000)}, async (t) => {
-  const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
-  if (!detection.executablePath || !tooling.ffmpegPath || !tooling.ffprobePath) {
-    t.skip("A local Chromium and FFmpeg are needed for a video render; the Studio never downloads them.");
-    return;
-  }
+/**
+ * Asserts every phase of the trace-own render below, in order. Its close may run out of CLOSE_TIMEOUT_MS on a loaded
+ * machine, and the render then says so, with the time it waited, where it would say that the browser closed (#117).
+ */
+function assertRenderPhases(t, events) {
+  const closed = events.find((event, index) => events[index - 1]?.phase === "browser close");
+  const timedOut = closed?.phase === "browser close timed out";
+  assert.deepEqual(events.map((event) => event.phase), [
+    "browser launch", "browser ready", "input check", "screenshot", "video frames", "video encoding", "frame cleanup",
+    "manifest", "manifest written", "browser close", timedOut ? "browser close timed out" : "browser closed", "server close", "server closed"
+  ]);
+  if (!timedOut) return;
+  t.diagnostic(`browser close timed out: ${closed.detail}`);
+  assert.ok(Number(/^killed PID [^;]* after (\d+) ms;/.exec(closed.detail)?.[1]) >= CLOSE_TIMEOUT_MS, closed.detail);
+}
+
+/** The example project with one small scene, the recipe the trace tests render of it, and their output folder. */
+async function traceProject(t) {
   const outputRoot = await mkdtemp(join(tmpdir(), "sws-trace-integration-"));
   t.after(() => rm(outputRoot, {recursive: true, force: true}));
   const project = await loadProject({inputDirectory: exampleRoot});
@@ -154,19 +172,27 @@ test("a render reports each phase in order, and two renders can share one browse
     outputs: {screenshots: true, video: {enabled: true, durationMs: 1000, fps: 2, format: "mp4", codec: "h264", pixelFormat: "yuv420p", audio: "none"}},
     limit: 1
   });
+  return {project, recipe, outputRoot};
+}
+
+test("a render reports each phase in order, and two renders can share one browser", {timeout: chromeTimeout(120_000)}, async (t) => {
+  const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
+  if (!detection.executablePath || !tooling.ffmpegPath || !tooling.ffprobePath) {
+    t.skip("A local Chromium and FFmpeg are needed for a video render; the Studio never downloads them.");
+    return;
+  }
+  const {project, recipe, outputRoot} = await traceProject(t);
   const media = {browserPath: detection.executablePath, ffmpegPath: tooling.ffmpegPath, ffprobePath: tooling.ffprobePath};
 
   const events = [];
   await renderRecipe(project, recipe("trace-own"), {outputRoot, ...media, trace: (event) => events.push(event)});
-  assert.deepEqual(events.map((event) => event.phase), [
-    "browser launch", "browser ready", "input check", "screenshot", "video frames", "video encoding", "frame cleanup",
-    "manifest", "manifest written", "browser close", "browser closed", "server close", "server closed"
-  ]);
+  assertRenderPhases(t, events);
   assert.ok(events.every((event, index) => index === 0 || event.elapsedMs >= events[index - 1].elapsedMs), "elapsed time never goes back");
   assert.ok(events.every((event) => !Number.isNaN(Date.parse(event.at))));
   assert.match(events.find((event) => event.phase === "video encoding").variant, /^trace-smoke-/);
 
-  const shared = await launchStudioBrowser({browserPath: detection.executablePath});
+  const shared = await launchChrome({browserPath: detection.executablePath});
+  let closing;
   try {
     for (const id of ["trace-shared-a", "trace-shared-b"]) {
       const phases = [];
@@ -176,6 +202,29 @@ test("a render reports each phase in order, and two renders can share one browse
       assert.equal(shared.browser.isConnected(), true, `${id} left the shared browser open`);
     }
   } finally {
-    await closeStudioBrowser(shared.browser);
+    closing = await closeStudioBrowser(shared.browser, {timeoutMs: chromeTimeout(CLOSE_TIMEOUT_MS)});
   }
+  // The render above may miss its fixed limit; under one that follows the load, a Chrome that rendered does close.
+  assert.equal(closing.closed, true, closeTimeoutDetail(closing));
+});
+
+test("a render whose Chrome does not close in time still reports each phase in order, the late close in its place", {timeout: chromeTimeout(120_000), skip: process.platform === "win32"}, async (t) => {
+  const [detection, tooling] = await Promise.all([detectBrowser(), detectMediaTooling()]);
+  if (!detection.executablePath || !tooling.ffmpegPath || !tooling.ffprobePath) {
+    t.skip("A local Chromium and FFmpeg are needed for a video render; the Studio never downloads them.");
+    return;
+  }
+  const {project, recipe, outputRoot} = await traceProject(t);
+  const media = {browserPath: detection.executablePath, ffmpegPath: tooling.ffmpegPath, ffprobePath: tooling.ffprobePath};
+  const events = [];
+  let pid;
+  await renderRecipe(project, recipe("trace-own"), {outputRoot, ...media, trace: (event) => {
+    events.push(event);
+    if (event.phase === "browser ready") void chromePid().then((found) => { pid = found; });
+    // Stopped, it answers nothing more, like a Chrome whose machine has no time for it.
+    if (event.phase === "browser close") process.kill(pid, "SIGSTOP");
+  }});
+  assertRenderPhases(t, events);
+  assert.ok(events.some((event) => event.phase === "browser close timed out"), "the close ran out of time");
+  await eventually(() => assert.equal(alive(pid), false), "the stopped Chrome's end", 5_000);
 });

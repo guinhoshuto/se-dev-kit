@@ -3,21 +3,21 @@
 // The package is built here from the OFL fixture font (tests/fixtures/fonts/OFL.txt).
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {mkdir, mkdtemp, readFile, readdir, rm, writeFile} from "node:fs/promises";
+import {lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import test from "node:test";
-import {chromium} from "playwright-core";
 
-import {detectBrowser} from "../../dist/capture/browser.js";
+import {CLEANUP_TIMEOUT_MS, CLOSE_TIMEOUT_MS, closeStudioBrowser, detectBrowser, launchFolders} from "../../dist/capture/browser.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {FontResolver} from "../../dist/fonts/resolver.js";
-import {captureHostSettle, captureHostUpdateFields, openScene, runBrowserSmoke} from "../../dist/scenarios/runner.js";
+import {SETTLE_DEADLINE_MS, captureHostSettle, captureHostUpdateFields, openScene, runBrowserSmoke} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {startSink} from "./sink-proxy.mjs";
-import {chromeTimeout} from "../unit/load.mjs";
+import {busyLoad, chromeTimeout, stallableClock, withinLoad} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const fixtures = fileURLToPath(new URL("../fixtures/fonts/", import.meta.url));
 const FONT_400 = await readFile(join(fixtures, "Unbounded-400.woff2"));
@@ -80,13 +80,14 @@ async function fontWidget(t, {html, css = "", js = "", fields = {}, scenes = [{}
 const recipe = (scenes, outputs = {screenshots: true}) => ({schemaVersion: 1, id: "fonts", name: "Fonts", scenes, outputs});
 const VIDEO = {screenshots: false, video: {enabled: true, durationMs: 200, fps: 10, format: "mp4", codec: "h264", pixelFormat: "yuv420p", audio: "none"}};
 
-async function render(context, widget, fonts, recipeValue = recipe(["still"])) {
+async function render(context, widget, fonts, recipeValue = recipe(["still"]), trace) {
   const result = await renderRecipe(widget.project, recipeValue, {
     outputRoot: widget.outputRoot,
     browserPath: context.browserPath,
     ffmpegPath: join(widget.outputRoot, "missing-ffmpeg"),
     allowIntermediate: true,
-    ...(fonts ? {fonts} : {})
+    ...(fonts ? {fonts} : {}),
+    ...(trace ? {trace} : {})
   });
   return JSON.parse(await readFile(result.manifestPath, "utf8"));
 }
@@ -124,9 +125,16 @@ test("se-windows pattern: static link plus setFont() re-assigning the same href 
   const fallback = await fontWidget(t, {html: "<h1>Studio</h1>", css: TITLE_CSS});
   const pkg = await fontPackage(t);
   const fonts = await pkg.load();
-  const started = Date.now();
-  const served = await render(context, google, fonts);
-  assert.ok(Date.now() - started < 30_000, "the same-href re-assignment does not wait for a load that never fires");
+  // Only the capture is timed. Chrome's start and close wait for the machine, up to 35 s and 15 s, and took this render past
+  // its 30 s four times from 2026-12-28 to 12-30 (#117): here each of them takes twice the limit on the test's clock.
+  const {stall} = stallableClock(t);
+  let captureFrom = Date.now();
+  let captureMs;
+  const served = await render(context, google, fonts, recipe(["still"]), ({phase}) => {
+    if (phase === "browser ready") { stall(chromeTimeout(20_000)); captureFrom = Date.now(); }
+    if (phase === "browser close") { captureMs = Date.now() - captureFrom; stall(chromeTimeout(20_000)); }
+  });
+  assert.ok(captureMs < chromeTimeout(10_000), `the same-href re-assignment does not wait for a load that never fires (${captureMs} ms)`);
   const expected = await render(context, reference);
   const withoutFont = await render(context, fallback);
   assert.notEqual(withoutFont.artifacts[0].hashes.screenshot, expected.artifacts[0].hashes.screenshot);
@@ -137,7 +145,7 @@ test("se-windows pattern: static link plus setFont() re-assigning the same href 
   assert.deepEqual(served.fonts.issues, []);
 
   // A family change through updateFields, then re-applying it, through the package: one load each time.
-  const {browser} = await (await import("../../dist/capture/browser.js")).launchStudioBrowser({browserPath: context.browserPath});
+  const {browser} = await launchChrome({browserPath: context.browserPath});
   const server = await startStudioServer(google.project, {port: 0, watch: false});
   try {
     const opened = await openScene(google.project, server, browser, google.project.scenes[0].value, {fonts});
@@ -147,15 +155,16 @@ test("se-windows pattern: static link plus setFont() re-assigning the same href 
       const frame = opened.frame();
       const before = await frame.evaluate(() => window.loads);
       const again = Date.now();
+      stall(6_000);
       await captureHostUpdateFields(opened.page, {font: "Studio Display"});
       await captureHostSettle(opened.page);
-      assert.ok(Date.now() - again < 5_000);
+      assert.ok(Date.now() - again < chromeTimeout(5_000));
       assert.equal((await frame.evaluate(() => window.loads)) - before, 1, "exactly one load for the re-assigned href");
     } finally {
       await opened.context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   }
 });
@@ -332,7 +341,19 @@ test("canvas text drawn once in the next frame shows the Google font through the
   assert.equal(served.artifacts[0].hashes.screenshot, expected.artifacts[0].hashes.screenshot);
 });
 
-test("a render served from the package makes zero external attempts, preconnect and misses included", {timeout: chromeTimeout(180_000)}, async (t) => {
+/**
+ * `browserPath` behind the proxy at `url`, except for 127.0.0.1. A script passes the switches, so that the launcher starts
+ * this Chrome like any other and closeStudioBrowser finds it when its close never answers.
+ */
+async function proxiedChrome(t, browserPath, url) {
+  const directory = await mkdtemp(join(tmpdir(), "sws-proxied-chrome-"));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const script = join(directory, "chrome");
+  await writeFile(script, `#!/bin/sh\nexec '${browserPath}' --proxy-server=${url} '--proxy-bypass-list=<-loopback>;127.0.0.1' --disable-background-networking --disable-component-update "$@"\n`, {mode: 0o755});
+  return script;
+}
+
+test("a render served from the package makes zero external attempts, preconnect and misses included", {timeout: chromeTimeout(180_000), skip: process.platform === "win32"}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const widget = await fontWidget(t, {
@@ -347,7 +368,7 @@ test("a render served from the package makes zero external attempts, preconnect 
     fields: FONT_FIELD
   });
   const sink = await startSink();
-  const browser = await chromium.launch({executablePath: context.browserPath, headless: true, proxy: {server: sink.url, bypass: "<-loopback>,127.0.0.1"}, args: ["--disable-background-networking", "--disable-component-update"]});
+  const {browser} = await launchChrome({browserPath: await proxiedChrome(t, context.browserPath, sink.url)});
   const server = await startStudioServer(widget.project, {port: 0, watch: false});
   const fonts = await (await fontPackage(t)).load();
   try {
@@ -367,8 +388,11 @@ test("a render served from the package makes zero external attempts, preconnect 
     const fromPage = sink.seen.filter((line) => /fonts\.googleapis\.com|fonts\.gstatic\.com|static-cdn\.jtvnw\.net/.test(line));
     assert.deepEqual(fromPage, [], "no request or connection for the widget left the browser");
     assert.ok(sink.seen.every((line) => !line.includes("127.0.0.1")), "the Studio servers are reached directly");
+    const page = await browser.newPage();
+    await page.goto("http://outside.invalid/").catch(() => undefined);
+    assert.ok(sink.seen.some((line) => line.includes("outside.invalid")), "the sink does see what a page asks of the network");
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
     await sink.close();
   }
@@ -405,23 +429,53 @@ test("the verify-hosted --fonts shape: static link, setFont() at load, and a JS 
 
 /**
  * Opens the widget's scene. A stylesheet wait that never ends rejects with FONT_SETTLE_TIMEOUT 5 s after `readyMs`, so
- * a test that expects the wait to end needs no limit of its own on the opening (#109): on a loaded machine the
- * opening alone took 18 s. It passes a `readyMs` that covers a slow opening, and one that expects the timeout, a short one.
+ * a test that expects the wait to end needs no limit of its own on the opening (#109). By default it covers a slow
+ * opening, under the load read once Chrome has started; a test that expects the timeout passes a short one.
  */
-async function openWithReady(t, context, readyMs, widgetOptions, openOptions) {
+async function openWithReady(t, context, widgetOptions, openOptions, readyMs = () => chromeTimeout(SETTLE_DEADLINE_MS)) {
   const widget = await fontWidget(t, widgetOptions);
-  widget.project.config.widget.ready = {timeoutMs: readyMs};
-  const {launchStudioBrowser} = await import("../../dist/capture/browser.js");
-  const {browser} = await launchStudioBrowser({browserPath: context.browserPath});
+  const {browser} = await launchChrome({browserPath: context.browserPath});
+  widget.project.config.widget.ready = {timeoutMs: readyMs()};
   const server = await startStudioServer(widget.project, {port: 0, watch: false});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(widget.project, server, browser, widget.project.scenes[0].value, openOptions);
   t.after(() => opened.context.close());
   return opened;
 }
+
+/** `route`, whose first answer finds the machine stalled for longer than these pages had until #117: 5 s over `chromeTimeout(10_000)`. */
+function stalledRoute(t, route) {
+  const {stall} = stallableClock(t);
+  let asked = false;
+  return (url) => {
+    if (!asked) stall(chromeTimeout(13_000));
+    asked = true;
+    return route(url);
+  };
+}
+
+// The runner gives a hook 120 s. On 2026-12-28 a close with no limit used them up in one, and the suite failed for the two
+// folders of a Chrome still running (#117).
+test("the Chrome of openWithReady is closed within a limit when its close never answers, and leaves no folder", {timeout: chromeTimeout(120_000)}, async (t) => {
+  const context = await browserContext(t);
+  if (!context) return;
+  const hooks = [];
+  const close = async () => { for (const hook of hooks.splice(0)) await hook(); };
+  t.after(close);
+  const opened = await openWithReady({after: (hook) => hooks.push(hook)}, context, {html: "<h1>Studio</h1>"}, {});
+  const browser = opened.context.browser();
+  t.after(() => browser.isConnected() && closeStudioBrowser(browser));
+  const {folders} = launchFolders(browser);
+  assert.equal(folders.length, 2, folders.join(", "));
+  for (const folder of folders) assert.equal((await lstat(folder)).isDirectory(), true);
+  browser.close = () => new Promise(() => {});
+  await withinLoad(close(), "closing what the test opened", CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS, {read: busyLoad});
+  assert.equal(browser.isConnected(), false, "Chrome was killed");
+  for (const folder of folders) await assert.rejects(lstat(folder), {code: "ENOENT"});
+});
 
 test("a Google stylesheet whose fetch finished but whose element fires neither load nor error does not hold settle", {timeout: chromeTimeout(120_000)}, async (t) => {
   const context = await browserContext(t);
@@ -430,12 +484,13 @@ test("a Google stylesheet whose fetch finished but whose element fires neither l
   const pkg = await fontPackage(t, {refused: [missing]});
   // Stands in for an engine that fires no event for this answer: the widget's own capture
   // listener on window swallows both, before the runtime's listeners see them.
-  const opened = await openWithReady(t, context, chromeTimeout(10_000), {
+  const fonts = await pkg.load();
+  const opened = await openWithReady(t, context, {
     html: '<h1 style="font-family:\'Missing Family\'">Studio</h1>',
     css: TITLE_CSS,
     js: `for (const type of ["load", "error"]) window.addEventListener(type, (event) => { if (event.target?.id === "silent") event.stopImmediatePropagation(); }, true);
 window.addEventListener("onWidgetLoad", () => { const link = document.createElement("link"); link.id = "silent"; link.rel = "stylesheet"; link.href = ${JSON.stringify(missing)}; document.head.append(link); });`
-  }, {fonts: await pkg.load()});
+  }, {fontRoute: stalledRoute(t, fonts.route)});
   const report = await captureHostSettle(opened.page);
   assert.equal(report.families.find((entry) => entry.family === "Missing Family")?.status, "fallback");
   // Ended as `settled`, never as failed: the frame cannot know the outcome, so it does not claim one.
@@ -447,13 +502,13 @@ test("a load event while the link has no sheet ends its wait", {timeout: chromeT
   const context = await browserContext(t);
   if (!context) return;
   const fonts = await (await fontPackage(t)).load();
-  const opened = await openWithReady(t, context, chromeTimeout(10_000), {
+  const opened = await openWithReady(t, context, {
     html: "<h1>Studio</h1>",
     css: TITLE_CSS,
     // The request never gets an answer, so only the load event can end the wait; the sheet is still
     // null. It is dispatched after the runtime's MutationObserver has started tracking the link.
     js: `window.addEventListener("onWidgetLoad", () => { const link = document.createElement("link"); link.rel = "stylesheet"; link.href = ${JSON.stringify(css2("Hanging"))}; document.head.append(link); queueMicrotask(() => link.dispatchEvent(new Event("load"))); });`
-  }, {fontRoute: hangingRoute(fonts, "Hanging")});
+  }, {fontRoute: stalledRoute(t, hangingRoute(fonts, "Hanging"))});
   assert.deepEqual([...opened.issues.pendingFonts], [css2("Hanging")], "the request still has no answer, so the load event ended the wait");
 });
 
@@ -461,11 +516,11 @@ test("FONT_SETTLE_TIMEOUT names the settle phase, the stylesheet it waited for, 
   const context = await browserContext(t);
   if (!context) return;
   const fonts = await (await fontPackage(t)).load();
-  await assert.rejects(openWithReady(t, context, 2_000, {
+  await assert.rejects(openWithReady(t, context, {
     html: "<h1>Studio</h1>",
     css: TITLE_CSS,
     js: `window.addEventListener("onWidgetLoad", () => { const link = document.createElement("link"); link.rel = "stylesheet"; link.href = ${JSON.stringify(css2("Hanging"))}; document.head.append(link); });`
-  }, {fontRoute: hangingRoute(fonts, "Hanging")}), (error) => {
+  }, {fontRoute: hangingRoute(fonts, "Hanging")}, () => 2_000), (error) => {
     assert.equal(error.code, "FONT_SETTLE_TIMEOUT");
     assert.match(error.message, /within 7000ms of real time\. Settle phase: round 1: stylesheets\./);
     assert.match(error.message, /Stylesheets without load or error: https:\/\/fonts\.googleapis\.com\/css2\?family=Hanging\./);
@@ -485,8 +540,7 @@ test("switching back to a family fetched earlier shows it again at once (the fet
   };
   const google = await fontWidget(t, {html: `<link id="gf" rel="stylesheet" href="${css2("Unbounded")}"><h1 id="t">Studio</h1>`, css: TITLE_CSS, js: SET_FONT_JS, fields: FONT_FIELD});
   const reference = await fontWidget(t, {html: "<h1 id=\"t\" style=\"font-family:'Unbounded'\">Studio</h1>", css: `${LOCAL_FACES_CSS}${TITLE_CSS}`});
-  const {launchStudioBrowser} = await import("../../dist/capture/browser.js");
-  const {browser} = await launchStudioBrowser({browserPath: context.browserPath});
+  const {browser} = await launchChrome({browserPath: context.browserPath});
   const googleServer = await startStudioServer(google.project, {port: 0, watch: false});
   const referenceServer = await startStudioServer(reference.project, {port: 0, watch: false});
   const stage = async (opened) => sha256(await opened.page.locator("#capture-stage").screenshot());
@@ -503,7 +557,7 @@ test("switching back to a family fetched earlier shows it again at once (the fet
       await opened.context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await googleServer.close();
     await referenceServer.close();
   }

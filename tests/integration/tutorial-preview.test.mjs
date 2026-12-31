@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import {fileURLToPath} from "node:url";
 import test from "node:test";
 
-import {closeStudioBrowser, createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, createIsolatedContext, detectBrowser} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {chromeTimeout, eventually, underLoad} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
 
@@ -66,7 +67,7 @@ test("the tutorial preview draws the host at the scrubbed time and replays the w
   }
   const project = await loadProject({inputDirectory: exampleRoot});
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   try {
     const context = await createIsolatedContext({browser, allowedOrigins: [server.origin, server.frameOrigin], viewport: {width: 1280, height: 800}});
     const page = await context.newPage();

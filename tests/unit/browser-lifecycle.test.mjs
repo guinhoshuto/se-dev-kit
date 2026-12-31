@@ -8,7 +8,8 @@ import test from "node:test";
 import {chromium} from "playwright-core";
 
 import {CLEANUP_TIMEOUT_MS, closeStudioBrowser, closeTimeoutDetail, launchFolders, LAUNCH_TIMEOUT_MS, launchStudioBrowser, removeLaunchFolders, REPRODUCIBLE_RASTER_ARGS} from "../../dist/capture/browser.js";
-import {underLoad} from "./load.mjs";
+import {launchChrome} from "../integration/launch-chrome.mjs";
+import {chromeTimeout, eventually, underLoad} from "./load.mjs";
 
 const alive = (pid) => {
   try {
@@ -65,15 +66,53 @@ createReadStream(null, {fd: 3}).on("data", (chunk) => {
 });
 `;
 
-/** A browser that hangs on its first `hung` starts and then works, and the file where each start writes its PID. */
-async function flakyBrowser(t, hung) {
+/** A browser that hangs on its first `hung` starts and then works, `startsAfterMs` late, and the file where each start writes its PID. */
+async function flakyBrowser(t, hung, {startsAfterMs = 0} = {}) {
   const directory = await mkdtemp(join(tmpdir(), "sws-launch-retry-"));
   t.after(() => rm(directory, {recursive: true, force: true}));
   const starts = join(directory, "starts");
   await writeFile(join(directory, "pipe-chrome.mjs"), PIPE_CHROME);
   const fake = join(directory, "fake-chrome");
-  await writeFile(fake, `#!/bin/sh\necho $$ >> '${starts}'\nif [ "$(wc -l < '${starts}')" -le ${hung} ]; then\n  while :; do sleep 1; done\nfi\nexec '${process.execPath}' '${join(directory, "pipe-chrome.mjs")}'\n`, {mode: 0o755});
-  return {fake, startedPids: async () => (await readFile(starts, "utf8")).trim().split("\n").map(Number)};
+  await writeFile(fake, `#!/bin/sh\necho $$ >> '${starts}'\nif [ "$(wc -l < '${starts}')" -le ${hung} ]; then\n  while :; do sleep 1; done\nfi\nsleep ${startsAfterMs / 1_000}\nexec '${process.execPath}' '${join(directory, "pipe-chrome.mjs")}'\n`, {mode: 0o755});
+  return {fake, startedPids: async () => (await readFile(starts, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number)};
+}
+
+/** Makes Playwright wait `ms` before it makes the first `times` folders whose name holds `which`. `made` counts the ones it made. */
+function slowFolders(t, which, ms, times = Infinity) {
+  const original = fs.promises.mkdtemp;
+  const slow = {made: 0};
+  let asked = 0;
+  fs.promises.mkdtemp = async (prefix, ...rest) => {
+    if (!basename(prefix).includes(which) || (asked += 1) > times) return original(prefix, ...rest);
+    await sleep(ms);
+    const folder = await original(prefix, ...rest);
+    slow.made += 1;
+    return folder;
+  };
+  t.after(() => { fs.promises.mkdtemp = original; });
+  return slow;
+}
+
+/** Makes Playwright wait `ms` before each removal of a launch's folder. */
+function slowRemoval(t, ms) {
+  const original = fs.promises.rm;
+  fs.promises.rm = async (...args) => {
+    await sleep(ms);
+    return original(...args);
+  };
+  t.after(() => { fs.promises.rm = original; });
+}
+
+/** Counts the launches Playwright is asked for. */
+function countLaunches(t) {
+  const launch = chromium.launch;
+  const asked = {launches: 0};
+  chromium.launch = (options) => {
+    asked.launches += 1;
+    return launch.call(chromium, options);
+  };
+  t.after(() => { chromium.launch = launch; });
+  return asked;
 }
 
 test("a launch that runs out of time starts Chrome once more, says why, and that browser works", {timeout: 60_000, skip: process.platform === "win32"}, async (t) => {
@@ -90,21 +129,42 @@ test("a launch that runs out of time starts Chrome once more, says why, and that
   assert.equal(alive(pids[0]), false, "the start that hung was killed");
 });
 
-test("a launch fails with BROWSER_LAUNCH_TIMEOUT only when the second start runs out of time too, and no third one comes", {timeout: 60_000, skip: process.platform === "win32"}, async (t) => {
+/**
+ * For a test that wants to see Playwright's cleanup finish: far above what it needs, since the wait ends as soon as the
+ * cleanup does. The default, CLEANUP_TIMEOUT_MS, ran out at load 12 with both folders already gone (#117).
+ */
+const PATIENT_CLEANUP_MS = 60_000;
+
+// Two loads in one test. The first start's folders come after its limit, so Playwright never runs that browser: at load 121
+// only one of the two wrote its PID (#117), and the launches are counted where they are asked for. The second start's
+// folders take Playwright longer to remove than CLEANUP_TIMEOUT_MS.
+test("a launch fails with BROWSER_LAUNCH_TIMEOUT only when the second start runs out of time too, and no third one comes", {timeout: chromeTimeout(60_000), skip: process.platform === "win32"}, async (t) => {
   const {fake, startedPids} = await flakyBrowser(t, 99);
+  const asked = countLaunches(t);
+  slowFolders(t, "playwright-artifacts-", 1_500, 1);
+  slowRemoval(t, CLEANUP_TIMEOUT_MS + 500);
   const said = [];
-  await assert.rejects(launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, onLaunchRetry: (line) => said.push(line)}), (error) => {
+  await assert.rejects(launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, cleanupTimeoutMs: PATIENT_CLEANUP_MS, onLaunchRetry: (line) => said.push(line)}), (error) => {
     assert.equal(error.code, "BROWSER_LAUNCH_TIMEOUT");
     assertNamesBothFolders(error.hint, "finished");
     return true;
   });
-  const pids = await startedPids();
-  assert.equal(pids.length, 2);
+  assert.equal(asked.launches, 2);
   assert.equal(said.length, 1);
-  for (const pid of pids) {
+  for (const pid of await startedPids()) {
     for (let attempt = 0; attempt < 50 && alive(pid); attempt += 1) await sleep(100);
     assert.equal(alive(pid), false, `start ${pid} was killed`);
   }
+});
+
+test("launchChrome gives a start at least three times the limit it stands in for, so a slow one needs no second", {timeout: chromeTimeout(60_000), skip: process.platform === "win32"}, async (t) => {
+  const {fake, startedPids} = await flakyBrowser(t, 0, {startsAfterMs: 2_500});
+  const said = [];
+  const {browser} = await launchChrome({browserPath: fake, limitMs: 2_000, onLaunchRetry: (line) => said.push(line)});
+  t.after(() => closeStudioBrowser(browser));
+  assert.equal(browser.isConnected(), true);
+  assert.deepEqual(said, [], "no start ran out of time");
+  assert.equal((await startedPids()).length, 1);
 });
 
 test("a launch that fails for any other reason is not started again", {timeout: 30_000, skip: process.platform === "win32"}, async (t) => {
@@ -131,7 +191,7 @@ test("a test that starts Chrome in its body leaves room for a retried launch", a
     const directory = new URL(folder, import.meta.url);
     for (const file of (await readdir(directory)).filter((name) => /\.test\.(mjs|ts)$/.test(name))) {
       for (const block of (await readFile(new URL(file, directory), "utf8")).split(/^(?=test\()/m).slice(1)) {
-        if (!/launchStudioBrowser\(|renderRecipe\(/.test(block)) continue;
+        if (!/launch(?:StudioBrowser|Chrome)\(|renderRecipe\(/.test(block)) continue;
         const own = /\{[^{}]*\btimeout: ([\d_]+)/.exec(block.split("\n")[0]);
         checked.push(file);
         if (own) assert.ok(Number(own[1].replaceAll("_", "")) >= room, `${file}: ${block.split("\n")[0].slice(0, 120)} has less than ${room} ms`);
@@ -375,7 +435,7 @@ test("a launch that settles only after the deadline names its folders", {timeout
   // wait ends as soon as it does, so its limit is far above what is needed.
   const fake = join(directory, "fake-chrome");
   await writeFile(fake, "#!/bin/sh\nsleep 8 &\nexec sleep 2\n", {mode: 0o755});
-  await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: 60_000})), (error) => {
+  await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: PATIENT_CLEANUP_MS})), (error) => {
     assert.equal(error.code, "BROWSER_LAUNCH_TIMEOUT");
     assertNamesBothFolders(error.hint, "finished");
     return true;
@@ -384,40 +444,57 @@ test("a launch that settles only after the deadline names its folders", {timeout
   assert.deepEqual((await readdir(temporary.directory)).sort(), [...temporary.foreign].sort(), "another browser's folders survive");
 });
 
+/**
+ * Writes a launch's profile again right after Playwright removed it, as a helper of its browser may, until `stop` is set.
+ * It runs in this process: the helper that did it here was a shell loop, which a loaded machine left still writing once
+ * the test had removed its folder, and the folder came back (#117).
+ */
+function profileWrittenAgain(t) {
+  const original = fs.promises.rm;
+  const writer = {removals: 0, writes: 0, stop: false};
+  fs.promises.rm = async (path, ...rest) => {
+    await original(path, ...rest);
+    if (!basename(path).startsWith("playwright_chromiumdev_profile-")) return;
+    writer.removals += 1;
+    if (writer.stop) return;
+    fs.mkdirSync(path, {recursive: true});
+    fs.writeFileSync(join(path, "Local State"), "x");
+    writer.writes += 1;
+  };
+  t.after(() => { fs.promises.rm = original; });
+  return writer;
+}
+
 test("a launch still pending as the wait ends, with no process of it left, removes the profile that a helper wrote again", {timeout: underLoad(60_000), skip: process.platform === "win32"}, async (t) => {
   const temporary = await playwrightTemporary(t, "launch-orphan-helper");
   const directory = await mkdtemp(join(tmpdir(), "sws-launch-orphan-"));
   t.after(() => rm(directory, {recursive: true, force: true}));
-  // The main process exits at 2 s. A helper writes the profile again after Playwright's removal, at 1 s, until about
-  // 4 s, and holds the stderr past this module's deadline (6 s) and wait: ps finds no child, and no error comes.
+  // Playwright times out at `launchTimeoutMs`, once it has made the folders, here later than the 1 s this launch had, and
+  // removes them. The main process exits 1 s
+  // later, and a helper holds the stderr past this module's deadline, 5 s after that timeout, and its wait: ps finds no
+  // child, and no error comes.
+  const launchTimeoutMs = chromeTimeout(1_000);
+  slowFolders(t, "playwright-artifacts-", 1_200, 1);
   const fake = join(directory, "fake-chrome");
-  await writeFile(fake, `#!/bin/sh\nfor a in "$@"; do case "$a" in --user-data-dir=*) profile="\${a#--user-data-dir=}";; esac; done\n(for i in 1 2 3 4 5 6 7 8; do sleep 0.5; mkdir -p "$profile"; printf x > "$profile/Local State"; done; exec sleep 8) &\nexec sleep 2\n`, {mode: 0o755});
-  await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: 500})), (error) => {
+  await writeFile(fake, `#!/bin/sh\necho $$ > '${join(directory, "pid")}'\nsleep 90 &\nexec sleep ${launchTimeoutMs / 1_000 + 1}\n`, {mode: 0o755});
+  const writer = profileWrittenAgain(t);
+  await assert.rejects(temporary.within(() => launchStudioBrowser({browserPath: fake, launchTimeoutMs, launchRetries: 0, cleanupTimeoutMs: underLoad(500)})), (error) => {
     assert.equal(error.code, "BROWSER_LAUNCH_TIMEOUT");
     assertNamesBothFolders(error.hint, "still pending");
+    assert.match(error.hint, /; removed (?:playwright-artifacts-\S+, )?playwright_chromiumdev_profile-/);
     return true;
   });
+  writer.stop = true;
+  assert.equal(writer.writes, 1, "the profile was there again after Playwright's own removal");
   assert.deepEqual(await temporary.own(), [], "no folder of this launch is left");
+  // The helper's end lets Playwright's close finish, with one more removal: nothing may write after it.
+  process.kill(-Number(await readFile(join(directory, "pid"), "utf8")), "SIGKILL");
+  await eventually(() => assert.equal(writer.removals, 2), "Playwright's removal after the helper's end", 5_000);
   assert.deepEqual((await readdir(temporary.directory)).sort(), [...temporary.foreign].sort(), "another browser's folders survive");
 });
 
 // #108: at load 19.6 a launch's 0.5 s ran out while Playwright was still making its folders. The launch failed at once,
 // and both folders appeared afterwards, named by no process and no error.
-
-/** Makes Playwright wait `ms` before it makes each folder whose name holds `which`. `made` counts the ones it made. */
-function slowFolders(t, which, ms) {
-  const original = fs.promises.mkdtemp;
-  const slow = {made: 0};
-  fs.promises.mkdtemp = async (prefix, ...rest) => {
-    if (!basename(prefix).includes(which)) return original(prefix, ...rest);
-    await sleep(ms);
-    const folder = await original(prefix, ...rest);
-    slow.made += 1;
-    return folder;
-  };
-  t.after(() => { fs.promises.mkdtemp = original; });
-  return slow;
-}
 
 /** Holds Playwright's launch until `count` launches have asked for one, so that all of them await their folders at once. */
 function launchTogether(t, count) {
