@@ -440,6 +440,12 @@
       });
       return input;
     };
+    if (field.type === 'button') {
+      const button = tag('button', {type: 'button', 'data-slot': 'button'}, label);
+      button.addEventListener('click', () => { state.fieldClicks = (state.fieldClicks ?? 0) + 1; });
+      item.append(button);
+      return item;
+    }
     // ?ui=new: a Base UI field row, its label a [data-slot="field-label"], and a number field committing when it is left.
     if (BASE_UI) {
       const row = tag('div', {role: 'group', 'data-slot': 'field', 'data-orientation': 'vertical'});

@@ -27,7 +27,7 @@
   const api = globalThis.seEditor;
   const out = (result) => JSON.stringify(result);
   if (!api || api.version !== 1 || !api.core) return out({ok: false, error: 'Load se-editor-read.js in this tab first.'});
-  const {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows, FIELD_LABEL} = api.core;
+  const {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows, groupControl, fieldMatches} = api.core;
   // Each tab's name in the code editor (the name of its li.md-nav-item, the text of its React tab button), and the Monaco language of its model.
   const NAV = {html: 'html', css: 'css', js: 'js', fields: 'fields'};
   const LANGUAGE = {html: 'html', css: 'css', js: 'javascript', fields: 'json'};
@@ -447,32 +447,17 @@
   // On 2026-12-08 a closed group's trigger in the real editor had no aria-controls (the open Settings trigger had one),
   // so the closed «Spiral & rounds» and «Squares» groups were found only by their accordion item (#78). A media picker's
   // label is its field set's legend (FIELD_LABEL in se-editor-read.js, #70).
-  const fieldLabels = () => {
-    const section = settingsSection();
-    if (section) return section.panel ? [...section.panel.querySelectorAll(FIELD_LABEL)] : [];
-    return [...document.querySelectorAll(FIELD_LABELS)];
-  };
-  const groupControl = (label) => {
-    const triggers = [...document.querySelectorAll('button[aria-controls]:not([data-editor-action])')];
-    for (let el = label.parentElement; el; el = el.parentElement) {
-      const trigger = el.id ? triggers.find((button) => button.getAttribute('aria-controls') === el.id) : null;
-      if (trigger) return trigger;
-    }
-    const item = label.closest('[data-slot="accordion-item"]');
-    const own = item ? [...item.querySelectorAll('button[data-slot="accordion-trigger"]:not([data-editor-action])')]
-      .find((button) => button.closest('[data-slot="accordion-item"]') === item) : null;
-    if (own) return own;
-    const group = label.closest('custom-widget-fields-group');
-    return group ? group.querySelector('button.custom-fields__toggle[aria-expanded]') : null;
-  };
-  const measureInGroup = async (text) => {
+  const measureInGroup = async (target) => {
+    const text = typeof target === 'string' ? target : target.text;
     const stop = hidden();
     if (stop) return {...stop, clicked: false};
-    const found = fieldLabels().filter((el) => el.textContent.trim() === text);
+    const section = settingsSection();
+    const panel = section ? section.panel : [...document.querySelectorAll('.widget-form')].find((el) => el.getClientRects().length);
+    const found = panel ? fieldMatches(panel, section, target) : [];
     // The status tells a label the panel does not hold yet, which the transaction asks for again, from the other stops.
     if (found.length !== 1) return {ok: false, text, status: found.length ? 'ambiguous' : 'not found', clicked: false, error: found.length ? `${found.length} field labels read "${text}".` : `No field label reads "${text}".`};
     const [label] = found;
-    const control = groupControl(label);
+    const control = groupControl(label, panel);
     if (!control || control.getAttribute('aria-expanded') !== 'false') {
       return {ok: false, text, clicked: false, error: `"${text}" is in no closed group whose control this script knows: measure it by hand.`};
     }
@@ -482,7 +467,7 @@
     try {
       control.click();
       if (await waitFor(() => expanded('true') && label.getClientRects().length > 0, 1500)) {
-        const measured = JSON.parse(api.labels([text]));
+        const measured = JSON.parse(api.labels([target]));
         const entry = measured.labels ? measured.labels[0] : {status: 'not found'};
         result = {ok: entry.status === 'whole' && !measured.panel.overflow, text, status: entry.status, width: entry.width, room: entry.room,
           overflow: measured.panel ? measured.panel.overflow : undefined};

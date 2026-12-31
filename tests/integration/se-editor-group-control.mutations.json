@@ -1,14 +1,14 @@
 {
   "mutations": [
     {
-      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
       "from": "    if (own) return own;\n",
       "to": "",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "^(a label in a closed group is measured|measureInGroup opens a closed group)"
     },
     {
-      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
       "from": "const item = label.closest('[data-slot=\"accordion-item\"]');",
       "to": "const item = null;",
       "test": "tests/integration/se-editor-update.test.mjs",

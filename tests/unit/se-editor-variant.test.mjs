@@ -70,6 +70,7 @@ function fakeEditor({state, persist, tabHash, readFileSync}) {
       const body = String(fn);
       if (body.includes('createTreeWalker')) return {put: true, saved: true};
       if (body.includes('__seEditorSave')) { state.saves += 1; state.saved = structuredClone(shown); persist(); return {ok: true}; }
+      if (body.includes('document.readyState')) return 'editor';
       if (body.includes('location.origin')) return url;
       throw new Error('unexpected evaluate');
     }

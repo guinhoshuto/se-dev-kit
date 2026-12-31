@@ -1242,6 +1242,65 @@ const groupState = (session) => session.page.evaluate(() => ({
   control: [...document.querySelectorAll('button')].find((el) => el.textContent.trim() === 'Timing')?.getAttribute('aria-expanded')
 }));
 
+
+const ALERTS = {...NEW, fields: JSON.stringify({
+  speed: {type: 'slider', label: 'Speed', value: 1},
+  sub: {type: 'text', label: 'Show', group: 'Subscriptions', value: 'yes'},
+  tip: {type: 'text', label: 'Show', group: 'Tips', value: 'yes'},
+  test: {type: 'button', label: 'Test message', group: 'Test'}
+})};
+
+test('Ego measures a button and both copies of a label in separate closed groups before one Save', {timeout: chromeTimeout(180_000)}, async (t) => {
+  const code = await planOf('alerts', OLD, ALERTS);
+  assert.deepEqual(code.labels, ['Show', 'Test message']);
+  assert.deepEqual(code.labelTargets, [
+    {key: 'sub', text: 'Show', group: 'Subscriptions', type: 'text'},
+    {key: 'tip', text: 'Show', group: 'Tips', type: 'text'},
+    {key: 'test', text: 'Test message', group: 'Test', type: 'button'}
+  ]);
+  for (const ui of ['collapsible', undefined]) {
+    const session = await fixture(t, [widget('minimal')], {ui, options: {ui}});
+    if (!session) return;
+    const page = adapter(session.page);
+    const envelope = {editor: EDITOR, code, layers: ['minimal'], baseline: await observe(page, code, ['minimal'])};
+    const saved = await applyTransaction(page, envelope, {phase: 'planned'}, () => {}, {labelsMs: 2000});
+    const entries = saved.labels.minimal.labels;
+    assert.deepEqual(entries.map((entry) => entry.target), code.labelTargets);
+    assert.ok(entries.every((entry) => entry.status === 'whole' && entry.group === 'restored' && entry.width > 0 && entry.width <= entry.room + 1));
+    assert.deepEqual(saved.savedLabels.minimal.labels.map((entry) => entry.measuredBeforeSave), [true, true, true]);
+    const state = await session.state();
+    assert.equal(state.saveClicks, 1);
+    assert.equal(state.toggles, 0, 'no toggle after Save');
+  }
+});
+
+test('button measurements reject a clipped, misplaced, missing or ambiguous button and never press it', {timeout: chromeTimeout(60_000)}, async (t) => {
+  const session = await collapsibleEditor(t, [widget('minimal', ALERTS)]);
+  if (!session) return;
+  assert.equal((await session.call("seEditor.readField('Speed', 'minimal')")).ok, true);
+  const target = {key: 'test', text: 'Test message', group: 'Test', type: 'button'};
+  const read = async (override = {}) => (await session.call('seEditor.labels(' + JSON.stringify([{...target, ...override}]) + ')')).labels[0];
+  const button = session.page.locator('.custom-fields__item button', {hasText: target.text});
+  assert.equal((await read({text: 'Test'})).status, 'not found', 'the trigger is not the field');
+  assert.equal((await read({group: 'Tips'})).status, 'not found');
+  assert.equal((await read({type: 'text'})).status, 'not found');
+  assert.equal((await session.call("seEditor.measureInGroup('Show')")).status, 'ambiguous');
+  await button.evaluate((el) => { el.style.cssText = 'width:36px;overflow:hidden;white-space:nowrap'; });
+  const cut = await session.call('seEditor.measureInGroup(' + JSON.stringify(target) + ')');
+  assert.equal(cut.status, 'cut');
+  assert.equal(cut.restored, true);
+  await session.page.locator('[data-slot="accordion-trigger"]', {hasText: /^Test$/}).click();
+  await button.evaluate((el) => { el.style.cssText = ''; el.parentElement.style.width = '40px'; el.style.cssText = 'white-space:nowrap;max-width:none'; });
+  assert.equal((await read()).status, 'cut', 'button spills out of its parent');
+  await button.evaluate((el) => { el.parentElement.style.width = ''; });
+  assert.equal((await read()).status, 'whole');
+  await button.evaluate((el) => { el.after(el.cloneNode(true)); });
+  assert.equal((await read()).status, 'ambiguous');
+  const state = await session.state();
+  assert.equal(state.fieldClicks ?? 0, 0);
+  assert.equal(state.saveClicks, 0);
+});
+
 // On 2026-12-08 a closed group's accordion trigger in the real editor had no aria-controls, and the transaction stopped
 // before Save with LABEL_NEEDS_VISIBLE_MEASUREMENT (#78): the fixture's closed trigger has none either, so the
 // collapsible run below measures through the accordion item.

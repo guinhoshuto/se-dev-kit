@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import {plan, tabHash, LAYOUTS} from './se-editor-plan.mjs';
 import {editorSources, privateRequest, privateTest} from './se-editor-private.mjs';
 import {defaultWidget, commitUnder} from './se-editor-default.mjs';
-import {call, load, ready, applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, observeUpdate, leftOutLayers, keyed, tabState, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, reconcile, target,
+import {call, load, ready, applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, observeUpdate, leftOutLayers, keyed, tabState, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, reconcile, target, navigateEditor,
   AXES, acting, addLayer, control, geometry, readLayers, receiptLayers, saveOnce, until, validateUploads, writeLayer} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
@@ -275,7 +275,7 @@ async function publishCreate({task, page, envelope, layers, checkpoint, persist,
     page = await task.newPage();
     // The page scripts refuse a tab in the background.
     await page.cdp?.('Page.bringToFront').catch(() => {});
-    await page.goto(checkpoint.editor);
+    await navigateEditor(page, checkpoint.editor, {beforeWrite: checkpoint.phase === 'created'});
   } else await allocate(page, spec, checkpoint, persist, at, options);
   const {editor} = checkpoint;
   const readBack = async (checks) => {
@@ -487,7 +487,7 @@ export async function runEgo(runtime, config) {
       }
       if (spec.layers.some(plainObject)) {
         envelope = planUpdate(spec, folder);
-        await page.goto(spec.editor);
+        await navigateEditor(page, spec.editor, {beforeWrite: true});
         stage = 'PLAN_BASELINE';
         envelope.baseline = await observeUpdate(page, envelope);
         requireAtFrom(envelope);
@@ -497,7 +497,7 @@ export async function runEgo(runtime, config) {
           ...leftOutLayers(envelope.baseline), product: spec.product, editor: spec.editor, noteBinding: spec.noteBinding, saveCount: 1};
       }
       const code = plan({repo: spec.repo, from: spec.from, to: spec.to, dir: spec.dir, out: join(folder, 'upload')});
-      await page.goto(spec.editor);
+      await navigateEditor(page, spec.editor, {beforeWrite: true});
       stage = 'PLAN_BASELINE';
       envelope = {version: 1, request: spec, editor: spec.editor, code, layers: spec.layers};
       envelope.baseline = await observe(page, code, spec.layers);
@@ -511,7 +511,8 @@ export async function runEgo(runtime, config) {
       await task.finish({keep: []});
       return done;
     }
-    await page.goto(envelope.editor);
+    if (spec.mode === 'update') await navigateEditor(page, envelope.editor, {beforeWrite: checkpoint.phase === 'planned' && config.action === 'apply'});
+    else await page.goto(envelope.editor);
     if (spec.mode === 'field') {
       const done = config.action === 'verify' ? await verifyField(page, envelope, checkpoint, persist) : await applyField(page, envelope, checkpoint, persist, options);
       await task.finish({keep: []});
