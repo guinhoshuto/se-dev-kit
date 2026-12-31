@@ -2,6 +2,8 @@
 
 Publish through the real StreamElements UI with Ego, never an unofficial mutation API. Read the installed `ego-browser skill` and check the machine before the first browser operation. Use Node 24. Inputs, uploads, plan, checkpoint, `result.json` and evidence belong in the task's `.cache/` directory; keep them private and out of git. Nothing reads authentication inputs or OBS links. Update never reads DATA, except that an update by layer hashes the DATA of the layers it leaves out. In [Create](#create) and [Data](#data) only DATA key names, key counts and hashes leave the page. [Export](#export) transfers raw tabs directly to private local files. Page-script source, widget source and a theme's text travel from local files to the page without entering agent context.
 
+## Ego profile
+
 Every task space opens in one Ego profile: `Default`, the one signed in to StreamElements, unless the request of any mode names another as `"profile": "<id>"`. `await profiles()` in an `ego-browser nodejs` script lists the ids (`Default`, `Profile 1`), which are not the names Ego shows. An approved plan carries its own profile: `apply` and `verify` never take it from `request.json`, and a plan that names none uses `Default`.
 
 ## Private test

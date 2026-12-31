@@ -104,6 +104,11 @@ The value lives in the open tab until a Save: neither call clicks it. Saving nee
 
 **A widget added to an overlay that has others lands in front of them all.** Double-click its row in Layers to rename it, then drag the row with the mouse, in small steps, down to its place: the list has no context menu. Done through Ego on 2026-12-23, on a test overlay of seven layers (se-sunday-groove): its order, sizes and code read back right after one Save.
 
+Check the [Ego profile](se-editor-ego.md#ego-profile) with `await profiles()`. Use `Default` unless the owner names another listed ID. Check `await listTaskSpaces()` for the task name.
+
+- For a new space, run `await createTaskSpace(name, {profileId: "Default"})`, substituting the owner's chosen ID if needed.
+- To resume, compare the space's `profileId` with the chosen ID. Stop if they differ. If they match and the space is still under your control, run `await useTaskSpace(name)`. For a change of ownership, follow the ego-browser handoff instructions. Ego 2.3.1 rejects `profileId` for an existing space.
+
 The Ego [Create](se-editor-ego.md#create) never touches an overlay that has layers. Add one there with ego-browser rounds on the functions of `scripts/se-editor-transaction.mjs` in one task page, after the owner's yes to the overlay, the layer's name, commit, place in the list, geometry and changed values:
 
 1. Plan the layer's code from the default widget's commit, as in [Create a product overlay](#create-a-product-overlay). `--dir` reads the folder at both commits, so for a widget in a folder commit the default widget's four files there first (`commitUnder()` of `se-editor-default.mjs`) and pass that commit as `--from`.
