@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {runInNewContext} from 'node:vm';
 import {mkdtempSync, rmSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {confirmed, ready, reconcile, labels, fieldLabel, observe, digest, privateJSON, saveConfirmed, listed} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
+import {confirmed, ready, reconcile, labels, fieldLabel, observe, digest, privateJSON, saveConfirmed, listed, navigateEditor, underLoad} from '../../skills/se-widget-studio/scripts/se-editor-transaction.mjs';
 import {runEgo} from '../../skills/se-widget-studio/scripts/se-editor-ego.mjs';
 import {egoRuntime} from '../fixtures/se-editor/ego-runtime.mjs';
 
@@ -280,4 +281,67 @@ test('Ego verify reconciles a save-intent checkpoint from the persisted hashes w
   const result = await runEgo(runtime, {action: 'verify', input: join(folder, 'plan.json'), folder, approve: digest(envelope)});
   assert.equal(result.state, 'verified-without-save', JSON.stringify(result));
   assert.deepEqual(JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8')), {phase: 'verified', hashes: {a: HASH}});
+});
+
+test('group measurements are bound to the field key, group and type after Save', async () => {
+  const target = {key: 'test', text: 'Show', group: 'Test', type: 'button'};
+  const panel = (field) => ({panel: {overflow: false}, labels: [{text: field.text, target: field, status: 'closed group, fits'}]});
+  const page = fakePage({answers: {
+    'seEditor.labels': () => panel(target),
+    'seEditor.measureInGroup': (asked) => {
+      assert.deepEqual(asked, target);
+      return {ok: true, clicked: true, restored: true, status: 'whole'};
+    }
+  }});
+  const before = await labels(page, ['a']);
+  assert.deepEqual(before.a.labels[0].target, target);
+  for (const change of [{key: 'other'}, {group: 'Other'}, {type: 'text'}]) {
+    const after = fakePage({answers: {'seEditor.labels': () => panel({...target, ...change})}});
+    await assert.rejects(labels(after, ['a'], {toggle: false, before}), /LABEL_NEEDS_VISIBLE_MEASUREMENT/);
+    assert.ok(!after.calls.includes('seEditor.measureInGroup'));
+  }
+});
+
+test('editor navigation accepts a timeout only on the intended new editor and reloads a blank page once before writing', async () => {
+  const navigate = async ({timeout, url = EDITOR, states, beforeWrite = false, reload = true}, expected, error) => {
+    const calls = [];
+    const visit = (name) => {
+      calls.push(name);
+      if (timeout) throw new Error(timeout);
+    };
+    const page = {
+      goto: () => visit('goto'), reload: reload ? () => visit('reload') : undefined,
+      evaluate: (fn) => {
+        const state = states[calls.length - 1];
+        return runInNewContext('(' + fn + ')()', {
+          location: new URL(url), seEditor: state === 'previous' ? {} : undefined,
+          document: {
+            body: {innerText: state === 'blank' ? '' : 'Loading'}, readyState: 'complete', querySelector: () => null,
+            querySelectorAll: () => state === 'editor' ? [{textContent: 'Save', getClientRects: () => [{}]}] : []
+          }
+        });
+      }
+    };
+    const attempt = navigateEditor(page, EDITOR, {beforeWrite});
+    if (error) await assert.rejects(attempt, error);
+    else await attempt;
+    assert.deepEqual(calls, expected);
+  };
+  const timeout = 'page.goto timed out';
+  await navigate({timeout, states: ['editor']}, ['goto']);
+  await navigate({timeout, states: ['editor'], url: EDITOR.replace('0123', 'ffff')}, ['goto'], /TARGET_CHANGED_OR_LOGIN/);
+  await navigate({timeout, states: ['loading']}, ['goto'], /EDITOR_NOT_READY/);
+  await navigate({timeout, states: ['previous']}, ['goto'], /EDITOR_NOT_READY/);
+  await navigate({timeout: 'navigation refused', states: ['editor']}, ['goto'], /navigation refused/);
+  await navigate({beforeWrite: true, states: ['blank', 'editor']}, ['goto', 'reload']);
+  await navigate({beforeWrite: true, reload: false, states: ['blank', 'editor']}, ['goto', 'goto']);
+  await navigate({beforeWrite: true, timeout, states: ['blank', 'blank', 'editor']}, ['goto', 'reload'], /EDITOR_NOT_READY/);
+  await navigate({states: ['blank', 'editor']}, ['goto'], /EDITOR_NOT_READY/);
+});
+
+test('layer and control defaults grow with load per core and never shrink', () => {
+  assert.equal(underLoad(5000, 1, 8), 5000);
+  assert.equal(underLoad(5000, 24, 8), 15000);
+  assert.equal(underLoad(10000, 200, 8), 250000);
+  assert.equal(underLoad(10000, 9, 7), 12858);
 });

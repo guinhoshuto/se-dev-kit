@@ -104,6 +104,7 @@ function overlay(layers) {
         return JSON.stringify(methods[argument.method](argument.argument));
       }
       const body = String(fn);
+      if (body.includes('document.readyState')) return 'editor';
       if (body.includes('location.origin')) return EDITOR;
       if (body.includes('createTreeWalker')) return {put: true, saved: false};
       assert.ok(body.includes('__seEditorSave'), 'unexpected evaluate');

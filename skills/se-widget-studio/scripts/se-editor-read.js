@@ -162,7 +162,17 @@
       tabs[tab] = Object.freeze({file: expect.file, old: expect.old, new: expect.new, templates});
     }
     const labels = Array.isArray(given.labels) ? given.labels.filter((label) => typeof label === 'string') : [];
-    api.state.plan = Object.freeze({from: String(given.from || ''), to: String(given.to || ''), tabs: Object.freeze(tabs), labels});
+    const targets = given.labelTargets ?? [];
+    if (!Array.isArray(targets) || targets.some((entry) => !entry ||
+        !['key', 'text', 'group', 'type'].every((key) => typeof entry[key] === 'string'))) {
+      return {ok: false, error: 'Invalid FIELDS label targets.'};
+    }
+    // Older plans and explicit overrides name labels by text alone.
+    const wanted = labels.flatMap((text) => {
+      const fields = targets.filter((entry) => entry.text === text);
+      return fields.length ? fields.map((entry) => Object.freeze({...entry})) : [text];
+    });
+    api.state.plan = Object.freeze({from: String(given.from || ''), to: String(given.to || ''), tabs: Object.freeze(tabs), labels, wanted: Object.freeze(wanted)});
     api.state.files = undefined;
     return {
       ok: true,
@@ -229,8 +239,40 @@
     return current;
   };
 
+  const groupControl = (label, panel) => {
+    const triggers = [...panel.querySelectorAll('button[aria-controls]:not([data-editor-action])')];
+    for (let el = label.parentElement; el && el !== panel; el = el.parentElement) {
+      if (!el.id) continue;
+      const controls = triggers.filter((button) => button.getAttribute('aria-controls') === el.id);
+      if (controls.length) return controls.length === 1 ? controls[0] : null;
+    }
+    const item = label.closest('[data-slot="accordion-item"]');
+    const controls = item ? [...item.querySelectorAll('button[data-slot="accordion-trigger"]:not([data-editor-action])')]
+      .filter((button) => button.closest('[data-slot="accordion-item"]') === item) : [];
+    const own = controls.length === 1 ? controls[0] : null;
+    if (own) return own;
+    const group = label.closest('custom-widget-fields-group');
+    const toggles = group?.querySelectorAll('button.custom-fields__toggle[aria-expanded]');
+    return toggles?.length === 1 ? toggles[0] : null;
+  };
+  const inGroup = (el, panel, target) => !target.group || groupControl(el, panel)?.textContent.trim() === target.group;
+  // Only buttons inside a field group can be FIELDS controls. Exclude accordion headers, editor actions and pickers.
+  const fieldMatches = (panel, settings, target) => {
+    const text = typeof target === 'string' ? target : target.text;
+    const matches = (el) => el.textContent.trim() === text && inGroup(el, panel, target);
+    const leaves = settings ? [...panel.querySelectorAll(FIELD_LABEL)] : [...panel.querySelectorAll('custom-widget-fields-group label')];
+    if (target.type !== 'button') {
+      const labels = leaves.filter(matches);
+      if (labels.length || typeof target !== 'string') return labels;
+    }
+    return [...panel.querySelectorAll('button')].filter((el) => matches(el)
+      && el.closest('[data-slot="accordion-content"], custom-widget-fields-group .custom-fields, [data-slot="field"]')
+      && !el.matches('[data-editor-action], [aria-controls], [aria-expanded], [data-slot="accordion-trigger"], .custom-fields__toggle, [role="combobox"]')
+      && !el.closest('[data-slot="field-set"]'));
+  };
+
   const labels = (texts) => {
-    const wanted = Array.isArray(texts) ? texts : plan() ? plan().labels : [];
+    const wanted = Array.isArray(texts) ? texts : plan() ? plan().wanted : [];
     // Since StreamElements' redesign of 2026-11 the selected layer's fields are in its Settings section, each label a
     // FIELD_LABEL. The editor before the redesign has no such section.
     const settings = settingsSection();
@@ -240,14 +282,16 @@
     const panel = settings ? settings.panel : [...document.querySelectorAll('.widget-form')].find(visible);
     if (!panel) return {ok: false, error: 'No field panel is shown: select a custom widget layer and open its Settings.'};
     const edge = panel.getBoundingClientRect().right;
-    const leaves = settings ? [...panel.querySelectorAll(FIELD_LABEL)] : [...panel.querySelectorAll('*')].filter((el) => el.children.length === 0);
-    const results = wanted.map((text) => {
-      const matches = leaves.filter((el) => el.textContent.trim() === text);
+    const measure = (target) => {
+      const text = typeof target === 'string' ? target : target.text;
+      const matches = fieldMatches(panel, settings, target);
+      if (matches.length > 1) return {text, status: 'ambiguous'};
       if (!matches.length) {
+        if (target.type === 'button') return {text, status: 'not found'};
         // Asset rows can have a plain text leaf instead of field-label. Restrict the fallback to this
         // Settings panel, one visible exact leaf, and measure both its box and its parent's edge.
         const fallback = [...panel.querySelectorAll('*')].filter((el) => !el.children.length
-          && el.textContent.trim() === text && visible(el) && !el.closest('button, input, textarea, select'));
+          && el.textContent.trim() === text && inGroup(el, panel, target) && visible(el) && !el.closest('button, input, textarea, select'));
         if (fallback.length !== 1) return {text, status: fallback.length ? 'ambiguous' : 'not found'};
         const leaf = fallback[0];
         const outer = box(leaf);
@@ -266,6 +310,16 @@
         for (const leaf of shown) {
           const range = document.createRange();
           range.selectNodeContents(leaf);
+          if (leaf.tagName === 'BUTTON') {
+            const rect = leaf.getBoundingClientRect();
+            const parent = leaf.parentElement.getBoundingClientRect();
+            const bounds = range.getBoundingClientRect();
+            const cut = !leaf.clientWidth || getComputedStyle(leaf).visibility !== 'visible'
+              || leaf.scrollWidth > leaf.clientWidth + 1 || rect.right > Math.min(parent.right, edge) + 1
+              || rect.left < Math.max(parent.left, panel.getBoundingClientRect().left) - 1
+              || bounds.right > rect.right + 1 || bounds.left < rect.left - 1;
+            return {text, status: cut ? 'cut' : 'whole', width: leaf.scrollWidth, room: leaf.clientWidth};
+          }
           const outer = box(leaf);
           const measured = {width: outer.scrollWidth, room: outer.clientWidth};
           if (outer.scrollWidth > outer.clientWidth + 1 || range.getBoundingClientRect().right > edge + 1) {
@@ -275,6 +329,7 @@
         }
         return {text, status: 'whole', ...first};
       }
+      if (groupControl(matches[0], panel)?.getAttribute('aria-expanded') !== 'false') return {text, status: 'not found'};
       // A label inside a closed group has no box: its width on one line, against the panel's, is only an estimate.
       const copy = matches[0].cloneNode(true);
       copy.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;width:auto;max-width:none';
@@ -282,6 +337,15 @@
       const width = copy.scrollWidth;
       copy.remove();
       return {text, status: width <= panel.clientWidth ? 'closed group, fits' : 'closed group, too wide', width, room: panel.clientWidth};
+    };
+    const results = wanted.map((target) => {
+      // Two planned fields with the same caption and kind in one group cannot share a single DOM match.
+      if (typeof target !== 'string' && wanted.some((other) => other !== target && other.text === target.text
+          && other.group === target.group && (other.type === 'button') === (target.type === 'button'))) {
+        return {text: target.text, target, status: 'ambiguous'};
+      }
+      const result = measure(target);
+      return typeof target === 'string' ? result : {...result, target};
     });
     const overflow = panel.scrollWidth > panel.clientWidth;
     return {
@@ -311,7 +375,7 @@
     return {ok: !hidden && save === 1 && list, hidden, rows: listed.length, missing, save, closed};
   };
 
-  api.core = {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows, FIELD_LABEL};
+  api.core = {TABS, plan, short, sha256, tabHash, status, canvasState, noPlan, sectionHeader, sectionOpen, settingsSection, layerRows, groupControl, fieldMatches};
   api.use = (input) => out(use(input));
   api.layers = () => out(layers());
   api.canvas = async () => out(await canvasState());

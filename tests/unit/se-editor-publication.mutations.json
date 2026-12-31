@@ -1,0 +1,67 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "entry.target ?? text",
+      "to": "text",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^group measurements are bound"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "seen.target?.group === entry.target?.group",
+      "to": "true",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^group measurements are bound"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (state === 'blank' && beforeWrite && attempt === 0) continue;",
+      "to": "if (state === 'blank' && attempt === 0) continue;",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^editor navigation accepts"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "timedOut && state !== 'editor'",
+      "to": "false",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^editor navigation accepts"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "Math.max(1, load / cores)",
+      "to": "1",
+      "test": "tests/unit/se-editor-transaction.test.mjs",
+      "name": "^layer and control defaults"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-plan.mjs",
+      "from": "tabs, labels, labelTargets, upload",
+      "to": "tabs, labels, upload",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego measures a button"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "!target.group || groupControl(el, panel)?.textContent.trim() === target.group",
+      "to": "true",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^Ego measures a button"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "if (target.type === 'button') return {text, status: 'not found'};",
+      "to": "if (target.type === 'button') return {text, status: 'whole'};",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^button measurements reject"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-read.js",
+      "from": "rect.right > Math.min(parent.right, edge) + 1",
+      "to": "rect.right > edge + 1",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^button measurements reject"
+    }
+  ]
+}

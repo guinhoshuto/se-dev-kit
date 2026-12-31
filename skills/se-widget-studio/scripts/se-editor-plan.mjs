@@ -56,13 +56,20 @@ export function template(text, keys = []) {
 }
 
 /** The FIELDS labels of `next` that `previous` does not have under the same key. */
-export function changedLabels(previous, next) {
-  const labels = [];
+function changedTargets(previous, next) {
+  const targets = [];
   for (const [key, field] of Object.entries(next)) {
     if (!field || typeof field.label !== 'string' || !field.label.trim()) continue;
-    if (previous[key]?.label !== field.label && !labels.includes(field.label)) labels.push(field.label);
+    const old = previous[key];
+    if (old?.label === field.label && old.group === field.group && old.type === field.type) continue;
+    targets.push({key, text: field.label, group: field.group ?? '', type: field.type ?? ''});
   }
-  return labels;
+  return targets;
+}
+
+const distinctLabels = (targets) => [...new Set(targets.map(({text}) => text))];
+export function changedLabels(previous, next) {
+  return distinctLabels(changedTargets(previous, next));
 }
 
 function git(repo, args) {
@@ -169,7 +176,8 @@ export function plan({repo, from, to = 'HEAD', dir, out}) {
   if (TABS.every((tab) => tabs[tab].old === tabs[tab].new)) {
     throw new Error(`No code tab changes ${inside ? `in ${inside}/ ` : ''}between ${old.slice(0, 7)} and ${next.slice(0, 7)}.`);
   }
-  const labels = changedLabels(...fields);
+  const labelTargets = changedTargets(...fields);
+  const labels = distinctLabels(labelTargets);
 
   const folder = resolve(out);
   mkdirSync(folder); // throws when it exists: never replaced
@@ -178,7 +186,7 @@ export function plan({repo, from, to = 'HEAD', dir, out}) {
     writeFileSync(path, sources[tab], {flag: 'wx'});
     return path;
   });
-  return {version: 1, from: old, to: next, tabs, labels, upload};
+  return {version: 1, from: old, to: next, tabs, labels, labelTargets, upload};
 }
 
 function argument(args, name) {

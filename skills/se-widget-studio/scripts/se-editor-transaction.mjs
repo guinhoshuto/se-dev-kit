@@ -2,6 +2,7 @@
 import {readFileSync, writeFileSync, existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
+import {availableParallelism, loadavg} from 'node:os';
 import {TABS, tabHash} from './se-editor-plan.mjs';
 const here = fileURLToPath(new URL('.', import.meta.url));
 export const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -46,6 +47,33 @@ export async function callWith(page, method, args) {
 export async function target(page, url) {
   const seen = await page.evaluate(() => location.origin + location.pathname);
   if (seen.replace(/\/$/, '') !== editorURL(url).replace(/\/$/, '')) throw new Error('TARGET_CHANGED_OR_LOGIN');
+}
+// Ordinary navigation only. A timed-out goto can leave the previous editor in place, even at the
+// same URL after Save. A new document must show the editor toolbar and have no previous page scripts.
+export async function navigateEditor(page, editor, {beforeWrite = false} = {}) {
+  editorURL(editor);
+  for (let attempt = 0; ; attempt += 1) {
+    let timedOut = false;
+    try {
+      if (attempt === 0 || typeof page.reload !== 'function') await page.goto(editor);
+      else await page.reload();
+    } catch (error) {
+      if (error?.name !== 'TimeoutError' && !/timeout|timed out/i.test(error?.message)) throw error;
+      timedOut = true;
+    }
+    await target(page, editor);
+    const state = await page.evaluate(() => {
+      if (globalThis.seEditor) return 'previous';
+      const buttons = [...document.querySelectorAll('button')].filter((el) => el.getClientRects().length);
+      if (buttons.some((el) => el.textContent.trim() === 'Save' || el.getAttribute('aria-label') === 'Save')) return 'editor';
+      if (document.readyState === 'complete' && document.body && !document.body.innerText.trim()
+          && !buttons.length && !document.querySelector('input, textarea, iframe, canvas')) return 'blank';
+      return 'loading';
+    });
+    if (state === 'blank' && beforeWrite && attempt === 0) continue;
+    if (state === 'previous' || state === 'blank' || (timedOut && state !== 'editor')) throw new Error('EDITOR_NOT_READY');
+    return;
+  }
 }
 /** A stop that names what it is about in `keys`, which runEgo prints: layer and tab names, never code or a field's value. */
 export const keyed = (code, keys) => Object.assign(new Error(code), {keys});
@@ -130,7 +158,7 @@ function requirePanel(measured, layer) {
 // asked for again (2026-12-27, #115). After `clicked: true` it never is: the group was toggled.
 async function measuredInGroup(page, layer, entry, options) {
   const {text} = entry;
-  const shown = await drawn(() => call(page, 'seEditor.measureInGroup', text),
+  const shown = await drawn(() => call(page, 'seEditor.measureInGroup', entry.target ?? text),
     (answer) => answer?.clicked === false && answer.status === 'not found', options);
   const status = shown?.status ?? entry.status;
   if (!shown?.clicked) throw labelStop(UNSEEN, layer, text, status);
@@ -138,7 +166,7 @@ async function measuredInGroup(page, layer, entry, options) {
   if (!shown.status || shown.status.startsWith('closed group')) throw labelStop(UNSEEN, layer, text, status);
   if (shown.status !== 'whole') throw labelStop(LABEL_STOP, layer, text, status);
   if (!shown.ok) throw labelStop(LABEL_STOP, layer, undefined, 'panel overflow');
-  return {text, status: shown.status, width: shown.width, room: shown.room, group: 'restored'};
+  return {...entry, status: shown.status, width: shown.width, room: shown.room, group: 'restored'};
 }
 /**
  * Each plan label measured shown whole, once the panel the editor draws again after Done lists it (up to `labelsMs`).
@@ -158,7 +186,9 @@ export async function labels(page, names, {toggle = true, before, ...options} = 
       if (entry.status === 'whole') { entries.push(entry); continue; }
       if (!String(entry.status).startsWith('closed group')) throw labelStop(LABEL_STOP, name, entry.text, entry.status);
       if (!toggle) {
-        const earlier = before?.[name]?.labels?.find((seen) => seen.text === entry.text);
+        const earlier = before?.[name]?.labels?.find((seen) => seen.text === entry.text
+          && seen.target?.key === entry.target?.key && seen.target?.group === entry.target?.group
+          && seen.target?.type === entry.target?.type);
         if (earlier?.status !== 'whole') throw labelStop(UNSEEN, name, entry.text, entry.status);
         entries.push({...entry, measuredBeforeSave: true});
         continue;
@@ -319,8 +349,7 @@ export async function saveOnce(page, editor, checkpoint, persist, options) {
   if (receipt && !receipt.ok) throw new Error('SAVE_BUTTON_MISSING_OR_AMBIGUOUS');
   const confirmation = await saveConfirmed(page, options);
   // Ordinary navigation; never accept an unsaved-changes dialog or force a reload.
-  await page.goto(editor);
-  await target(page, editor);
+  await navigateEditor(page, editor);
   return confirmation;
 }
 /** Re-entry past a save intent can only verify, never issue another Save. */
@@ -623,8 +652,12 @@ const markOne = ({selector, title, text, mark, id}) => {
   found[0].setAttribute(mark, id);
   return true;
 };
+// Stretch only defaults. Tests and callers can still set exact time limits.
+export function underLoad(ms, load = loadavg()[0], cores = availableParallelism()) {
+  return Math.ceil(ms * Math.max(1, load / cores));
+}
 /** Waits for the first of these controls that the page shows exactly once: {index, selector}. Missing or ambiguous stops. */
-export async function control(page, choices, {controlMs = 5_000, intervalMs = 200} = {}) {
+export async function control(page, choices, {controlMs = underLoad(5_000), intervalMs = 200} = {}) {
   const end = Date.now() + controlMs;
   for (;;) {
     for (const [index, choice] of choices.entries()) {
@@ -641,7 +674,7 @@ const selectedOnly = (rows, index) => rows.every((row, at) => row.selected === (
  * The layer list, top to bottom, as {name, selected}, once `accept` takes it; `error` past the deadline. A closed Layers
  * section, whose list leaves the page, is opened once by its header and never read as an empty list.
  */
-export async function listed(page, accept, error, {layersMs = 10_000, intervalMs = 200} = {}) {
+export async function listed(page, accept, error, {layersMs = underLoad(10_000), intervalMs = 200} = {}) {
   const end = Date.now() + layersMs;
   let opened = false;
   for (;;) {

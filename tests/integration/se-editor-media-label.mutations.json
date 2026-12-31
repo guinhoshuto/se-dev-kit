@@ -16,8 +16,8 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/se-editor-update.js",
-      "from": "    if (section) return section.panel ? [...section.panel.querySelectorAll(FIELD_LABEL)] : [];",
-      "to": "    if (section) return section.panel ? [...section.panel.querySelectorAll('[data-slot=\"field-label\"]')] : [];",
+      "from": "const found = panel ? fieldMatches(panel, section, target) : [];",
+      "to": "const found = panel ? fieldMatches(panel, section, target).filter((el) => el.tagName !== 'LEGEND') : [];",
       "test": "tests/integration/se-editor-update.test.mjs",
       "name": "media picker's label"
     },
