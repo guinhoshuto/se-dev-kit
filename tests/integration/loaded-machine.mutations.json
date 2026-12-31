@@ -51,15 +51,15 @@
     },
     {
       "file": "tests/integration/google-fonts-render.test.mjs",
-      "from": "stall(60_000); captureFrom = Date.now();",
-      "to": "stall(60_000);",
+      "from": "stall(chromeTimeout(20_000)); captureFrom = Date.now();",
+      "to": "stall(chromeTimeout(20_000));",
       "test": "tests/integration/google-fonts-render.test.mjs",
       "name": "^se-windows pattern"
     },
     {
       "file": "tests/integration/google-fonts-render.test.mjs",
-      "from": "captureMs = Date.now() - captureFrom; stall(60_000);",
-      "to": "stall(60_000); captureMs = Date.now() - captureFrom;",
+      "from": "captureMs = Date.now() - captureFrom; stall(chromeTimeout(20_000));",
+      "to": "stall(chromeTimeout(20_000)); captureMs = Date.now() - captureFrom;",
       "test": "tests/integration/google-fonts-render.test.mjs",
       "name": "^se-windows pattern"
     },
@@ -76,6 +76,20 @@
       "to": "if (false) {",
       "test": "tests/integration/google-fonts-render.test.mjs",
       "name": "^se-windows pattern"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "const closing = browser.close();",
+      "to": "const closing = new Promise<void>(() => undefined);",
+      "test": "tests/integration/browser-lifecycle.test.mjs",
+      "name": "^a render reports each phase in order"
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "--proxy-server=${url} ",
+      "to": "",
+      "test": "tests/integration/google-fonts-render.test.mjs",
+      "name": "^a render served from the package makes zero external attempts"
     }
   ]
 }

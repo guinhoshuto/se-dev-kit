@@ -9,6 +9,13 @@
     },
     {
       "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "const launchTimeoutMs = chromeTimeout(1_000);",
+      "to": "const launchTimeoutMs = 1_000;",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch still pending as the wait ends, with no process"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
       "from": "assert.equal(asked.launches, 2);",
       "to": "assert.equal((await startedPids()).length, 2);",
       "test": "tests/unit/browser-lifecycle.test.mjs",
@@ -23,7 +30,7 @@
     },
     {
       "file": "tests/integration/launch-chrome.mjs",
-      "from": "launchTimeoutMs: chromeTimeout(limitMs)",
+      "from": "launchTimeoutMs: chromeTimeout(limitMs, registered)",
       "to": "launchTimeoutMs: limitMs",
       "test": "tests/unit/browser-lifecycle.test.mjs",
       "name": "^launchChrome gives a start at least three times"
@@ -57,6 +64,13 @@
       "test": "tests/unit/load.test.mjs",
       "name": "^no test closes Chrome without a limit",
       "occurrences": 4
+    },
+    {
+      "file": "tests/integration/google-fonts-render.test.mjs",
+      "from": "await launchChrome({browserPath: await proxiedChrome(",
+      "to": "await chromium.launch({executablePath: await proxiedChrome(",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no test closes Chrome without a limit"
     },
     {
       "file": "tests/integration/animation-timeline.test.mjs",

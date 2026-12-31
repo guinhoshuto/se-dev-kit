@@ -8,7 +8,7 @@ import {promisify} from "node:util";
 import {setTimeout as sleep} from "node:timers/promises";
 import test from "node:test";
 
-import {BROWSER_MARKER, CLOSE_TIMEOUT_MS, closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
+import {BROWSER_MARKER, CLOSE_TIMEOUT_MS, closeStudioBrowser, closeTimeoutDetail, detectBrowser} from "../../dist/capture/browser.js";
 import {detectMediaTooling} from "../../dist/capture/media.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
@@ -134,14 +134,16 @@ test("a launched Chrome runs a transition on the main thread: a blocked page dra
  * Asserts every phase of the trace-own render below, in order. Its close may run out of CLOSE_TIMEOUT_MS on a loaded
  * machine, and the render then says so, with the time it waited, where it would say that the browser closed (#117).
  */
-function assertRenderPhases(events) {
+function assertRenderPhases(t, events) {
   const closed = events.find((event, index) => events[index - 1]?.phase === "browser close");
   const timedOut = closed?.phase === "browser close timed out";
   assert.deepEqual(events.map((event) => event.phase), [
     "browser launch", "browser ready", "input check", "screenshot", "video frames", "video encoding", "frame cleanup",
     "manifest", "manifest written", "browser close", timedOut ? "browser close timed out" : "browser closed", "server close", "server closed"
   ]);
-  if (timedOut) assert.ok(Number(/^killed PID [^;]* after (\d+) ms;/.exec(closed.detail)?.[1]) >= CLOSE_TIMEOUT_MS, closed.detail);
+  if (!timedOut) return;
+  t.diagnostic(`browser close timed out: ${closed.detail}`);
+  assert.ok(Number(/^killed PID [^;]* after (\d+) ms;/.exec(closed.detail)?.[1]) >= CLOSE_TIMEOUT_MS, closed.detail);
 }
 
 /** The example project with one small scene, the recipe the trace tests render of it, and their output folder. */
@@ -184,12 +186,13 @@ test("a render reports each phase in order, and two renders can share one browse
 
   const events = [];
   await renderRecipe(project, recipe("trace-own"), {outputRoot, ...media, trace: (event) => events.push(event)});
-  assertRenderPhases(events);
+  assertRenderPhases(t, events);
   assert.ok(events.every((event, index) => index === 0 || event.elapsedMs >= events[index - 1].elapsedMs), "elapsed time never goes back");
   assert.ok(events.every((event) => !Number.isNaN(Date.parse(event.at))));
   assert.match(events.find((event) => event.phase === "video encoding").variant, /^trace-smoke-/);
 
   const shared = await launchChrome({browserPath: detection.executablePath});
+  let closing;
   try {
     for (const id of ["trace-shared-a", "trace-shared-b"]) {
       const phases = [];
@@ -199,8 +202,10 @@ test("a render reports each phase in order, and two renders can share one browse
       assert.equal(shared.browser.isConnected(), true, `${id} left the shared browser open`);
     }
   } finally {
-    await closeStudioBrowser(shared.browser);
+    closing = await closeStudioBrowser(shared.browser, {timeoutMs: chromeTimeout(CLOSE_TIMEOUT_MS)});
   }
+  // The render above may miss its fixed limit; under one that follows the load, a Chrome that rendered does close.
+  assert.equal(closing.closed, true, closeTimeoutDetail(closing));
 });
 
 test("a render whose Chrome does not close in time still reports each phase in order, the late close in its place", {timeout: chromeTimeout(120_000), skip: process.platform === "win32"}, async (t) => {
@@ -219,7 +224,7 @@ test("a render whose Chrome does not close in time still reports each phase in o
     // Stopped, it answers nothing more, like a Chrome whose machine has no time for it.
     if (event.phase === "browser close") process.kill(pid, "SIGSTOP");
   }});
-  assertRenderPhases(events);
+  assertRenderPhases(t, events);
   assert.ok(events.some((event) => event.phase === "browser close timed out"), "the close ran out of time");
   await eventually(() => assert.equal(alive(pid), false), "the stopped Chrome's end", 5_000);
 });

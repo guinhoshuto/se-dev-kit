@@ -469,10 +469,12 @@ test("a launch still pending as the wait ends, with no process of it left, remov
   const temporary = await playwrightTemporary(t, "launch-orphan-helper");
   const directory = await mkdtemp(join(tmpdir(), "sws-launch-orphan-"));
   t.after(() => rm(directory, {recursive: true, force: true}));
-  // Playwright times out at `launchTimeoutMs`, once it has made the folders, and removes them. The main process exits 1 s
+  // Playwright times out at `launchTimeoutMs`, once it has made the folders, here later than the 1 s this launch had, and
+  // removes them. The main process exits 1 s
   // later, and a helper holds the stderr past this module's deadline, 5 s after that timeout, and its wait: ps finds no
   // child, and no error comes.
-  const launchTimeoutMs = underLoad(1_000);
+  const launchTimeoutMs = chromeTimeout(1_000);
+  slowFolders(t, "playwright-artifacts-", 1_200, 1);
   const fake = join(directory, "fake-chrome");
   await writeFile(fake, `#!/bin/sh\necho $$ > '${join(directory, "pid")}'\nsleep 90 &\nexec sleep ${launchTimeoutMs / 1_000 + 1}\n`, {mode: 0o755});
   const writer = profileWrittenAgain(t);

@@ -8,7 +8,6 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import test from "node:test";
-import {chromium} from "playwright-core";
 
 import {CLEANUP_TIMEOUT_MS, CLOSE_TIMEOUT_MS, closeStudioBrowser, detectBrowser, launchFolders} from "../../dist/capture/browser.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
@@ -127,13 +126,13 @@ test("se-windows pattern: static link plus setFont() re-assigning the same href 
   const pkg = await fontPackage(t);
   const fonts = await pkg.load();
   // Only the capture is timed. Chrome's start and close wait for the machine, up to 35 s and 15 s, and took this render past
-  // its 30 s four times from 2026-12-28 to 12-30 (#117): here each of them takes a minute on the test's clock.
+  // its 30 s four times from 2026-12-28 to 12-30 (#117): here each of them takes twice the limit on the test's clock.
   const {stall} = stallableClock(t);
   let captureFrom = Date.now();
   let captureMs;
   const served = await render(context, google, fonts, recipe(["still"]), ({phase}) => {
-    if (phase === "browser ready") { stall(60_000); captureFrom = Date.now(); }
-    if (phase === "browser close") { captureMs = Date.now() - captureFrom; stall(60_000); }
+    if (phase === "browser ready") { stall(chromeTimeout(20_000)); captureFrom = Date.now(); }
+    if (phase === "browser close") { captureMs = Date.now() - captureFrom; stall(chromeTimeout(20_000)); }
   });
   assert.ok(captureMs < chromeTimeout(10_000), `the same-href re-assignment does not wait for a load that never fires (${captureMs} ms)`);
   const expected = await render(context, reference);
@@ -342,7 +341,19 @@ test("canvas text drawn once in the next frame shows the Google font through the
   assert.equal(served.artifacts[0].hashes.screenshot, expected.artifacts[0].hashes.screenshot);
 });
 
-test("a render served from the package makes zero external attempts, preconnect and misses included", {timeout: chromeTimeout(180_000)}, async (t) => {
+/**
+ * `browserPath` behind the proxy at `url`, except for 127.0.0.1. A script passes the switches, so that the launcher starts
+ * this Chrome like any other and closeStudioBrowser finds it when its close never answers.
+ */
+async function proxiedChrome(t, browserPath, url) {
+  const directory = await mkdtemp(join(tmpdir(), "sws-proxied-chrome-"));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const script = join(directory, "chrome");
+  await writeFile(script, `#!/bin/sh\nexec '${browserPath}' --proxy-server=${url} '--proxy-bypass-list=<-loopback>;127.0.0.1' --disable-background-networking --disable-component-update "$@"\n`, {mode: 0o755});
+  return script;
+}
+
+test("a render served from the package makes zero external attempts, preconnect and misses included", {timeout: chromeTimeout(180_000), skip: process.platform === "win32"}, async (t) => {
   const context = await browserContext(t);
   if (!context) return;
   const widget = await fontWidget(t, {
@@ -357,7 +368,7 @@ test("a render served from the package makes zero external attempts, preconnect 
     fields: FONT_FIELD
   });
   const sink = await startSink();
-  const browser = await chromium.launch({executablePath: context.browserPath, headless: true, proxy: {server: sink.url, bypass: "<-loopback>,127.0.0.1"}, args: ["--disable-background-networking", "--disable-component-update"]});
+  const {browser} = await launchChrome({browserPath: await proxiedChrome(t, context.browserPath, sink.url)});
   const server = await startStudioServer(widget.project, {port: 0, watch: false});
   const fonts = await (await fontPackage(t)).load();
   try {
@@ -377,6 +388,9 @@ test("a render served from the package makes zero external attempts, preconnect 
     const fromPage = sink.seen.filter((line) => /fonts\.googleapis\.com|fonts\.gstatic\.com|static-cdn\.jtvnw\.net/.test(line));
     assert.deepEqual(fromPage, [], "no request or connection for the widget left the browser");
     assert.ok(sink.seen.every((line) => !line.includes("127.0.0.1")), "the Studio servers are reached directly");
+    const page = await browser.newPage();
+    await page.goto("http://outside.invalid/").catch(() => undefined);
+    assert.ok(sink.seen.some((line) => line.includes("outside.invalid")), "the sink does see what a page asks of the network");
   } finally {
     await closeStudioBrowser(browser);
     await server.close();
@@ -432,12 +446,12 @@ async function openWithReady(t, context, widgetOptions, openOptions, readyMs = (
   return opened;
 }
 
-/** `route`, whose first answer finds the machine stalled for longer than the 35 s these pages had until #117. */
+/** `route`, whose first answer finds the machine stalled for longer than these pages had until #117: 5 s over `chromeTimeout(10_000)`. */
 function stalledRoute(t, route) {
   const {stall} = stallableClock(t);
   let asked = false;
   return (url) => {
-    if (!asked) stall(40_000);
+    if (!asked) stall(chromeTimeout(13_000));
     asked = true;
     return route(url);
   };
@@ -449,6 +463,8 @@ test("the Chrome of openWithReady is closed within a limit when its close never 
   const context = await browserContext(t);
   if (!context) return;
   const hooks = [];
+  const close = async () => { for (const hook of hooks.splice(0)) await hook(); };
+  t.after(close);
   const opened = await openWithReady({after: (hook) => hooks.push(hook)}, context, {html: "<h1>Studio</h1>"}, {});
   const browser = opened.context.browser();
   t.after(() => browser.isConnected() && closeStudioBrowser(browser));
@@ -456,8 +472,7 @@ test("the Chrome of openWithReady is closed within a limit when its close never 
   assert.equal(folders.length, 2, folders.join(", "));
   for (const folder of folders) assert.equal((await lstat(folder)).isDirectory(), true);
   browser.close = () => new Promise(() => {});
-  const closed = (async () => { for (const hook of hooks) await hook(); })();
-  await withinLoad(closed, "closing what the test opened", CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS, {read: busyLoad});
+  await withinLoad(close(), "closing what the test opened", CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS, {read: busyLoad});
   assert.equal(browser.isConnected(), false, "Chrome was killed");
   for (const folder of folders) await assert.rejects(lstat(folder), {code: "ENOENT"});
 });

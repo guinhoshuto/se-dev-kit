@@ -187,8 +187,9 @@ async function linesOf(folders, unwanted, wanted) {
 // Issue #117: in a hook, a bare `browser.close()` that never answered used up the runner's 120 s and left Chrome running,
 // so a test that had passed failed, and the suite with it.
 test("no test closes Chrome without a limit: closeStudioBrowser kills one that does not answer", async () => {
-  // browser.test.mjs puts a limit of its own around the one close it makes itself.
-  const {unwanted, wanted} = await linesOf(["../integration/", "../web/"], (line) => /\bbrowser\.close\(\)/.test(line.replace("waits.browserClose(browser.close())", "")), /\bcloseStudioBrowser\(/);
+  // browser.test.mjs puts a limit of its own around the one close it makes itself. closeStudioBrowser kills only a Chrome
+  // that launchStudioBrowser started, so no test starts one another way.
+  const {unwanted, wanted} = await linesOf(["../integration/", "../web/"], (line) => /\bbrowser\.close\(\)|\bchromium\.launch/.test(line.replace("waits.browserClose(browser.close())", "")), /\bcloseStudioBrowser\(/);
   assert.deepEqual(unwanted, []);
   assert.ok(wanted >= 40, `found ${wanted} closes; the search no longer finds them`);
 });
