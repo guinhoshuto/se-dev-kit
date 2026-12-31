@@ -7,9 +7,10 @@ import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import test from "node:test";
 
-import {createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, createIsolatedContext, detectBrowser} from "../../dist/capture/browser.js";
 import {pauseClockFromStart} from "../../dist/scenarios/runner.js";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const FIXED_TIME = new Date("2025-01-15T12:00:00.000Z");
 // Longer than the clock's own 100 ms timer, three times over.
@@ -65,7 +66,7 @@ test("a capture's clock starts every document at the fixed time, however late th
     return;
   }
   const server = await startServer();
-  const {browser} = await launchStudioBrowser({});
+  const {browser} = await launchChrome({});
   try {
     const context = await createIsolatedContext({browser, allowedOrigins: [server.origin], viewport: {width: 320, height: 240}});
     try {
@@ -85,7 +86,7 @@ test("a capture's clock starts every document at the fixed time, however late th
       await context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   }
 });

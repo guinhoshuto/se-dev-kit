@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import test from "node:test";
 
-import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {planTutorialRecipe, renderRecipe, renderSheetAt} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {captureHostUpdateFields, openScene} from "../../dist/scenarios/runner.js";
@@ -13,6 +13,7 @@ import {startStudioServer} from "../../dist/server/server.js";
 import {compileVariantTutorial, EMULATE_MENU, stillFrameIndex, tutorialCamera, tutorialSamples} from "../../dist/tutorial/variant.js";
 import {createHash} from "node:crypto";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
 
@@ -153,9 +154,9 @@ test("colorpicker steps open the md-color-picker dialog on stage and commit the 
   const stateAt = (time) => pickers.filter((state) => state.atMs <= time).at(-1);
 
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, scene, {
@@ -326,9 +327,9 @@ test("the editor replica draws its UI in the vendored Nunito Sans and its chat i
   };
   const timeline = compileVariantTutorial(project, {id: "fonts", scene}, video);
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, scene, {
@@ -391,9 +392,9 @@ test("an editor font the server does not deliver fails the tutorial setup, namin
   const video = {...base, tutorial: {...base.tutorial, autoZoom: false, steps: [{action: "selectLayer"}, {action: "wait", ms: 300}]}};
   const timeline = compileVariantTutorial(project, {id: "missing-font", scene}, video);
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, scene, {
@@ -461,9 +462,9 @@ test("the sidebar scrolls every target into view before the pointer reaches it, 
   };
   const timeline = compileVariantTutorial(project, {id: "scroll", scene}, video);
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, scene, {
@@ -571,9 +572,9 @@ test("auto zoom frames are a function of time and keep popups, captions, and the
   const timeline = compileVariantTutorial(project, {id: "zoom", scene}, video);
   assert.deepEqual(timeline.autoZoom, {zoom: 1.8}, "the example keeps the default camera");
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, scene, {
@@ -808,9 +809,9 @@ test("a button field and the asset manager of an image field are drawn on stage,
   const commit = timeline.widget.find((action) => action.kind === "fields");
 
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, scene, {

@@ -12,11 +12,12 @@ import {fileURLToPath} from "node:url";
 import {promisify} from "node:util";
 import test from "node:test";
 
-import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {detectMediaTooling} from "../../dist/capture/media.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const execFileAsync = promisify(execFile);
 const FIXTURE = fileURLToPath(new URL("../fixtures/css-transition/", import.meta.url));
@@ -85,7 +86,7 @@ test("a keyframe whose fill holds opacity keeps a transition from starting, in C
   }
   // Chrome itself, on its own clock: the animations it creates when .out is added after the entrance.
   const [html, css] = await Promise.all([readFile(join(FIXTURE, "widget.html"), "utf8"), readFile(join(FIXTURE, "widget.css"), "utf8")]);
-  const {browser} = await launchStudioBrowser({});
+  const {browser} = await launchChrome({});
   let created;
   try {
     const page = await browser.newPage({viewport: {width: 170, height: 80}});
@@ -101,7 +102,7 @@ test("a keyframe whose fill holds opacity keeps a transition from starting, in C
       }, 400);
     }));
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
   }
   t.diagnostic(JSON.stringify(created));
   assert.deepEqual(created.plain, ["CSSTransition:opacity", "CSSTransition:visibility"]);

@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdir, rmdir} from 'node:fs/promises';
+import {join} from 'node:path';
 import test from 'node:test';
 import {ImmutableReadCache, LocalStore, readJson, writeJson} from '../../lib/storage';
 import {FontMemory, lockForRevision, reserveFontBudget, resolveGoogleFont, servedDigest, writeLockEntry, type FontResolution, type ResolveGoogleFontOptions} from '../../lib/fonts';
 import {createProject, restoreProject} from '../../lib/projects';
 import type {PublicLookup, PublicTransport} from '../../lib/importer';
 import type {ObjectStore} from '../../lib/model';
+import {HttpError} from '../../lib/errors';
 import {GOOGLE_FONTS_UA} from '../../src/runtime/google-fonts-url';
+import {busyLoad, chromeTimeout, eventually, stallableClock} from '../unit/load.mjs';
 import {temporaryDirectory} from './temporary';
 
 // Every test here injects DNS and transport: nothing reaches the network.
@@ -21,7 +26,28 @@ function upstream(handler: (url: string, call: number) => Reply | Promise<Reply>
   };
   return {calls, transport};
 }
-const tempStore = async () => new LocalStore(await temporaryDirectory('studio-fonts-'));
+/**
+ * A LocalStore whose put is asked again while the key is locked. LocalStore gives up after 100 tries, about 2 s, and on a
+ * loaded machine another writer of the same key held it longer (#117). Every other error is the store's own answer.
+ */
+class PatientStore extends LocalStore {
+  /** Called each time the store gave up on a locked key. */
+  onBusy: () => Promise<void> = async () => {};
+  override async put(key: string, body: Uint8Array, opts?: Parameters<LocalStore['put']>[2]) {
+    const answer = await eventually(async () => {
+      try {
+        return {written: await super.put(key, body, opts)};
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 503)) return {error};
+        await this.onBusy();
+        throw error;
+      }
+    }, `writing ${key}`, 5_000, {read: busyLoad});
+    if ('error' in answer) throw answer.error;
+    return answer.written;
+  }
+}
+const tempStore = async () => new PatientStore(await temporaryDirectory('studio-fonts-'));
 const woff2 = (size = 64, seed = 0) => { const bytes = Buffer.alloc(size, seed); bytes.write('wOF2', 0, 'latin1'); return bytes; };
 const CSS_URL = 'https://fonts.googleapis.com/css2?family=Archivo:wght@400';
 const fileUrl = (index: number) => `https://fonts.gstatic.com/s/archivo/v19/file${index}.woff2`;
@@ -29,7 +55,8 @@ const face = (index: number, range?: string) => `@font-face { font-family: 'Arch
 const stylesheet = (count: number, range: (index: number) => string | undefined = () => undefined) => Array.from({length: count}, (_, index) => face(index, range(index))).join('\n');
 /** Serves `css` for the stylesheet URL and a small woff2 for every gstatic URL. */
 const googleLike = (css: string, fontBytes = () => woff2()) => (url: string): Reply => url.startsWith('https://fonts.googleapis.com/') ? {status: 200, body: css, headers: {'content-type': 'text/css; charset=utf-8'}} : {status: 200, body: fontBytes(), headers: {'content-type': 'font/woff2'}};
-const options = (store: ObjectStore, transport: PublicTransport, extra: Partial<ResolveGoogleFontOptions> = {}): ResolveGoogleFontOptions => ({store, bucket: 'render', lookup, transport, memory: new FontMemory(), ...extra});
+/** The product gives a resolve 20 s; a loaded machine spent them on the storage alone (#117), and no test here is about that limit. */
+const options = (store: ObjectStore, transport: PublicTransport, extra: Partial<ResolveGoogleFontOptions> = {}): ResolveGoogleFontOptions => ({store, bucket: 'render', lookup, transport, memory: new FontMemory(), deadline: Date.now() + chromeTimeout(20_000), ...extra});
 const ok = (result: FontResolution) => { assert.equal(result.status, 'ok', JSON.stringify({...result, body: undefined})); return result as Extract<FontResolution, {status: 'ok'}>; };
 
 class CountingStore implements ObjectStore {
@@ -200,14 +227,26 @@ test('a stylesheet listing exactly 64 files downloads all of them', async () => 
 
 test('eager downloads stop at 8 MB and mark the entry partial', async () => {
   const store = await tempStore();
-  const google = upstream(googleLike(stylesheet(3), () => woff2(3 * 1024 * 1024)));
+  const file = woff2(3 * 1024 * 1024);
+  const google = upstream(googleLike(stylesheet(3), () => file));
+  // The files have the same bytes, so the same object: one download waits for the lock of the other's write, held here
+  // until the store has given up on it once.
+  const lock = join(store.root, `fonts/v1/objects/${createHash('sha256').update(file).digest('hex')}.lock`);
+  await mkdir(lock, {recursive: true});
+  let refused = 0;
+  store.onBusy = async () => { refused += 1; if (refused === 1) await rmdir(lock); };
   const entry = ok(await resolveGoogleFont(CSS_URL, options(store, google.transport)));
+  assert.ok(refused >= 1, 'the store was busy');
   assert.equal(entry.partial, true);
   assert.equal((await store.list('fonts/v1/index/')).length, 3, 'the stylesheet and two 3 MB files; the third would pass 8 MB');
 });
 
-test('a SHA-256 mismatch on read gives unavailable', async () => {
+test('a SHA-256 mismatch on read gives unavailable', async t => {
   const store = await tempStore();
+  // The storage's first answer takes longer than the product's own 20 s for a whole resolve.
+  const {stall} = stallableClock(t);
+  const read = store.get.bind(store);
+  store.get = async key => { stall(25_000); store.get = read; return read(key); };
   const google = upstream(() => ({status: 200, body: '/* fixture */'}));
   const first = ok(await resolveGoogleFont(CSS_URL, options(store, google.transport)));
   // Same length, different bytes: only the SHA-256 check can notice.

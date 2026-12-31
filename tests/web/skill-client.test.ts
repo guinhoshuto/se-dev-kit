@@ -8,6 +8,7 @@ import {dirname, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
+import {busyLoad, eventually} from '../unit/load.mjs';
 import {artifactName, buildSnapshot, configCatalog, DEFAULT_ORIGIN, fontIssues, main, normalizeOrigin, originLimits, studioFetch} from '../../skills/se-widget-studio/scripts/studio-client.mjs';
 
 const exec = promisify(execFile);
@@ -636,16 +637,15 @@ test('open-editor opens a verify-hosted access file through the system opener wi
     const bin = join(root, 'bin');
     const opened = join(root, 'opened.txt');
     await mkdir(bin);
-    // A system opener that records the address it was given instead of starting a browser.
-    for (const name of ['open', 'xdg-open']) await writeFile(join(bin, name), `#!/bin/sh\nprintf '%s' "$1" > '${opened}'\n`, {mode: 0o755});
+    // A system opener that records the address it was given instead of starting a browser. It runs detached, and a loaded
+    // machine starts it late: past the 5 s this test waited until #117.
+    for (const name of ['open', 'xdg-open']) await writeFile(join(bin, name), `#!/bin/sh\nsleep 5.5\nprintf '%s' "$1" > '${opened}'\n`, {mode: 0o755});
     const access = join(root, 'access.private.json');
     await writeFile(access, JSON.stringify({schemaVersion: 1, purpose: 'hosted-verification', origin: 'https://studio.example', projectId: 'project-test', revisionId: 'revision-test', token: TEST_TOKEN}), {mode: 0o600});
     const {stdout, stderr} = await exec(process.execPath, [script, 'open-editor', '--access', access], {env: {...process.env, PATH: `${bin}:${process.env.PATH}`}});
     assert.deepEqual(JSON.parse(stdout), {status: 'opened', projectId: 'project-test'});
     assert.ok(!stdout.includes(TEST_TOKEN) && !stderr.includes(TEST_TOKEN), 'the key is never printed');
-    // The opener runs detached; give it a moment to write.
-    for (let attempt = 0; attempt < 100 && !(await stat(opened).then(() => true, () => false)); attempt += 1) await new Promise(done => setTimeout(done, 50));
-    assert.equal(await readFile(opened, 'utf8'), `https://studio.example/p/project-test#key=${TEST_TOKEN}`);
+    await eventually(async () => assert.equal(await readFile(opened, 'utf8'), `https://studio.example/p/project-test#key=${TEST_TOKEN}`), 'the address the opener records', 5_000, {read: busyLoad});
     await assert.rejects(main(['status', '--access', access]), /Access bundle has an unsupported format\./);
   } finally {
     await rm(root, {recursive: true, force: true});

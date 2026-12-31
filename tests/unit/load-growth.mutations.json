@@ -107,8 +107,8 @@
     },
     {
       "file": "tests/integration/stylesheet-readiness.test.mjs",
-      "from": "chromeTimeout(60_000)",
-      "to": "chromeTimeout(30_000)",
+      "from": "chromeTimeout(120_000)",
+      "to": "chromeTimeout(60_000)",
       "test": "tests/unit/load.test.mjs",
       "name": "^no integration test has a fixed timeout"
     }

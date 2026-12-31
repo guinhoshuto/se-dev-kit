@@ -9,7 +9,7 @@ import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import test from "node:test";
 
-import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {checkOpenedFonts, frameEvents, openScene, runScenarios} from "../../dist/scenarios/runner.js";
@@ -17,6 +17,7 @@ import {DEFAULT_FIXED_TIME} from "../../dist/scenarios/state.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {compileVariantTutorial} from "../../dist/tutorial/variant.js";
 import {chromeTimeout, eventually} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const fixtures = fileURLToPath(new URL("../fixtures/fonts/", import.meta.url));
 const FACES = {Alpha: await readFile(join(fixtures, "Unbounded-400.woff2")), Beta: await readFile(join(fixtures, "Unbounded-700.woff2"))};
@@ -62,10 +63,10 @@ async function widget(t, {html, css = "", js = "", fields, fieldUpdate, ready, v
 async function openStill(t, project) {
   const executablePath = await browserPath(t);
   if (!executablePath) return undefined;
-  const {browser} = await launchStudioBrowser({browserPath: executablePath});
+  const {browser} = await launchChrome({browserPath: executablePath});
   const server = await startStudioServer(project, {port: 0, watch: false});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const opened = await openScene(project, server, browser, project.scenes.find((item) => item.id === "still").value, {fontRoute});
@@ -289,8 +290,8 @@ test("a tutorial setField on a widget that reads fields only on load: reload sho
   // The same video in event mode: the widget never sees the change, which is why reload is the default.
   const event = await renderTutorial(t, executablePath, "event");
   // One Chrome at a time: the frames are decoded after both renders closed theirs.
-  const {browser} = await launchStudioBrowser({browserPath: executablePath});
-  t.after(() => browser.close());
+  const {browser} = await launchChrome({browserPath: executablePath});
+  t.after(() => closeStudioBrowser(browser));
   const page = await browser.newPage();
 
   assert.deepEqual(reload.entry.fieldUpdate, {mode: "reload", updates: [{atMs: reload.atMs, virtualMs: 48}]});

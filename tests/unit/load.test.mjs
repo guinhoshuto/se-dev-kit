@@ -3,7 +3,7 @@ import {readFile, readdir} from "node:fs/promises";
 import test from "node:test";
 
 import {CLEANUP_TIMEOUT_MS, LAUNCH_RETRIES, LAUNCH_TIMEOUT_MS} from "../../dist/capture/browser.js";
-import {chromeTimeout, eventually, underLoad, withinLoad} from "./load.mjs";
+import {busyLoad, chromeTimeout, eventually, stallableClock, underLoad, withinLoad} from "./load.mjs";
 
 test("underLoad keeps a deadline below one runnable process per core", () => {
   assert.equal(underLoad(2500, {load: 0, cores: 8}), 2500);
@@ -88,15 +88,36 @@ test("chromeTimeout counts at least 3 per core, the machine check's limit, and g
   assert.ok(chromeTimeout(1000) >= 3000, "from the machine's own load");
 });
 
+test("busyLoad reads at least 3 per core for a wait, and the machine's own load above that", async () => {
+  assert.deepEqual(busyLoad({load: 9.6, cores: 8}), {load: 24, cores: 8});
+  assert.deepEqual(busyLoad({load: 57, cores: 8}), {load: 57, cores: 8});
+  const {load, cores} = busyLoad();
+  assert.ok(load >= 3 * cores, `load ${load} on ${cores} cores`);
+});
+
+test("stallableClock moves Date.now on by each stall and puts it back after the test", async (t) => {
+  const own = Date.now;
+  const hooks = [];
+  const {stall} = stallableClock({after: (hook) => hooks.push(hook)});
+  t.after(() => { Date.now = own; });
+  const before = Date.now();
+  stall(60_000);
+  stall(5_000);
+  assert.ok(Date.now() - before >= 65_000);
+  for (const hook of hooks) hook();
+  assert.equal(Date.now, own);
+});
+
 /**
  * What is wrong with the timeouts of the tests in `directory`'s files ending in `suffix`, and how many tests it read.
  * `select` picks the tests to check by their name as written; `startsChrome` says, from a test's block, whether it
  * starts Chrome and so needs a `chromeTimeout(ms)` that leaves room for a retried launch; `inBody` also refuses a
  * literal non-zero `timeout:` anywhere in a test's block (a Playwright wait whose deadline `withinLoad` should own).
+ * `startMs` is the limit of one start of Chrome on an idle machine.
  */
-async function timeoutProblems(directory, suffix, {select = () => true, startsChrome, inBody = false}) {
+async function timeoutProblems(directory, suffix, {select = () => true, startsChrome, startMs, inBody = false}) {
   // The 5_000 is the launcher's unexported LAUNCH_GRACE_MS; the 30 s are for the test itself.
-  const room = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS) + 30_000;
+  const room = (LAUNCH_RETRIES + 1) * (startMs + 5_000 + CLEANUP_TIMEOUT_MS) + 30_000;
   const wrong = [];
   let found = 0;
   for (const file of (await readdir(directory)).filter((name) => name.endsWith(suffix))) {
@@ -127,7 +148,9 @@ async function timeoutProblems(directory, suffix, {select = () => true, startsCh
 // Issue #91: 17 of the 19 integration files gave their tests a fixed timeout, and one of them stopped the gate.
 test("no integration test has a fixed timeout, and one that starts Chrome in its body leaves room for a retried launch", async () => {
   const {wrong, found} = await timeoutProblems(new URL("../integration/", import.meta.url), ".test.mjs", {
-    startsChrome: (block) => /\b(?:detectBrowser|launchStudioBrowser|renderRecipe)\(/.test(block),
+    startsChrome: (block) => /\b(?:detectBrowser|launchStudioBrowser|launchChrome|renderRecipe)\(/.test(block),
+    // tests/integration/launch-chrome.mjs
+    startMs: chromeTimeout(LAUNCH_TIMEOUT_MS, {load: 0, cores: 8}),
   });
   assert.deepEqual(wrong, []);
   assert.ok(found >= 130, `found ${found} tests; the search no longer finds them`);
@@ -139,8 +162,44 @@ test("no [browser] test in tests/web has a fixed timeout, and each leaves room f
   const {wrong, found} = await timeoutProblems(new URL("../web/", import.meta.url), ".test.ts", {
     select: (name) => name.startsWith("[browser] "),
     startsChrome: () => true,
+    startMs: LAUNCH_TIMEOUT_MS,
     inBody: true,
   });
   assert.deepEqual(wrong, []);
   assert.ok(found >= 12, `found ${found} [browser] tests; the search no longer finds them`);
+});
+
+/** Each line of a file in `folders` that `unwanted` picks, as `file:line`, and how many lines `wanted` matches. */
+async function linesOf(folders, unwanted, wanted) {
+  const found = {unwanted: [], wanted: 0};
+  for (const folder of folders) {
+    const directory = new URL(folder, import.meta.url);
+    for (const file of (await readdir(directory)).filter((name) => /\.(?:mjs|ts)$/.test(name))) {
+      for (const [index, line] of (await readFile(new URL(file, directory), "utf8")).split("\n").entries()) {
+        if (unwanted(line, file)) found.unwanted.push(`${file}:${index + 1}`);
+        if (wanted.test(line)) found.wanted += 1;
+      }
+    }
+  }
+  return found;
+}
+
+// Issue #117: in a hook, a bare `browser.close()` that never answered used up the runner's 120 s and left Chrome running,
+// so a test that had passed failed, and the suite with it.
+test("no test closes Chrome without a limit: closeStudioBrowser kills one that does not answer", async () => {
+  // browser.test.mjs puts a limit of its own around the one close it makes itself.
+  const {unwanted, wanted} = await linesOf(["../integration/", "../web/"], (line) => /\bbrowser\.close\(\)/.test(line.replace("waits.browserClose(browser.close())", "")), /\bcloseStudioBrowser\(/);
+  assert.deepEqual(unwanted, []);
+  assert.ok(wanted >= 40, `found ${wanted} closes; the search no longer finds them`);
+});
+
+// Issue #117: seven tests of one run missed the product's fixed 30 s, twice each.
+test("an integration test starts Chrome with launchChrome, whose limit follows the load", async () => {
+  // A `before` hook has 120 s, less than two starts of launchChrome may take, and the dispatch test has a wait of its own.
+  const exempt = (line, file) => file === "launch-chrome.mjs" || /^se-editor-(?:account|update\.test)\.mjs$/.test(file) || line.includes("waits.launch(launchStudioBrowser(");
+  const {unwanted, wanted} = await linesOf(["../integration/"], (line, file) => /\blaunchStudioBrowser\(/.test(line) && !exempt(line, file), /\blaunchChrome\(/);
+  assert.deepEqual(unwanted, []);
+  assert.ok(wanted >= 30, `found ${wanted} starts; the search no longer finds them`);
+  // The render helper of font-readiness, where three of the seven were, hands renderRecipe a Chrome started that way.
+  assert.match(await readFile(new URL("../integration/font-readiness.test.mjs", import.meta.url), "utf8"), /const chrome = await launchChrome\([^]*?renderRecipe\([^]*?\bbrowser: chrome,/);
 });

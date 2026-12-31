@@ -4,11 +4,12 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 
-import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
 import {frameEvents, openScene} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 // A 1x1 PNG: the relative url() that must keep resolving next to the substituted CSS.
 const DOT_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
@@ -90,7 +91,7 @@ test("a capture shows the theme value of {{title}} in HTML and JS and of {title}
     output: {width: 320, height: 240, format: "png"}
   };
   const server = await startStudioServer(project, {port: 0, watch: false});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   try {
     const opened = await openScene(project, server, browser, scene);
     try {
@@ -121,7 +122,7 @@ test("a capture shows the theme value of {{title}} in HTML and JS and of {title}
       await opened.context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   }
 });

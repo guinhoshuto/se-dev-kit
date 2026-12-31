@@ -14,11 +14,12 @@ import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import test from "node:test";
 
-import {createIsolatedContext, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, createIsolatedContext, detectBrowser} from "../../dist/capture/browser.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {decodePng} from "../../scripts/verify-hosted.mjs";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const FIXTURE = new URL("../fixtures/two-copies/", import.meta.url);
 const FILES = {
@@ -85,7 +86,7 @@ test("two copies of a widget loaded 700 ms apart draw the same frame only on the
     return;
   }
   const fixture = await startFixtureServer();
-  const {browser} = await launchStudioBrowser({});
+  const {browser} = await launchChrome({});
   try {
     const context = await createIsolatedContext({browser, allowedOrigins: [fixture.origin], viewport: {width: 960, height: 270}});
     try {
@@ -107,7 +108,7 @@ test("two copies of a widget loaded 700 ms apart draw the same frame only on the
       await context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await fixture.close();
   }
 });

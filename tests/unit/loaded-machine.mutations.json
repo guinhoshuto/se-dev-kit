@@ -1,0 +1,111 @@
+{
+  "mutations": [
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "    if (writer.stop) return;\n",
+      "to": "",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch still pending as the wait ends, with no process"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "assert.equal(asked.launches, 2);",
+      "to": "assert.equal((await startedPids()).length, 2);",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch fails with BROWSER_LAUNCH_TIMEOUT only when"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: 1_000, cleanupTimeoutMs: PATIENT_CLEANUP_MS, onLaunchRetry",
+      "to": "launchTimeoutMs: 1_000, onLaunchRetry",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch fails with BROWSER_LAUNCH_TIMEOUT only when"
+    },
+    {
+      "file": "tests/integration/launch-chrome.mjs",
+      "from": "launchTimeoutMs: chromeTimeout(limitMs)",
+      "to": "launchTimeoutMs: limitMs",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^launchChrome gives a start at least three times"
+    },
+    {
+      "file": "tests/integration/field-update.test.mjs",
+      "from": "    await closeStudioBrowser(browser);\n",
+      "to": "    await browser.close();\n",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no test closes Chrome without a limit"
+    },
+    {
+      "file": "tests/integration/field-update.test.mjs",
+      "from": "t.after(() => closeStudioBrowser(browser));",
+      "to": "t.after(() => browser.close());",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no test closes Chrome without a limit"
+    },
+    {
+      "file": "tests/integration/tutorial.test.mjs",
+      "from": "    await closeStudioBrowser(browser);\n",
+      "to": "    await browser.close();\n",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no test closes Chrome without a limit",
+      "occurrences": 6
+    },
+    {
+      "file": "tests/web/preview-fonts-browser.test.ts",
+      "from": "await closeStudioBrowser(browser);",
+      "to": "await browser.close();",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no test closes Chrome without a limit",
+      "occurrences": 4
+    },
+    {
+      "file": "tests/integration/animation-timeline.test.mjs",
+      "from": "await launchChrome({",
+      "to": "await launchStudioBrowser({",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^an integration test starts Chrome with launchChrome"
+    },
+    {
+      "file": "tests/integration/font-readiness.test.mjs",
+      "from": "      browser: chrome,\n",
+      "to": "      browserPath: context.browserPath,\n",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^an integration test starts Chrome with launchChrome"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "stalledMs += ms;",
+      "to": "stalledMs = ms;",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^stallableClock moves Date.now on"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "  t.after(() => { Date.now = now; });\n",
+      "to": "",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^stallableClock moves Date.now on"
+    },
+    {
+      "file": "tests/web/fonts.test.ts",
+      "from": "        if (!(error instanceof HttpError && error.status === 503)) return {error};\n",
+      "to": "        if (error) return {error};\n",
+      "test": "tests/web/fonts.test.ts",
+      "name": "^eager downloads stop at 8 MB"
+    },
+    {
+      "file": "tests/web/fonts.test.ts",
+      "from": ", deadline: Date.now() + chromeTimeout(20_000)",
+      "to": "",
+      "test": "tests/web/fonts.test.ts",
+      "name": "^a SHA-256 mismatch on read"
+    },
+    {
+      "file": "tests/web/skill-client.test.ts",
+      "from": "'the address the opener records', 5_000, {read: busyLoad}",
+      "to": "'the address the opener records', 5_000, {read: () => ({load: 0, cores: 8})}",
+      "test": "tests/web/skill-client.test.ts",
+      "name": "^open-editor opens a verify-hosted access file"
+    }
+  ]
+}

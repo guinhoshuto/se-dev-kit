@@ -8,11 +8,12 @@ import {join} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import test from "node:test";
 
-import {closeStudioBrowser, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {encodePng} from "../../dist/capture/png.js";
 import {renderThumbnail} from "../../dist/capture/renderer.js";
 import {decodePng} from "../../scripts/verify-hosted.mjs";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const IDLE_MS = 1_500;
 
@@ -51,7 +52,7 @@ test("a thumbnail shorter than 88 px comes out at its exact size from a page lef
     return;
   }
   const {directory, path} = await thumbnailFolder(t, rowsPng(120, 90));
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(() => closeStudioBrowser(browser));
   for (const [width, height] of [[64, 48], [80, 60]]) {
     const target = join(directory, `thumb-${height}.png`);
@@ -70,7 +71,7 @@ test("a thumbnail of the source's own size has the source's exact pixels, down t
   const [width, height] = [80, 60];
   const source = rowsPng(width, height);
   const {directory, path} = await thumbnailFolder(t, source);
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   t.after(() => closeStudioBrowser(browser));
   const target = join(directory, "thumb.png");
   await renderThumbnail(browser, path, directory, target, {width, height, fit: "fill"}, new Set());

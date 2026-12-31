@@ -10,11 +10,12 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 
-import {CLEANUP_TIMEOUT_MS, CLOSE_TIMEOUT_MS, LAUNCH_RETRIES, LAUNCH_TIMEOUT_MS, detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {CLEANUP_TIMEOUT_MS, CLOSE_TIMEOUT_MS, LAUNCH_RETRIES, LAUNCH_TIMEOUT_MS, closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {loadProject} from "../../dist/config/load.js";
 import {SETTLE_DEADLINE_MS, assertTimelineFrozen, captureHostDispatch, openScene, runScenarios, sampleFrameAnimations} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const realSleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 /** The value, or the error's code and message: a refusal is compared by assertion instead of failing the test as an exception. */
@@ -43,10 +44,10 @@ async function studio(t, project) {
     t.skip("No compatible local Chromium executable is installed; the Studio must not download one implicitly.");
     return undefined;
   }
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   const server = await startStudioServer(project, {port: 0, watch: false});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   return async () => {
@@ -108,7 +109,7 @@ test("these tests' timeout grows with the load, and idle it covers their waits a
   const idle = testTimeout({load: 0, cores: 8});
   assert.ok(testTimeout({load: 200, cores: 8}) > testTimeout({load: 24, cores: 8}), "larger at load 200 than at 24 on 8 cores");
   // Unexported: the launcher's 5 s of grace, Playwright's 30 s for a navigation, and the 10 s of a widget's default `ready`.
-  const launch = (LAUNCH_RETRIES + 1) * (LAUNCH_TIMEOUT_MS + 5_000 + CLEANUP_TIMEOUT_MS);
+  const launch = (LAUNCH_RETRIES + 1) * (chromeTimeout(LAUNCH_TIMEOUT_MS, {load: 0, cores: 8}) + 5_000 + CLEANUP_TIMEOUT_MS);
   const scene = 30_000 + 10_000 + SETTLE_DEADLINE_MS;
   const waits = launch + 2 * scene + CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS;
   assert.ok(idle > waits, `${idle} ms cover a retried launch, two scenes and the close (${waits} ms)`);

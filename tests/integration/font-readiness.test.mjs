@@ -10,12 +10,13 @@ import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import test from "node:test";
 
-import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {renderRecipe} from "../../dist/capture/renderer.js";
 import {loadProject} from "../../dist/config/load.js";
 import {captureHostDispatch, captureHostSettle, captureHostUpdateFields, checkOpenedFonts, openScene} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {chromeTimeout, eventually} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 const fixtures = fileURLToPath(new URL("../fixtures/fonts/", import.meta.url));
 const FONT_400 = await readFile(join(fixtures, "Unbounded-400.woff2"));
@@ -105,16 +106,22 @@ const VIDEO = {
 };
 
 async function render(context, widget, recipe, fontRoute) {
-  const result = await renderRecipe(widget.project, recipe, {
-    outputRoot: widget.outputRoot,
-    browserPath: context.browserPath,
-    // Frames are compared by hash; no encode is needed.
-    ffmpegPath: join(widget.outputRoot, "missing-ffmpeg"),
-    allowIntermediate: true,
-    ...(fontRoute ? {fontRoute} : {})
-  });
-  const manifest = JSON.parse(await readFile(result.manifestPath, "utf8"));
-  return manifest.artifacts[0];
+  // renderRecipe starts a Chrome of its own under the product's fixed limit.
+  const chrome = await launchChrome({browserPath: context.browserPath});
+  try {
+    const result = await renderRecipe(widget.project, recipe, {
+      outputRoot: widget.outputRoot,
+      browser: chrome,
+      // Frames are compared by hash; no encode is needed.
+      ffmpegPath: join(widget.outputRoot, "missing-ffmpeg"),
+      allowIntermediate: true,
+      ...(fontRoute ? {fontRoute} : {})
+    });
+    const manifest = JSON.parse(await readFile(result.manifestPath, "utf8"));
+    return manifest.artifacts[0];
+  } finally {
+    await closeStudioBrowser(chrome.browser);
+  }
 }
 
 async function browserContext(t) {
@@ -244,7 +251,7 @@ test("a family change through updateFields shows at once, and re-applying it giv
     fields: {font: {type: "googleFont", label: "Font", value: "Unbounded"}}
   });
   const reference = await fontWidget(t, {html: '<h1 id="t" style="font-family:\'Studio Display\'">Studio</h1>', css: `${LOCAL_FACES_CSS}${css}`});
-  const {browser} = await launchStudioBrowser({browserPath: context.browserPath});
+  const {browser} = await launchChrome({browserPath: context.browserPath});
   const googleServer = await startStudioServer(google.project, {port: 0, watch: false});
   const referenceServer = await startStudioServer(reference.project, {port: 0, watch: false});
   const stage = (opened) => opened.page.locator("#capture-stage").screenshot();
@@ -270,7 +277,7 @@ test("a family change through updateFields shows at once, and re-applying it giv
       await opened.context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await googleServer.close();
     await referenceServer.close();
   }
@@ -325,7 +332,7 @@ window.swapFont = () => {
     if (url === GOOGLE_UNBOUNDED) await new Promise((resolve) => setTimeout(resolve, 1_500));
     return fixture.route(url);
   };
-  const {browser} = await launchStudioBrowser({browserPath: context.browserPath});
+  const {browser} = await launchChrome({browserPath: context.browserPath});
   const server = await startStudioServer(widget.project, {port: 0, watch: false});
   try {
     const opened = await openScene(widget.project, server, browser, widget.project.scenes[0].value, {fontRoute: route});
@@ -341,7 +348,7 @@ window.swapFont = () => {
       await opened.context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   }
 });
@@ -353,7 +360,7 @@ test("a settle past its real-time deadline fails with FONT_SETTLE_TIMEOUT instea
     html: "<h1>Studio</h1>",
     js: 'window.addEventListener("onEventReceived", () => { const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "https://fonts.googleapis.com/css2?family=Hanging"; document.head.append(link); });'
   });
-  const {browser} = await launchStudioBrowser({browserPath: context.browserPath});
+  const {browser} = await launchChrome({browserPath: context.browserPath});
   const server = await startStudioServer(widget.project, {port: 0, watch: false});
   try {
     const opened = await openScene(widget.project, server, browser, widget.project.scenes[0].value, {fontRoute: fixtureFontRoute({hang: "Hanging"}).route});
@@ -368,7 +375,7 @@ test("a settle past its real-time deadline fails with FONT_SETTLE_TIMEOUT instea
       await opened.context.close();
     }
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   }
 });
@@ -487,7 +494,7 @@ test("with real timers, settle reports a CSP-refused stylesheet and an expired f
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const {browser} = await launchStudioBrowser({browserPath: context.browserPath});
+  const {browser} = await launchChrome({browserPath: context.browserPath});
   const probe = (budgetMs) => async ({budget}) => {
     const {watchStylesheets, settle} = await import("/dist/runtime/frame.js");
     watchStylesheets();
@@ -516,7 +523,7 @@ test("with real timers, settle reports a CSP-refused stylesheet and an expired f
     assert.ok(expired.elapsed >= 750 && expired.elapsed < 3_000, `settled after ${expired.elapsed} ms`);
     assert.deepEqual(expired.report.families.map(({family, status, reason}) => ({family, status, reason})), [{family: "Probe Face", status: "fallback", reason: "timeout"}]);
   } finally {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await new Promise((resolve) => server.close(resolve));
   }
 });

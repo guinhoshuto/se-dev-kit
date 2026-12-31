@@ -7,12 +7,13 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 
-import {detectBrowser, launchStudioBrowser} from "../../dist/capture/browser.js";
+import {closeStudioBrowser, detectBrowser} from "../../dist/capture/browser.js";
 import {loadFixtures} from "../../dist/config/catalog.js";
 import {loadProject} from "../../dist/config/load.js";
 import {frameEvents, openScene} from "../../dist/scenarios/runner.js";
 import {startStudioServer} from "../../dist/server/server.js";
 import {chromeTimeout} from "../unit/load.mjs";
+import {launchChrome} from "./launch-chrome.mjs";
 
 // An inline script in the HTML runs before the widget JS, as in StreamElements; both use `$`. jQuery 3
 // runs a `$(fn)` callback from a timer, which a capture's paused clock runs once it advances.
@@ -52,10 +53,10 @@ test("the widget frame loads jQuery 3.3.1 before the widget's HTML scripts, and 
   project.fixtures.push(...(await loadFixtures(root, "fixtures/*.json")));
   const viewport = {width: 200, height: 100};
   const scene = (fixture) => ({schemaVersion: 1, id: fixture, name: fixture, fixture, viewport, output: {...viewport, format: "png"}, background: {id: "dark", color: "#10172b"}});
-  const {browser} = await launchStudioBrowser({browserPath: detection.executablePath});
+  const {browser} = await launchChrome({browserPath: detection.executablePath});
   const server = await startStudioServer(project, {port: 0, watch: false});
   t.after(async () => {
-    await browser.close();
+    await closeStudioBrowser(browser);
     await server.close();
   });
   const problems = [];
