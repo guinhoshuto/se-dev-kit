@@ -40,7 +40,7 @@ test("AGENTS.md step 2 waits for the end line lancar_job.py prints, in one backg
 // runner waits for that check before each browser suite, and since #46 again after such a launch.
 test("AGENTS.md says the gate's runner waits for the machine check, so nothing goes in front of npm run gate", () => {
   assert.doesNotMatch(step, /No step waits for the machine check/);
-  assert.ok(step.includes("Nothing goes in front of `npm run gate`: its runner already waits for the machine check before each browser suite, and again after a Chrome launch that runs out of its 30 s twice"), "step 2 does not say the runner waits for the machine check");
+  assert.ok(step.includes("Nothing goes in front of `npm run gate`: its runner already waits for the machine check before each browser suite, and again after a Chrome launch that runs out of its limit twice"), "step 2 does not say the runner waits for the machine check");
   const tests = agents.split("\n").find((line) => line.startsWith("- `npm test` runs"));
   assert.ok(tests?.includes("When that second launch runs out too, the runner asks the machine check again: told to wait, it gives the render slot back, waits as it does before a browser suite, and runs that test file again, at most twice, its summary and the history naming the wait; told the machine is free, the suite fails."), "the npm test paragraph does not say what a launch that times out twice does");
   const gate = readFileSync(resolve(import.meta.dirname, "../../scripts/gate.mjs"), "utf8");

@@ -191,7 +191,7 @@
     },
     {
       "file": "AGENTS.md",
-      "from": "Nothing goes in front of `npm run gate`: its runner already waits for the machine check before each browser suite, and again after a Chrome launch that runs out of its 30 s twice, and",
+      "from": "Nothing goes in front of `npm run gate`: its runner already waits for the machine check before each browser suite, and again after a Chrome launch that runs out of its limit twice, and",
       "to": "No step waits for the machine check, and",
       "test": "tests/unit/agents-gate-launch.test.mjs"
     },
