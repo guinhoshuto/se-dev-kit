@@ -9,22 +9,15 @@
     },
     {
       "file": "tests/unit/browser-lifecycle.test.mjs",
-      "from": "const launchTimeoutMs = chromeTimeout(1_000);",
-      "to": "const launchTimeoutMs = 1_000;",
-      "test": "tests/unit/browser-lifecycle.test.mjs",
-      "name": "^a launch still pending as the wait ends, with no process"
-    },
-    {
-      "file": "tests/unit/browser-lifecycle.test.mjs",
-      "from": "assert.equal(asked.launches, 2);",
+      "from": "assert.equal(counted.launches, 2);",
       "to": "assert.equal((await startedPids()).length, 2);",
       "test": "tests/unit/browser-lifecycle.test.mjs",
       "name": "^a launch fails with BROWSER_LAUNCH_TIMEOUT only when"
     },
     {
       "file": "tests/unit/browser-lifecycle.test.mjs",
-      "from": "launchTimeoutMs: 1_000, cleanupTimeoutMs: PATIENT_CLEANUP_MS, onLaunchRetry",
-      "to": "launchTimeoutMs: 1_000, onLaunchRetry",
+      "from": "launchTimeoutMs: RUNS_OUT_MS, cleanupTimeoutMs: patience(), onLaunchRetry",
+      "to": "launchTimeoutMs: RUNS_OUT_MS, onLaunchRetry",
       "test": "tests/unit/browser-lifecycle.test.mjs",
       "name": "^a launch fails with BROWSER_LAUNCH_TIMEOUT only when"
     },

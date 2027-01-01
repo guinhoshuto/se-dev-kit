@@ -1,0 +1,39 @@
+{
+  "mutations": [
+    {
+      "file": "tests/web/job-report.ts",
+      "from": "if (check.status !== 'passed') lines.push",
+      "to": "if (!check) lines.push",
+      "test": "tests/web/jobs.test.ts",
+      "name": "^a job that failed names each check"
+    },
+    {
+      "file": "tests/web/job-report.ts",
+      "from": "if (noted.get(id) !== step) steps.push",
+      "to": "if (!step) steps.push",
+      "test": "tests/web/jobs.test.ts",
+      "name": "^jobs that run past their limit"
+    },
+    {
+      "file": "tests/web/job-report.ts",
+      "from": "try {process.kill(pid, 'SIGKILL');}",
+      "to": "try {process.kill(pid, 0);}",
+      "test": "tests/web/jobs.test.ts",
+      "name": "^jobs that run past their limit"
+    },
+    {
+      "file": "tests/web/jobs.test.ts",
+      "from": "chromeTimeout(100_000, at)",
+      "to": "chromeTimeout(120_000, at)",
+      "test": "tests/web/jobs.test.ts",
+      "name": "^jobs that run past their limit"
+    },
+    {
+      "file": "tests/web/job-report.ts",
+      "from": "all.filter(({pid}) => !earlier?.has(pid))",
+      "to": "all",
+      "test": "tests/web/jobs.test.ts",
+      "name": "^jobs that run past their limit"
+    }
+  ]
+}

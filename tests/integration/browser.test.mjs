@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import {mkdtemp, mkdir, rm, writeFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
-import {tmpdir} from "node:os";
+import {syncBuiltinESMExports} from "node:module";
+import os, {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 
@@ -19,7 +20,7 @@ import {loadProject} from "../../dist/config/load.js";
 import {SETTLE_DEADLINE_MS, captureHostDispatch, captureHostUpdateFields, frameEvents, openScene} from "../../dist/scenarios/runner.js";
 import {createDefaultScene} from "../../dist/scenarios/state.js";
 import {startStudioServer} from "../../dist/server/server.js";
-import {chromeTimeout, withinLoad} from "../unit/load.mjs";
+import {busyLoad, chromeTimeout, withinLoad} from "../unit/load.mjs";
 import {launchChrome} from "./launch-chrome.mjs";
 
 const exampleRoot = fileURLToPath(new URL("../../examples/basic-chat/", import.meta.url));
@@ -41,8 +42,12 @@ const DISPATCH_WAITS = {
   browserClose: ["closing the browser", CLOSE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS],
   serverClose: ["closing the Studio server", 5_000]
 };
-/** One function per wait, which takes the promise to wait for; `read` simulates the machine's load. */
-const dispatchWaits = (read) => Object.fromEntries(Object.entries(DISPATCH_WAITS).map(([name, [label, ms]]) =>
+/**
+ * One function per wait, which takes the promise to wait for; `read` simulates the machine's load. Without it a wait lasts
+ * at least 3x its `ms`: on 2026-12-31 Chrome took more than 15 s to close at load 5.6 to 6.7 on 8 cores, in a test of 1 to
+ * 17 s that had already taken 38 (#133).
+ */
+const dispatchWaits = (read = busyLoad) => Object.fromEntries(Object.entries(DISPATCH_WAITS).map(([name, [label, ms]]) =>
   [name, (promise) => withinLoad(promise, label, ms, {read})]));
 const dispatchTimeout = (at) => chromeTimeout(120_000 + LAUNCH_MS, at);
 
@@ -86,6 +91,19 @@ test("each wait of the dispatch test reads the load when it begins, not when the
     load = 0;
     assert.equal(await hung(3 * ms - 1), "pending", `${name} began at load 24`);
     assert.equal(await hung(1), `${label} timed out after ${3 * ms}ms (load 24.0 when the wait began, 0.0 when it ended, 8 cores)`);
+  }
+});
+
+test("each wait of the dispatch test lasts three times its idle deadline at the load of 2026-12-31, which did not show the stall", async (t) => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const {loadavg} = os;
+  t.after(() => { os.loadavg = loadavg; syncBuiltinESMExports(); });
+  os.loadavg = () => [5.6, 5.6, 5.6];
+  syncBuiltinESMExports();
+  for (const [name, [label, ms]] of Object.entries(DISPATCH_WAITS)) {
+    const hung = begin(t, dispatchWaits()[name]);
+    assert.equal(await hung(3 * ms - 1), "pending", `${name} outlives the ${ms} ms that load 5.6 on 8 cores gives it`);
+    assert.match(await hung(1), new RegExp(`^${label} timed out after ${3 * ms}ms `));
   }
 });
 

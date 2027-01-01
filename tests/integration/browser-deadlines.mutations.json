@@ -58,7 +58,7 @@
     },
     {
       "file": "tests/integration/browser.test.mjs",
-      "from": "const dispatchWaits = (read) => Object",
+      "from": "const dispatchWaits = (read = busyLoad) => Object",
       "to": "const dispatchWaits = (now, at = now(), read = () => at) => Object",
       "test": "tests/integration/browser.test.mjs",
       "name": "^each wait of the dispatch test reads the load when it begins"
@@ -83,6 +83,13 @@
       "to": "chromeTimeout(120_000, at)",
       "test": "tests/integration/browser.test.mjs",
       "name": "^the dispatch test's timeout covers all its waits"
+    },
+    {
+      "file": "tests/integration/browser.test.mjs",
+      "from": "const dispatchWaits = (read = busyLoad) => Object",
+      "to": "const dispatchWaits = (read) => Object",
+      "test": "tests/integration/browser.test.mjs",
+      "name": "^each wait of the dispatch test lasts three times"
     }
   ]
 }

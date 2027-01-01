@@ -229,14 +229,14 @@
       "from": "    if (!folders) void made.then((late) => removeLaunchFolders(late, temporary));\n",
       "to": "",
       "test": "tests/unit/browser-lifecycle.test.mjs",
-      "name": "^a launch whose folders are not made yet as the wait ends"
+      "name": "^a launch whose profile is not made yet as the wait ends"
     },
     {
       "file": "src/capture/browser.ts",
       "from": "removeLaunchFolders(late, temporary)",
       "to": "removeLaunchFolders(late, tmpdir())",
       "test": "tests/unit/browser-lifecycle.test.mjs",
-      "name": "^a launch whose folders are not made yet as the wait ends"
+      "name": "^a launch whose profile is not made yet as the wait ends"
     },
     {
       "file": "src/capture/browser.ts",
