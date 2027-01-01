@@ -43,6 +43,11 @@ test('the import takes 30 seconds of scenario waits and refuses one millisecond 
   assert.equal(importScenario([wait(SCENARIO_MAX_WAIT_MS - 1),wait(1)]),2);
   assert.throws(() => importScenario([wait(SCENARIO_MAX_WAIT_MS),wait(1)]),{status:422,message:'Scenario waits must not exceed 30 seconds.'});
 });
+test('the import keeps a scenario\'s lateSize and refuses a size of zero', () => {
+  const late = (lateSize: unknown) => parseSnapshot({...input,scenarios:[{schemaVersion:1,id:'late',name:'Late',steps:[],lateSize}]}).scenarios[0]!.lateSize;
+  assert.deepEqual(late({width:215,height:320}),{width:215,height:320});
+  assert.throws(() => late({width:0,height:320}),{status:422,message:/scenarios\.0\.lateSize\.width/});
+});
 // #113: a config of 50 scenes and 50 fixtures passed `validate` without a word and was refused here after 1 h 42 min of queue.
 // Both read the same constant now (tests/unit/catalog-limit.test.mjs covers `validate`).
 test('the import takes 48 of each catalog kind and refuses one more', () => {

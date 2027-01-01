@@ -40,7 +40,7 @@ All catalog entries require `schemaVersion: 1`, `id`, and `name`, and accept opt
 | Theme | Required `fieldData` JSON object. |
 | Fixture | Optional JSON objects `channel`, `session`, `fieldData`; optional `recents`, an array of event objects as `onWidgetLoad` passes it (`{}` from older fixtures reads as `[]`); `events` defaults to `[]`. Each event is `{atMs, listener, event}`, with a nonnegative integer timestamp and JSON payload. |
 | Scene | Optional `theme`, `fixture`, `fieldData`, `background`, `viewport`, `output`, `camera`, `crop`, `captureAtMs`. Theme/fixture IDs must exist. |
-| Scenario | Required `steps`; optional `theme`, `fixture`, `scene`. Supported actions are listed below. |
+| Scenario | Required `steps`; optional `theme`, `fixture`, `scene`, `lateSize`. Supported actions are listed below. `lateSize` is `{width, height}`, integers from 1 to 4096: the widget opens at that size and gets the scene's viewport after `onWidgetLoad`, and the test fails when an element keeps its old size ([Late size](CONFIGURATION.md#late-size)). It must fit the scene's viewport and be smaller on at least one side. A deployment older than this key rejects it. |
 | Recipe | Required nonempty `scenes` array; optional `matrix`, `outputs`, `marketplacePreset`, `limit`. Use explicit existing theme IDs in `matrix.themes`; the local CLI's `"*"` theme shorthand is not accepted here. |
 
 Scene and recipe presentation objects use these keys:

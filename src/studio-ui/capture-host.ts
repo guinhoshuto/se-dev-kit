@@ -104,6 +104,13 @@ class CaptureController {
     await this.bridge.start((options.readyTimeoutMs ?? 10_000) + 2_000, options.docKey);
   }
 
+  /** Gives the loaded widget another size, as StreamElements does to a layer after it loads; the stage keeps its own. */
+  resize(size: {width: number; height: number}): void {
+    if (!this.bridge) throw new Error("Capture host is not loaded.");
+    this.wrap.style.width = `${size.width}px`;
+    this.wrap.style.height = `${size.height}px`;
+  }
+
   /**
    * Starts replacing the widget frame with one that loads `fieldData`, as the StreamElements editor
    * does when a field changes; `reloaded()` settles when the new frame is ready. It returns before
