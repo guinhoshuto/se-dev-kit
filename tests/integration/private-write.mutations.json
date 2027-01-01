@@ -1,0 +1,25 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^a tab the editor changes",
+      "from": "refusedTabs: [tab], tabs: report(found)",
+      "to": "refusedTabs: [], tabs: report(found)"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "editor: a widget with code from neither commit",
+      "from": "refusedTabs: unexpected",
+      "to": "refusedTabs: []"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "test": "tests/integration/se-editor-update.test.mjs",
+      "name": "^a missing tab button",
+      "from": "refusedTabs: [tab], error:",
+      "to": "refusedTabs: [], error:"
+    }
+  ]
+}

@@ -36,7 +36,20 @@ export function fingerprint(root) {
   return hash.digest('hex');
 }
 
-export function setup(home, url, duration) {
+export function videoSettings({width = 640, height = 480, fps = 30} = {}) {
+  const values = {width: Number(width), height: Number(height), fps: Number(fps)};
+  for (const [key, limit] of Object.entries({width: 1920, height: 1080, fps: 60})) {
+    const size = key !== 'fps';
+    const n = values[key];
+    if (!Number.isInteger(n) || n < (size ? 32 : 1) || n > limit || (size && n % 2)) {
+      throw new Error('Invalid ' + key + (size ? ': expected an even dimension from 32 to ' : ': expected 1 to ') + limit);
+    }
+  }
+  return values;
+}
+
+export function setup(home, url, duration, video) {
+  const {width, height, fps} = videoSettings(video);
   const root = config(home);
   const save = (path, value) => {
     const file = join(root, path);
@@ -61,12 +74,12 @@ ServerEnabled=false
   save(`basic/profiles/${name}/basic.ini`, `[General]
 Name=${name}
 [Video]
-BaseCX=640
-BaseCY=480
-OutputCX=640
-OutputCY=480
-FPSType=0
-FPSCommon=30
+BaseCX=${width}
+BaseCY=${height}
+OutputCX=${width}
+OutputCY=${height}
+FPSType=1
+FPSInt=${fps}
 [Audio]
 SampleRate=48000
 ChannelSetup=Stereo
@@ -84,7 +97,7 @@ RecTracks=1
     id, versioned_id: id, name: title, uuid: randomUUID(), enabled: true, muted: false, mixers: 1, volume: 1, settings,
   });
   const browser = source('browser_source', 'Fixture', {
-    url, width: 640, height: 480, fps: 30, fps_custom: true, css: '', reroute_audio: true,
+    url, width, height, fps, fps_custom: true, css: '', reroute_audio: true,
   });
   const scene = source('scene', name, {id_counter: 1, items: [{
     name: browser.name, source_uuid: browser.uuid, id: 1, visible: true, pos: {x: 0, y: 0}, scale: {x: 1, y: 1}, align: 5,
@@ -113,7 +126,7 @@ export function signal(samples, frames) {
 
 function measure(file) {
   const decode = args => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, ...args, '-'], {
-    maxBuffer: 128 * 1024 * 1024, timeout: 120000,
+    maxBuffer: 160 * 1024 * 1024, timeout: 120000,
   });
   const pcm = decode(['-map', '0:a:0', '-ac', '1', '-ar', '48000', '-f', 's16le']);
   const gray = decode(['-map', '0:v:0', '-vf', 'scale=160:120:flags=area', '-fps_mode', 'passthrough', '-pix_fmt', 'gray', '-f', 'rawvideo']);
@@ -157,12 +170,25 @@ export function fixtureServer(home, html, assets) {
   return {server, base};
 }
 
+// macOS ps reports cumulative user + system CPU time as [[hours:]minutes:]seconds.hundredths.
+function cpuSample(pid) {
+  const time = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'time='], {encoding: 'utf8', timeout: 2000}).trim();
+  if (!/^(?:\d+:){0,2}\d+(?:\.\d+)?$/.test(time)) throw new Error('OBS CPU time unavailable');
+  return {cpu: time.split(':').reduce((sum, part) => sum * 60 + Number(part), 0), wall: performance.now()};
+}
+
+export function cpuPercent(start, end) {
+  if (!start || !end || end.wall <= start.wall || end.cpu < start.cpu) throw new Error('Missing OBS playback samples');
+  return Number(((end.cpu - start.cpu) * 100000 / (end.wall - start.wall)).toFixed(2));
+}
+
 async function record(home, env, seconds) {
   const child = spawn(OBS, ['--startrecording', '--profile', name, '--collection', name, '--scene', name,
     '--only-bundled-plugins', '--disable-updater', '--disable-shutdown-check', '--disable-missing-files-check'],
   {cwd: dirname(OBS), env, stdio: 'ignore', detached: true});
   await once(child, 'spawn');
   const exit = once(child, 'exit');
+  let start, end;
   let interrupted = false;
   const cancel = () => { interrupted = true; };
   process.on('SIGINT', cancel);
@@ -171,7 +197,9 @@ async function record(home, env, seconds) {
     const limit = Date.now() + (seconds + 100) * 1000;
     while (!interrupted && child.exitCode === null && child.signalCode === null && Date.now() < limit) {
       const state = phase(home);
-      if (state === 'done') return;
+      if (state === 'playing' && !start) start = cpuSample(child.pid);
+      if (start && !end && (state === 'stopping' || state === 'done')) end = cpuSample(child.pid);
+      if (state === 'done') return cpuPercent(start, end);
       if (state === 'refused') break;
       await sleep(200);
     }
@@ -188,7 +216,13 @@ async function record(home, env, seconds) {
   }
 }
 
-async function bench({fixture, assets, out}, seconds) {
+export function writeReport(output, video, cpuPercent, measurements) {
+  const report = {track: 1, ...video, cpuPercent, ...measurements, personalConfigUnchanged: true};
+  writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n', {flag: 'wx'});
+  return report;
+}
+
+async function bench({fixture, assets, out}, seconds, video) {
   if (execFileSync('/bin/ps', ['-ax', '-o', 'comm='], {encoding: 'utf8'}).split('\n').some(x => x.trim().endsWith('/OBS.app/Contents/MacOS/OBS'))) {
     throw new Error('OBS is already running');
   }
@@ -199,18 +233,19 @@ async function bench({fixture, assets, out}, seconds) {
   if (output.startsWith(original + '/') || output === original) throw new Error('Refusing output inside OBS settings');
   mkdirSync(output, {mode: 0o700});
   const file = join(output, 'track-1.mkv');
+  let cpu;
   const home = mkdtempSync(join(tmpdir(), 'studio-obs-'));
   try {
     const {server, base} = fixtureServer(home, html, assets);
     try {
       server.listen(0, '127.0.0.1');
       await once(server, 'listening');
-      const env = setup(home, 'http://127.0.0.1:' + server.address().port + base, seconds);
+      const env = setup(home, 'http://127.0.0.1:' + server.address().port + base, seconds, video);
       const path = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e',
         'ObjC.import("Foundation"); $.NSSearchPathForDirectoriesInDomains(14, 1, true).firstObject.js'],
       {env, encoding: 'utf8', timeout: 10000}).trim();
       if (realpathSync(path) !== realpathSync(join(home, support))) throw new Error('Foundation did not confirm isolation');
-      await record(home, env, seconds);
+      cpu = await record(home, env, seconds);
     } finally {
       server.close();
       server.closeAllConnections();
@@ -222,20 +257,26 @@ async function bench({fixture, assets, out}, seconds) {
     rmSync(home, {recursive: true, force: true, maxRetries: 3});
     if (fingerprint(original) !== before) throw new Error('Personal OBS configuration changed during the test');
   }
-  const report = {track: 1, fps: 30, ...measure(file), personalConfigUnchanged: true};
-  writeFileSync(join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n', {flag: 'wx'});
-  console.log(JSON.stringify(report));
+  const stream = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=width,height,r_frame_rate', '-of', 'json', file], {encoding: 'utf8', timeout: 10000})).streams[0];
+  const [num, den] = stream.r_frame_rate.split('/').map(Number);
+  if (stream.width !== video.width || stream.height !== video.height || num / den !== video.fps) {
+    throw new Error('Recorded video does not match the requested size and frame rate');
+  }
+  console.log(JSON.stringify(writeReport(output, video, cpu, measure(file))));
 }
 
 async function main() {
   const string = {type: 'string'};
-  const {values} = parseArgs({options: {fixture: string, out: string, assets: string, seconds: string, help: {type: 'boolean'}}});
+  const {values} = parseArgs({options: {fixture: string, out: string, assets: string, seconds: string,
+    width: string, height: string, fps: string, help: {type: 'boolean'}}});
   const seconds = Number(values.seconds ?? 5);
   if (values.help || !values.fixture || !values.out || !Number.isInteger(seconds) || seconds < 1 || seconds > 120) {
-    const usage = 'node obs-bench.mjs --fixture trusted.html [--assets dir] --out new-dir [--seconds 1..120]';
+    const usage = 'node obs-bench.mjs --fixture trusted.html [--assets dir] --out new-dir [--seconds 1..120] [--width 32..1920 --height 32..1080 --fps 1..60]';
     if (values.help) return console.log(usage);
     throw new Error(usage);
   }
+  const video = videoSettings(values);
   if (process.platform !== 'darwin' || !existsSync(OBS)) throw new Error('Requires OBS installed in /Applications on macOS');
   if (Number(process.versions.node.split('.')[0]) !== 24) throw new Error('Requires Node 24');
   const build = engineBuilds().find(dir => existsSync(join(dir, 'shared/render-slot.js')));
@@ -246,7 +287,7 @@ async function main() {
   const slot = await acquireRenderSlot({command: 'obs-bench', repo: 'se-dev-kit', log});
   try {
     if (!slot.inherited) await waitForMachine({log});
-    await bench(values, seconds);
+    await bench(values, seconds, video);
   } finally { slot.release(); }
 }
 

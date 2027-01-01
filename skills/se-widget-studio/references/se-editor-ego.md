@@ -16,11 +16,22 @@ Use only for an authorized editor check on the private `Teste` overlay. Confirm 
   "editor": "https://streamelements.com/overlay/<24 hex ID>/editor",
   "editorSource": "current-note",
   "widget": "/absolute/path/to/widget",
+  "steps": [
+    {"type": "field", "label": "Volume", "value": 50},
+    {"type": "resize", "width": 800, "height": 600},
+    {"type": "chat", "text": "hello"}
+  ],
   "events": ["gift", "subscriber", "cheer", "tip"]
 }
 ```
 
-`editorSource` records where you obtained the address. Use `current-note` for the current test overlay note, `owner` for the owner's explicit address or `editor` for the owner's confirmed test editor. The report repeats this declaration even on a wrong-name refusal. Use one standard four-file layout in the widget folder. This test uses local files, including uncommitted changes. Choose 1–20 events in order from the four shown. They request Gift, one subscriber, 1k cheer or a $10 tip through Emulate.
+`editorSource` records where you obtained the address. Use `current-note` for the current test overlay note, `owner` for the owner's explicit address or `editor` for the owner's confirmed test editor. The report repeats this declaration even on a wrong-name refusal. Use one standard four-file layout in the widget folder. This test uses local files, including uncommitted changes. Supply steps, events or both (up to 20 each). Choose events from the four shown. They request Gift, one subscriber, 1k cheer or a $10 tip through Emulate.
+
+After installation, steps run in order before Emulate. Use a unique visible text or number field label and a string or number value. Resize sets integer width and height (1–16384) without moving the layer. Chat dispatches a synthetic `onEventReceived` message from Tester inside the single matching widget frame. It stops if the script match is ambiguous or Ego cannot reach the frame. No message goes to a live chat. `completedSteps` lists completed action types only.
+
+On `PRIVATE_WRITE_REFUSED`, inspect `refusedTabs` and `tabStates`. A tab can be written, restored, not restored or not written. An empty refusal list means the page identified no specific tab. These states precede the separate reload check.
+
+The StreamElements editor allows autoplay for a custom widget only when the overlay name contains `RESPAWN` (#101). Expect silence on `Teste`. Keep its name unchanged and measure actual sound with the [private OBS bench](obs-bench.md).
 
 ```sh
 node <skill>/scripts/se-editor-ego.mjs private-test --input <task>/request.json --out <task>/private-run

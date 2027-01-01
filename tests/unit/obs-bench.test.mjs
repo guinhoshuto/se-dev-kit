@@ -4,7 +4,7 @@ import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'nod
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {fingerprint, fixtureServer, setup, signal} from '../../skills/se-widget-studio/scripts/obs-bench.mjs';
+import {cpuPercent, fingerprint, fixtureServer, setup, signal, videoSettings, writeReport} from '../../skills/se-widget-studio/scripts/obs-bench.mjs';
 
 function folder(t) {
   const home = mkdtempSync(join(tmpdir(), 'sws-test-obs-'));
@@ -79,4 +79,25 @@ test('OBS analysis counts separate attacks and finds the first visible decoded f
   audio[480 * 5] = 700;
   audio[480 * 11] = 999;
   assert.deepEqual(signal(audio, frames), {attackCount: 2, firstVisibleFrame: 2});
+});
+
+test('OBS 1080p60 configures the canvas and source and reports playback CPU', t => {
+  const home = folder(t);
+  assert.deepEqual(videoSettings(), {width: 640, height: 480, fps: 30});
+  for (const bad of [{width: 1922}, {height: 1082}, {fps: 61}, {fps: 0}, {height: 33}]) {
+    assert.throws(() => videoSettings(bad), /Invalid/);
+  }
+  const video = videoSettings({width: '1920', height: '1080', fps: '60'});
+  setup(home, 'http://127.0.0.1/', 5, video);
+  const read = path => readFileSync(join(home, 'Library/Application Support/obs-studio/basic', path), 'utf8');
+  assert.ok(read('profiles/StudioBench/basic.ini').includes(
+    'BaseCX=1920\nBaseCY=1080\nOutputCX=1920\nOutputCY=1080\nFPSType=1\nFPSInt=60'));
+  const {width, height, fps} = JSON.parse(read('scenes/StudioBench.json')).sources[0].settings;
+  assert.deepEqual([width, height, fps], [1920, 1080, 60]);
+  const cpu = cpuPercent({wall: 100, cpu: 2}, {wall: 2100, cpu: 5});
+  writeReport(home, video, cpu, {attackCount: 2, firstVisibleFrame: 30});
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'report.json'), 'utf8')), {
+    track: 1, width: 1920, height: 1080, fps: 60, cpuPercent: 150, attackCount: 2,
+    firstVisibleFrame: 30, personalConfigUnchanged: true
+  });
 });

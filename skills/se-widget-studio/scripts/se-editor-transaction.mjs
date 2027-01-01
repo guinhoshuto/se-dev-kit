@@ -770,13 +770,14 @@ const readAxes = ({open, axis}) => {
  * the layer is selected, which drops the marked input or what was typed in it: that axis is marked and written again, up
  * to `attempts` times. Writing the same number twice is harmless, and nothing is saved yet.
  */
-export async function geometry(page, spec, write, {geometryMs = 5_000, intervalMs = 200, attempts = 3} = {}) {
+export async function geometry(page, spec, write, {geometryMs = 5_000, intervalMs = 200, attempts = 3, sizeOnly = false} = {}) {
+  const axesToCheck = sizeOnly ? ['width', 'height'] : AXES;
   const error = 'GEOMETRY_UNCONFIRMED';
   const read = (accept) => until(page, readAxes, {axis: AXIS}, {ms: geometryMs, intervalMs, error,
     accept: (axes) => axes !== null && AXES.every((key) => axisNumber(axes[key]) !== null) && accept(axes)});
   await page.evaluate(readAxes, {axis: AXIS, open: true}).catch(() => null);
   if (write) {
-    for (const key of AXES) {
+    for (const key of axesToCheck) {
       const input = `[${AXIS}="${key}"]`;
       const written = (axes) => axisNumber(axes[key]) === spec[key];
       for (let left = attempts; !written(await read(Boolean)); left -= 1) {
@@ -789,7 +790,7 @@ export async function geometry(page, spec, write, {geometryMs = 5_000, intervalM
       }
     }
   }
-  await read((axes) => AXES.every((key) => axisNumber(axes[key]) === spec[key]));
+  await read((axes) => axesToCheck.every((key) => axisNumber(axes[key]) === spec[key]));
 }
 async function opened(page, name, options) {
   if (!(await openLayer(page, name, options)).custom) throw new Error('LAYER_MISSING_OR_AMBIGUOUS');
