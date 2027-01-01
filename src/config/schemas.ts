@@ -172,6 +172,7 @@ export const scenarioSchema = z
     theme: z.string().optional(),
     fixture: z.string().optional(),
     scene: z.string().optional(),
+    lateSize: z.object({width: z.number().int().min(1).max(4_096), height: z.number().int().min(1).max(4_096)}).strict().optional(),
     steps: z.array(scenarioStepSchema)
   })
   .strict();

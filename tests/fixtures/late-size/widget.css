@@ -1,0 +1,10 @@
+html, body { margin: 0; }
+#root { position: fixed; top: 32px; left: 32px; }
+#root.fluid { right: 32px; bottom: 32px; }
+#card { width: 100%; height: 100%; }
+/* The same size in every window: never an element that kept the small one. */
+#badge { position: fixed; top: 0; left: 0; width: 24px; height: 24px; }
+#clock { position: fixed; top: 0; right: 0; width: 24px; height: 24px; animation: run 1200ms linear both; }
+#events { position: fixed; top: 0; left: 32px; margin: 0; padding: 0; list-style: none; }
+#events li { width: 10px; height: 10px; }
+@keyframes run { from { opacity: 0; } to { opacity: 1; } }

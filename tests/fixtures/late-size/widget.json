@@ -1,0 +1,3 @@
+{
+  "mode": {"type": "dropdown", "label": "Mode", "value": "once", "options": {"once": "Once", "resize": "On resize", "fluid": "Fluid", "throws": "Throws"}}
+}

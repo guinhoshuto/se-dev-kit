@@ -1,0 +1,88 @@
+{
+  "mutations": [
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "viewport: {...viewport, width: size.width, height: size.height}",
+      "to": "viewport: {...viewport}",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "a widget that reads the window only on load"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "if (lateSize.growTo) await resizeWidget(opened, lateSize.growTo);",
+      "to": "",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "the fixture's events reach"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "const LATE_SIZE_WAIT_MS = 1_000;",
+      "to": "const LATE_SIZE_WAIT_MS = 0;",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "a widget that measures again"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "for (const comparison of [scene, smallScene])",
+      "to": "for (const comparison of [scene, scene])",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "a widget that reads the window only on load"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "for (const comparison of [scene, smallScene])",
+      "to": "for (const comparison of [smallScene, smallScene])",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "a widget that reads the window only on load"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "    await checkpoint();\n    for (const step",
+      "to": "    for (const step",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "a widget that reads the window only on load"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "if (step.action !== \"assert\") await checkpoint();",
+      "to": "",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "a widget that reads the window only on load"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "opened.resolved.fixture, time);",
+      "to": "opened.resolved.fixture);",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "the fixture's events reach"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "{growTo: viewport, asserts: true}",
+      "to": "{growTo: viewport, asserts: false}",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "the fixture's events reach"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "    if (lateSize) {\n      if (lateSize.growTo)",
+      "to": "    {\n      if (lateSize?.growTo)",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "without lateSize the same"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "if (issue) throw new StudioError(\"SCENARIO_LATE_SIZE_INVALID\", issue);",
+      "to": "void issue;",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "a lateSize the scene cannot take"
+    },
+    {
+      "file": "src/scenarios/runner.ts",
+      "from": "late.errors.push(...run.errors",
+      "to": "void (run.errors",
+      "test": "tests/integration/late-size.test.mjs",
+      "name": "a lateSize the scene cannot take"
+    }
+  ]
+}

@@ -149,6 +149,30 @@ Supported actions are `dispatch`, `updateFields`, `wait`, and `assert`. Every sc
 
 A scenario takes at most 100 steps, and its `wait` steps at most 30,000 ms in all: the Studio import refuses one over either limit with HTTP 422. `validate` reports it first, as the error `SCENARIO_STEPS_LIMIT` or `SCENARIO_WAIT_LIMIT` with the scenario's ID and count, and `dev`, which starts only without validation errors, does not start; `test` still runs it.
 
+### Late size
+
+StreamElements sometimes gives a layer its final size after `onWidgetLoad`. A widget that reads `window.innerWidth` once then stays smaller than its box, while every other scenario passes, because the Studio opens the widget at the final size. A scenario with `lateSize` tests that load:
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "late-size",
+  "name": "Late size",
+  "scene": "listing-hero",
+  "fixture": "busy-chat",
+  "lateSize": {"width": 400, "height": 300},
+  "steps": []
+}
+```
+
+- The widget opens at `lateSize`, on a stage of the usual size. After `onWidgetLoad` it gets the scene's viewport, then 1000 ms of virtual time. Only then do the fixture and the steps run, asserts included.
+- When that passes, the same scenario runs twice more, without asserts: once opened at the scene's viewport, and once kept at `lateSize`. An element that has its `lateSize` width or height in the first run, and another one when the widget opens at the scene's viewport, kept the old size. The scenario fails with one `LATE_SIZE: …` error that names up to three such elements, as selectors.
+- The sizes are compared after the fixture and after every step that is not an `assert`, so the fixture or the steps must put the widget's content on screen.
+- It compares the width and height of elements. It does not see a wrong position, a wrong number of elements, or a canvas whose CSS box grows while its bitmap does not: write an `assert` for those.
+- An `updateFields` step that reloads the widget loads it at the final size, so what comes after it no longer tests the late size.
+- `width` and `height` are integers from 1 to 4096. They must fit the scene's viewport and be smaller on at least one side; otherwise `validate` and the run report `SCENARIO_LATE_SIZE_INVALID`.
+- Only `test` and the Studio's test jobs run it. The interactive Studio runs the steps at the final size and logs a warning.
+
 ## Recipes
 
 Recipes expand cross products of scenes, themes, backgrounds, viewports, and cameras:

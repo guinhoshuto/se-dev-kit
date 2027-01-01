@@ -1,0 +1,242 @@
+{
+  "mutations": [
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "if (!keeps(\"width\") && !keeps(\"height\")) continue;",
+      "to": "if (!keeps(\"height\")) continue;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "an element that kept the small width"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "if (!keeps(\"width\") && !keeps(\"height\")) continue;",
+      "to": "if (!keeps(\"width\")) continue;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "an element that kept the small width"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "late: {width: element.width, height: element.height}",
+      "to": "late: {width: grown.width, height: grown.height}",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "a stuck element comes with its size"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": " && Math.abs(element[side] - grown[side]) > APART_PX",
+      "to": "",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "an element of one size in every window"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "Math.abs(element[side] - kept[side]) <= SAME_PX && ",
+      "to": "",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "an element whose size matches neither run"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "smallByPath.get(element.path);",
+      "to": "smallByPath.get(element.path) ?? element;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "an element that one of the runs does not have"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "expectedByPath.get(element.path);",
+      "to": "expectedByPath.get(element.path) ?? {width: 0, height: 0};",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "an element that one of the runs does not have"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "(expected[index] ?? [])",
+      "to": "expected[index]!",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "an element that one of the runs does not have"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "if (stuck.has(path.slice(0, end))) return false;",
+      "to": "",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "only the outermost stuck element"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "end > 0; end = path.lastIndexOf(\" > \", end - 1)",
+      "to": "end > 0; end = -1",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "only the outermost stuck element"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "const SAME_PX = 0.5;",
+      "to": "const SAME_PX = 0.8;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "within 0.5 px of the small size"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "const SAME_PX = 0.5;",
+      "to": "const SAME_PX = 0;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "within 0.5 px of the small size"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "const APART_PX = 1;",
+      "to": "const APART_PX = 0.5;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "within 0.5 px of the small size"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "const APART_PX = 1;",
+      "to": "const APART_PX = 2;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "within 0.5 px of the small size"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "of late.entries()) {",
+      "to": "of late.slice(0, 1).entries()) {",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the same path at two checkpoints"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "if (stuck.length === 0) return undefined;",
+      "to": "",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the message names one element, or three"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "stuck.length === 1 ? \"element\"",
+      "to": "stuck.length === 0 ? \"element\"",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the message names one element, or three"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "const MAX_NAMED = 3;",
+      "to": "const MAX_NAMED = 2;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the message names one element, or three"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "if (stuck.length > MAX_NAMED) named",
+      "to": "if (stuck.length > MAX_NAMED + 2) named",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the message names three elements and counts the rest"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "output: scene.output ?? {width: viewport.width, height: viewport.height, format: \"png\"}",
+      "to": "output: scene.output ?? {width: size.width, height: size.height, format: \"png\"}",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the widget opens small on the stage"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "viewport: {...viewport, width: size.width",
+      "to": "viewport: {width: size.width",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the widget opens small on the stage"
+    },
+    {
+      "file": "src/config/schemas.ts",
+      "from": "lateSize: z.object({width: z.number().int().min(1).max(4_096), height: z.number().int().min(1).max(4_096)}).strict().optional()",
+      "to": "lateSize: z.object({width: z.number().int().min(1).max(4_096), height: z.number().int().min(1).max(4_096)}).optional()",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the schema takes whole sizes"
+    },
+    {
+      "file": "src/config/schemas.ts",
+      "from": "lateSize: z.object({width: z.number().int().min(1).max(4_096), height: z.number().int().min(1).max(4_096)}).strict().optional()",
+      "to": "lateSize: z.object({width: z.number().int().min(0).max(4_096), height: z.number().int().min(0).max(4_096)}).strict().optional()",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the schema takes whole sizes"
+    },
+    {
+      "file": "src/config/schemas.ts",
+      "from": "lateSize: z.object({width: z.number().int().min(1).max(4_096), height: z.number().int().min(1).max(4_096)}).strict().optional()",
+      "to": "lateSize: z.object({width: z.number().int().min(1).max(4_097), height: z.number().int().min(1).max(4_097)}).strict().optional()",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "the schema takes whole sizes"
+    },
+    {
+      "file": "src/config/schemas.ts",
+      "from": "    lateSize: z.object({width: z.number().int().min(1).max(4_096), height: z.number().int().min(1).max(4_096)}).strict().optional(),\n",
+      "to": "",
+      "test": "tests/web/schema.test.ts",
+      "name": "the import keeps a scenario"
+    },
+    {
+      "file": "src/validation/project.ts",
+      "from": "diagnostics.push(...lateSizeDiagnostics(project));",
+      "to": "void lateSizeDiagnostics;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate refuses a lateSize larger"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "lateSize.width <= viewport.width && ",
+      "to": "",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate refuses a lateSize larger"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": " && lateSize.height <= viewport.height",
+      "to": "",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate refuses a lateSize larger"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "if (fits && smaller) return",
+      "to": "if (fits) return",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate refuses a lateSize larger"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "[{status: \"error\", code",
+      "to": "[{status: \"warning\", code",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate refuses a lateSize larger"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "lateSize.width < viewport.width || lateSize",
+      "to": "lateSize.width < viewport.width && lateSize",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate takes a lateSize smaller on one side"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": ": project.scenes[0];",
+      "to": ": undefined;",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate compares with the first scene"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "scene?.value.viewport ?? defaultViewport(project)",
+      "to": "scene?.value.viewport ?? {width: 1, height: 1}",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate compares with the first scene"
+    },
+    {
+      "file": "src/scenarios/late-size.ts",
+      "from": "if (value.scene && !scene) return [];",
+      "to": "",
+      "test": "tests/unit/late-size.test.mjs",
+      "name": "validate reports a missing scene once"
+    }
+  ]
+}

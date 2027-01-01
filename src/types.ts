@@ -132,6 +132,12 @@ export interface ScenarioDefinition {
   theme?: string;
   fixture?: string;
   scene?: string;
+  /**
+   * Opens the widget at this size and gives it the scene's viewport after `onWidgetLoad`, as StreamElements sometimes
+   * does to a layer. The scenario fails when an element keeps the size it had here. It fits the scene's viewport and is
+   * smaller on at least one side.
+   */
+  lateSize?: {width: number; height: number};
   steps: ScenarioStep[];
 }
 
