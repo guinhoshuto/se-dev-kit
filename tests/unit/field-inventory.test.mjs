@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {execFile} from "node:child_process";
-import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
+import {mkdtemp, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -120,13 +120,4 @@ test("validate prints the field list before its diagnostics, also with --json, a
   assert.equal(json.fields.list.length, 80);
   assert.deepEqual(json.fields.list[79], {id: "field80", type: "checkbox", label: "Field 80"});
   assert.deepEqual(json.diagnostics.filter((item) => item.status !== "ok").map((item) => item.code), ["PARITY_BOUNDARY"]);
-});
-
-test("the skill shows a new widget's field list to the owner before its first build", async () => {
-  const skill = await readFile(fileURLToPath(new URL("../../skills/se-widget-studio/SKILL.md", import.meta.url)), "utf8");
-  const bullet = skill.split("\n").find((line) => line.startsWith("- For a new widget,"));
-  assert.ok(bullet, "SKILL.md has no bullet for a new widget");
-  assert.match(bullet, /run the CLI's `validate`/);
-  assert.match(bullet, /show the owner the field list it prints/);
-  assert.match(bullet, /before its first build or Studio run/);
 });

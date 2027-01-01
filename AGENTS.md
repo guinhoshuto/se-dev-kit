@@ -26,10 +26,13 @@ This repository contains SE Widget Studio Web and its shared StreamElements simu
 - The live checkout stays on a clean `main`. Never switch its branch, and never build anything there but `main`.
 - Make every change in a worktree on a `wip/<task>` branch: `python3 ~/obsidian/AI/scripts/novo_worktree.py ~/dev/firulas/se-dev-kit <task> --base main --node-modules`. It creates `.claude/worktrees/<task>` on `wip/<task>` and links the live `node_modules` into it instead of a second `npm ci`, keeping the worktree and the link out of git through `.git/info/exclude`. Test there; `npm run dev` in a worktree serves port 3000 and never touches port 4310.
 - Work that waits for the owner's review (a render to watch, a UI to judge) stays committed on its branch, in its worktree, and is named in the final report.
+- Skip the live build and restart only when the entire change introduced into `main` meets the Markdown rule below. A short gate since an earlier green commit is insufficient if the merge also introduces code.
 - A finished change reaches `main` by merge, with the owner's yes. Then, in the live checkout, run `npm run build` (engine and web app), check that `dist/build-info.json` reports `"dirty": false`, and restart the local Studio if you started it; when another session's server is running, tell the user it serves the old build. Remove the worktree once its branch is merged or dropped: `python3 ~/obsidian/AI/scripts/remover_worktree.py ~/dev/firulas/se-dev-kit/.claude/worktrees/<task>` (`--dry-run` first shows what it would do). It refuses uncommitted changes, moves what git ignores there (the task's `.cache/`, its logs) into the live checkout's `.cache/<task>/`, and deletes the merged `wip/<task>` branch.
 - Skill text that depends on a code change ships in the same commit as that change, and reaches `main` only with it. The skill never tells an agent to use a field, flag, or behavior that the local Studio on `main` rejects.
 
 ## A session on one issue
+
+For changes limited to Markdown, the unit tests that read it and their mutation plans, the gate runs only the readers and affected plans. Its summary explains the selection even when no test reads the files. The gate can apply this rule to the difference since a successful ancestor. Check the selection with `npm run gate -- --dry-run`.
 
 The backlog is this repository's GitHub issues; an issue's last line, `Tracker: <ID>`, names the vault tracker item it comes from. A session on one issue (Orca's Start hands it only the issue's URL) closes the cycle without the owner asking for each step:
 

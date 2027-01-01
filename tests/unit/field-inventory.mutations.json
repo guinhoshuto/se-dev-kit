@@ -100,19 +100,19 @@
       "file": "skills/se-widget-studio/SKILL.md",
       "from": "- For a new widget, once its FIELDS is written, run the CLI's `validate` on it and show the owner the field list it prints (the count by type, then each field's id, type, and label) before its first build or Studio run, and wait for their answer: the owner sets the field budget from that list, since the curve text widget reached 77 fields before anyone counted them. `validate` needs all four widget files, but the HTML, CSS, and JavaScript may still be empty.\n",
       "to": "",
-      "test": "tests/unit/field-inventory.test.mjs"
+      "test": "tests/unit/skill-sections.test.mjs"
     },
     {
       "file": "skills/se-widget-studio/SKILL.md",
       "from": "before its first build or Studio run, and wait",
       "to": "after its first build or Studio run, and wait",
-      "test": "tests/unit/field-inventory.test.mjs"
+      "test": "tests/unit/skill-sections.test.mjs"
     },
     {
       "file": "skills/se-widget-studio/SKILL.md",
       "from": "show the owner the field list it prints",
       "to": "report the field count it prints",
-      "test": "tests/unit/field-inventory.test.mjs"
+      "test": "tests/unit/skill-sections.test.mjs"
     }
   ]
 }
