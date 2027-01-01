@@ -1174,6 +1174,9 @@ async function runScenario(scenario: ScenarioDefinition): Promise<void> {
   renderWorkspaceTitle();
   setRunnerBusy(true);
   logEvent("info", `Running scenario “${scenario.name}” with ${scenario.steps.length} steps.`);
+  if (scenario.lateSize) {
+    logEvent("warn", `The steps run at the scene's final size: lateSize ${scenario.lateSize.width}x${scenario.lateSize.height} requires the CLI browser test.`);
+  }
 
   let assertionCount = 0;
   try {

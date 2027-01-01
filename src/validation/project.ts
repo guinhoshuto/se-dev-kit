@@ -8,6 +8,7 @@ import {expandRecipe} from "../capture/matrix.js";
 import {findSensitiveTestData} from "./privacy.js";
 import {networkUrlDiagnostics} from "./network-urls.js";
 import {scenarioLimitDiagnostics} from "./scenario-limits.js";
+import {lateSizeDiagnostics} from "../scenarios/late-size.js";
 import {catalogLimitDiagnostics} from "./catalog-limit.js";
 import {videoSizeDiagnostics} from "./video-size.js";
 import {defaultWidgetFieldDiagnostics} from "./default-widget-fields.js";
@@ -208,6 +209,7 @@ export async function validateProject(project: ResolvedProject): Promise<Diagnos
   diagnostics.push(...(await sampleMediaDiagnostics(project)));
   diagnostics.push(...networkUrlDiagnostics(project));
   diagnostics.push(...scenarioLimitDiagnostics(project));
+  diagnostics.push(...lateSizeDiagnostics(project));
   diagnostics.push(...videoSizeDiagnostics(project));
   diagnostics.push(...catalogLimitDiagnostics(project));
 

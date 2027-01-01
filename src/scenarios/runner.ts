@@ -8,7 +8,8 @@ import type {
   ResolvedWidgetFiles,
   ScenarioDefinition,
   ScenarioStep,
-  SceneDefinition
+  SceneDefinition,
+  WidgetViewport
 } from "../types.js";
 import {StudioError} from "../shared/errors.js";
 import {assetUrlPath} from "../server/assets.js";
@@ -17,6 +18,8 @@ import {closeStudioBrowser, createIsolatedContext, launchStudioBrowser, observeP
 import {checkFonts} from "../capture/fonts.js";
 import {FontsMissingError, isFontsMissing, type FontResolver} from "../fonts/resolver.js";
 import {createDefaultScene, resolveSceneState, type ResolvedSceneState} from "./state.js";
+import {lateSizeIssue, sceneAtSize, stuckElements, stuckMessage, type MeasuredElement, type WidgetSize} from "./late-size.js";
+import {defaultViewport} from "../config/load.js";
 import {assertPublicSafeProject} from "../validation/privacy.js";
 import {claimsSampleMediaScheme} from "../studio-ui/sample-media.js";
 
@@ -550,19 +553,75 @@ export async function openScene(
   return {context, page, issues, resolved, frame: getFrame, ...(options.fonts ? {fonts: options.fonts} : {}), fieldUpdate, updateFields};
 }
 
-export async function replayFixture(page: Page, fixture: FixtureDefinition | undefined): Promise<number> {
-  let currentTime = 0;
+/**
+ * Dispatches the fixture's events, each at `startMs` plus its own time, and returns the time it reached. `startMs` is
+ * the time the page's clock and animations are already at: `sampleFrameAnimations` must never go back in time.
+ */
+export async function replayFixture(page: Page, fixture: FixtureDefinition | undefined, startMs = 0): Promise<number> {
+  let currentTime = startMs;
   if (!fixture) return currentTime;
   for (const timelineEvent of [...fixture.events].sort((left, right) => left.atMs - right.atMs)) {
-    const delta = timelineEvent.atMs - currentTime;
+    const atMs = startMs + timelineEvent.atMs;
+    const delta = atMs - currentTime;
     if (delta > 0) await page.clock.fastForward(delta);
-    await sampleFrameAnimations(page, timelineEvent.atMs);
+    await sampleFrameAnimations(page, atMs);
     await captureHostDispatch(page, timelineEvent.listener, timelineEvent.event);
-    await sampleFrameAnimations(page, timelineEvent.atMs);
+    await sampleFrameAnimations(page, atMs);
     await page.clock.fastForward(1);
-    currentTime = timelineEvent.atMs + 1;
+    currentTime = atMs + 1;
   }
   return currentTime;
+}
+
+/** Virtual time a run with `lateSize` gives the widget after its size changed, before the fixture and the steps. */
+const LATE_SIZE_WAIT_MS = 1_000;
+/** One clock jump fires a timer once, and a rebuild is a debounce plus what it starts, so the wait takes four. */
+const LATE_SIZE_WAIT_STEP_MS = 250;
+
+/**
+ * Gives the loaded widget another size, as StreamElements does to a layer, and waits in real time for the widget's
+ * window to get its `resize` event: the browser sends it with its next rendered frame, which the paused clock does not drive.
+ */
+async function resizeWidget(opened: OpenSceneResult, size: WidgetSize): Promise<void> {
+  const resize = async () => {
+    // Inside an object, so that evaluateHandle returns before the event; installed before the size changes.
+    const seen = await opened.frame().evaluateHandle(({width, height}) => ({
+      resized: new Promise<void>((resolvePromise) => {
+        window.addEventListener("resize", () => {
+          if (window.innerWidth === width && window.innerHeight === height) resolvePromise();
+        }, {capture: true});
+      })
+    }), {width: size.width, height: size.height});
+    await opened.page.evaluate((value) => {
+      const captureWindow = window as unknown as {__SWS_CAPTURE__: {resize: (value: WidgetSize) => void}};
+      captureWindow.__SWS_CAPTURE__.resize(value);
+    }, {width: size.width, height: size.height});
+    await seen.evaluate(({resized}) => resized);
+    await seen.dispose();
+  };
+  await withRealDeadline(resize(), SETTLE_DEADLINE_MS, async () => new StudioError(
+    "SCENARIO_LATE_SIZE_TIMEOUT",
+    `The widget's window got no resize event to ${size.width}x${size.height} within ${SETTLE_DEADLINE_MS}ms of real time.`
+  ));
+}
+
+/** The size of every element under the widget's body, with a selector for each. */
+async function measureElements(frame: Frame): Promise<MeasuredElement[]> {
+  return frame.evaluate(() => {
+    const measured: {path: string; width: number; height: number}[] = [];
+    const parents: {element: Element; path: string}[] = [{element: document.body, path: "body"}];
+    // The loop also visits the parents it adds.
+    for (const parent of parents) {
+      for (const [index, element] of [...parent.element.children].entries()) {
+        const id = element.getAttribute("id");
+        const path = `${parent.path} > ${CSS.escape(element.localName)}${id ? `#${CSS.escape(id)}` : ""}:nth-child(${index + 1})`;
+        const {width, height} = element.getBoundingClientRect();
+        measured.push({path, width, height});
+        parents.push({element, path});
+      }
+    }
+    return measured;
+  });
 }
 
 async function assertStep(frame: Frame, step: Extract<ScenarioStep, {action: "assert"}>): Promise<void> {
@@ -611,30 +670,62 @@ function scenarioScene(project: ResolvedProject, scenario: ScenarioDefinition): 
   };
 }
 
-/**
- * Runs one scenario and reports failures in its result. The one error it does not swallow is
- * FONTS_MISSING: once any Google Fonts URL was outside the job's package, results are discarded
- * and the workflow refills the package for another pass.
- */
-async function runOneScenario(
+interface ScenarioRun {
+  errors: string[];
+  warnings: string[];
+  /** The widget's elements after the fixture and after each step that is not an assert; only with `lateSize`. */
+  checkpoints: MeasuredElement[][];
+}
+
+interface ScenarioRunOptions {
+  fonts?: FontResolver;
+  /** Set for the runs of a scenario with `lateSize`: they wait the same time before the fixture, and measure. */
+  lateSize?: {
+    /** The size the widget gets after it loads; without it, the widget keeps the one it opened at. */
+    growTo?: WidgetSize;
+    /** The comparison runs skip the asserts: the late run already made them. */
+    asserts: boolean;
+  };
+}
+
+function scenarioError(error: unknown): string {
+  const code = error instanceof StudioError && /^(?:FONT|SCENARIO_LATE_SIZE)_/.test(error.code) ? `${error.code}: ` : "";
+  return `${code}${error instanceof Error ? error.message : String(error)}`;
+}
+
+/** Opens `scene` in its own context, plays the scenario's fixture and steps on it, and closes the context. */
+async function playScenario(
   project: ResolvedProject,
   server: StudioServer,
   browser: Browser,
   scenario: ScenarioDefinition,
-  fonts?: FontResolver
-): Promise<ScenarioResult> {
-  const startedAt = Date.now();
+  scene: SceneDefinition,
+  {fonts, lateSize}: ScenarioRunOptions
+): Promise<ScenarioRun> {
   const errors: string[] = [];
   const fontWarnings = new Set<string>();
+  const checkpoints: MeasuredElement[][] = [];
   let opened: OpenSceneResult | undefined;
   try {
-    opened = await openScene(project, server, browser, scenarioScene(project, scenario), fonts ? {fonts} : {});
-    const scene = opened;
+    opened = await openScene(project, server, browser, scene, fonts ? {fonts} : {});
+    const current = opened;
     const settleFonts = async () => {
-      for (const warning of (await settleAndCheckFonts(scene)).warnings) fontWarnings.add(warning);
+      for (const warning of (await settleAndCheckFonts(current)).warnings) fontWarnings.add(warning);
+    };
+    const checkpoint = async () => {
+      if (!lateSize) return;
+      await settleFonts();
+      checkpoints.push(await measureElements(current.frame()));
     };
     await settleFonts();
-    let time = await replayFixture(opened.page, opened.resolved.fixture);
+    let time = 0;
+    if (lateSize) {
+      if (lateSize.growTo) await resizeWidget(opened, lateSize.growTo);
+      while (time < LATE_SIZE_WAIT_MS) time = await advanceScenarioStep(opened.page, time, LATE_SIZE_WAIT_STEP_MS);
+      await settleFonts();
+    }
+    time = await replayFixture(opened.page, opened.resolved.fixture, time);
+    await checkpoint();
     for (const step of scenario.steps) {
       switch (step.action) {
         case "dispatch":
@@ -649,10 +740,12 @@ async function runOneScenario(
           time = await advanceScenarioStep(opened.page, time, step.ms);
           break;
         case "assert":
+          if (lateSize && !lateSize.asserts) break;
           await settleFonts();
           await assertStep(opened.frame(), step);
           break;
       }
+      if (step.action !== "assert") await checkpoint();
     }
     await settleFonts();
     const runtimeErrors = (await frameEvents(opened.page))
@@ -660,19 +753,80 @@ async function runOneScenario(
       .map((event) => JSON.stringify(event.payload));
     errors.push(...runtimeErrors, ...opened.issues.errors);
   } catch (error) {
-    const code = error instanceof StudioError && error.code.startsWith("FONT_") ? `${error.code}: ` : "";
-    errors.push(`${code}${error instanceof Error ? error.message : String(error)}`);
+    errors.push(scenarioError(error));
   } finally {
     await opened?.context.close();
+  }
+  return {errors, warnings: [...(opened?.issues.warnings ?? []), ...fontWarnings], checkpoints};
+}
+
+/**
+ * Plays a scenario with `lateSize`: opened at that size and grown to the scene's viewport, as the scenario itself,
+ * then, when that passed, once opened at each of the two sizes and kept there, to find the elements that did not grow.
+ * Each run closes its context before the next opens.
+ */
+async function playLateSize(
+  play: (scene: SceneDefinition, lateSize: NonNullable<ScenarioRunOptions["lateSize"]>) => Promise<ScenarioRun>,
+  scene: SceneDefinition,
+  viewport: WidgetViewport,
+  lateSize: WidgetSize,
+  fonts: FontResolver | undefined
+): Promise<ScenarioRun> {
+  const smallScene = sceneAtSize(scene, viewport, lateSize);
+  const late = await play(smallScene, {growTo: viewport, asserts: true});
+  const comparisons: ScenarioRun[] = [];
+  for (const comparison of [scene, smallScene]) {
+    if (late.errors.length > 0 || fonts?.hasMissing()) return late;
+    const run = await play(comparison, {asserts: false});
+    const size = comparison.viewport ?? viewport;
+    late.errors.push(...run.errors.map((error) => `Comparison run opened at ${size.width}x${size.height}: ${error}`));
+    comparisons.push(run);
+  }
+  const [expected, small] = comparisons;
+  if (late.errors.length > 0 || !expected || !small) return late;
+  const message = stuckMessage(stuckElements(late.checkpoints, expected.checkpoints, small.checkpoints), lateSize, viewport);
+  if (message) late.errors.push(message);
+  return late;
+}
+
+/**
+ * Runs one scenario and reports failures in its result. The one error it does not swallow is
+ * FONTS_MISSING: once any Google Fonts URL was outside the job's package, results are discarded
+ * and the workflow refills the package for another pass.
+ */
+async function runOneScenario(
+  project: ResolvedProject,
+  server: StudioServer,
+  browser: Browser,
+  scenario: ScenarioDefinition,
+  fonts?: FontResolver
+): Promise<ScenarioResult> {
+  const startedAt = Date.now();
+  let run: ScenarioRun = {errors: [], warnings: [], checkpoints: []};
+  let scene: SceneDefinition | undefined;
+  const {lateSize} = scenario;
+  const viewportOf = (value: SceneDefinition) => value.viewport ?? defaultViewport(project);
+  try {
+    scene = scenarioScene(project, scenario);
+    const issue = lateSize && lateSizeIssue(scenario.id, lateSize, viewportOf(scene));
+    if (issue) throw new StudioError("SCENARIO_LATE_SIZE_INVALID", issue);
+  } catch (error) {
+    scene = undefined;
+    run.errors.push(scenarioError(error));
+  }
+  if (scene) {
+    const play = (value: SceneDefinition, late?: ScenarioRunOptions["lateSize"]) =>
+      playScenario(project, server, browser, scenario, value, {...(fonts ? {fonts} : {}), ...(late ? {lateSize: late} : {})});
+    run = lateSize ? await playLateSize(play, scene, viewportOf(scene), lateSize, fonts) : await play(scene);
   }
   if (fonts?.hasMissing()) throw new FontsMissingError(fonts.missing());
   return {
     id: scenario.id,
     name: scenario.name,
-    status: errors.length === 0 ? "passed" : "failed",
+    status: run.errors.length === 0 ? "passed" : "failed",
     durationMs: Date.now() - startedAt,
-    errors,
-    warnings: [...(opened?.issues.warnings ?? []), ...fontWarnings]
+    errors: run.errors,
+    warnings: run.warnings
   };
 }
 
