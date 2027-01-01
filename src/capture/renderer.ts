@@ -568,8 +568,25 @@ function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
-/** How long a thumbnail's screenshot may take on an idle machine; the load per core stretches it. */
+/** How long a thumbnail's screenshot, or the drawing of a contact sheet, may take on an idle machine; the load per core stretches it. */
 export const THUMBNAIL_SCREENSHOT_MS = 30_000;
+
+/** The error of Chrome not doing `what` in the time `withinLoad` gave it. */
+const unanswered = (code: string, what: string): LoadDeadlineOptions["expired"] => (grantedMs, began, now) => new StudioError(
+  code,
+  `Chrome did not ${what} within ${grantedMs / 1000} s (load ${began.load.toFixed(1)} when the wait began, ${now.load.toFixed(1)} when it ended, ${now.cores} cores).`,
+  "The machine may be busy with another render: check for running headless Chrome, wait, and retry."
+);
+
+/**
+ * Waits for two frames that `page` draws, before the screenshot of a page that was just opened. When the page's window
+ * changes its size, Chrome's surface has the window's height less its own frame, 87 px on macOS, until the next frame: a
+ * screenshot taken then repeats the page's top rows below it, and nothing fails (#129). Playwright sizes the window as it
+ * opens the page, most likely what a fresh Chrome was late with: its wrong thumbnails repeat from the same row. The page
+ * cannot tell, since its `innerHeight` is the emulated one all along.
+ */
+const drawn = (page: Page): Promise<void> =>
+  page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
 
 /**
  * Scales the image at `sourcePath` into a thumbnail. Chrome never answers the screenshot of an idle page that is too
@@ -595,21 +612,14 @@ export async function renderThumbnail(
     const atomic = await createAtomicTarget(outputRoot, target, temporaryFiles);
     const type = thumbnail.format ?? "png";
     // withinLoad keeps the deadline: Playwright's own is fixed, whatever the machine's load.
-    const screenshot = page.screenshot({
+    const screenshot = drawn(page).then(() => page.screenshot({
       path: atomic.temporaryPath,
       type,
       ...(type === "jpeg" ? {quality: 88} : {}),
       clip: {x: 0, y: 0, width, height},
       timeout: 0
-    });
-    await withinLoad(screenshot, limitMs, {
-      read,
-      expired: (grantedMs, began, now) => new StudioError(
-        "THUMBNAIL_TIMEOUT",
-        `Chrome did not answer the ${width}x${height} thumbnail's screenshot within ${grantedMs / 1000} s (load ${began.load.toFixed(1)} when the wait began, ${now.load.toFixed(1)} when it ended, ${now.cores} cores).`,
-        "The machine may be busy with another render: check for running headless Chrome, wait, and retry."
-      )
-    });
+    }));
+    await withinLoad(screenshot, limitMs, {read, expired: unanswered("THUMBNAIL_TIMEOUT", `answer the ${width}x${height} thumbnail's screenshot`)});
     await atomic.commit();
   } finally {
     await page.close();
@@ -683,6 +693,7 @@ async function renderSheet(
     await page.setContent(html);
     await Promise.all(await page.locator("img").evaluateAll((images) => images.map((image) => (image as HTMLImageElement).decode())));
     const atomic = await createAtomicTarget(outputRoot, target, temporaryFiles);
+    await withinLoad(drawn(page), THUMBNAIL_SCREENSHOT_MS, {expired: unanswered("SHEET_TIMEOUT", "draw the contact sheet")});
     await page.screenshot({path: atomic.temporaryPath, type: "png", fullPage: true});
     await atomic.commit();
   } finally {

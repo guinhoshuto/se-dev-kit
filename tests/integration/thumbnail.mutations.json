@@ -13,6 +13,20 @@
       "to": "height:100%;object-fit",
       "test": "tests/integration/thumbnail.test.mjs",
       "name": "^a thumbnail of the source's own size"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "const screenshot = drawn(page).then(() => page.screenshot({",
+      "to": "const screenshot = Promise.resolve().then(() => page.screenshot({",
+      "test": "tests/integration/thumbnail.test.mjs",
+      "name": "^a thumbnail whose window changed its size"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "    await withinLoad(drawn(page), THUMBNAIL_SCREENSHOT_MS, {expired: unanswered(\"SHEET_TIMEOUT\", \"draw the contact sheet\")});\n",
+      "to": "",
+      "test": "tests/integration/thumbnail.test.mjs",
+      "name": "^a contact sheet whose window changed its size"
     }
   ]
 }
