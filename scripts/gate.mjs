@@ -35,6 +35,7 @@ import {mkdir, readdir, rename, unlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {markdownScope} from './lib/gate-markdown.mjs';
 import {isEntryPoint} from './lib/entry-point.mjs';
 import {machineCheckScript} from './lib/machine.mjs';
 import {cedeEnv} from './lib/slot-turns.mjs';
@@ -48,6 +49,10 @@ const SLOT = 'dist/shared/render-slot.js';
 export class UsageError extends Error {}
 
 const HELP = `Usage: npm run gate [-- [--resume] [--dry-run] | --help]
+
+Markdown alone or with its unit readers and their plans runs only the readers and their mutations.
+The comparison can start at a previous successful gate on this branch's first-parent history.
+Otherwise the full gate follows.
 
 Runs the issue gate on the branch's last commit, one step after the other, and stops at the first that fails:
   1. typecheck      npm run typecheck
@@ -156,6 +161,48 @@ export function gateSteps({root = ROOT, plans = [], heavy = plan => planIsHeavy(
   return steps.map(step => ({...step, log: logName(step.name)}));
 }
 
+// Only a completed, covered gate qualifies. The final line distinguishes exit 0 from
+// NOT COVERED, and the full SHA protects against stale short-SHA directories.
+function greenAncestor(root, base) {
+  const history = git(root, ['log', '--first-parent', '--format=%H %h', base.sha + '..HEAD']);
+  for (const row of history.trim().split('\n').slice(1)) {
+    const [sha, short] = row.split(' ');
+    const directory = join(root, '.cache/gate', short);
+    if (!existsSync(join(directory, 'summary.txt'))) continue;
+    try {
+      const state = JSON.parse(readFileSync(join(directory, 'state.json'), 'utf8'));
+      const last = readFileSync(join(directory, 'summary.txt'), 'utf8').trimEnd().split('\n').at(-1);
+      const steps = Object.values(state.steps);
+      if (state.version === STATE_VERSION && state.commit === sha && steps.every(step => step.status === 'passed') &&
+          last === `gate ${short} passed: ${steps.length} step(s).`) return {from: sha, label: 'green gate ' + short};
+    } catch {continue;}
+  }
+}
+
+function selectGate(root, base, commit) {
+  const plans = changedPlans({root, base});
+  const previous = greenAncestor(root, base);
+  const comparison = previous ?? {from: git(root, ['merge-base', base.sha, 'HEAD']).trim(), label: base.name};
+  const scope = markdownScope({root, git, ...comparison});
+  if (!scope) return {plans, steps: gateSteps({root, plans})};
+  const {readers, matches, reason} = scope;
+  const steps = [];
+  if (readers.length) {
+    const args = [...(readers.some(path => path.endsWith('.ts')) ? ['--import', 'tsx'] : []),
+      '--test', '--test-timeout=120000', '--test-skip-pattern=^\\[browser\\] ', ...readers];
+    steps.push({name: 'Markdown readers', command: 'node', args, log: 'readers.log'});
+  }
+  for (const {plan, selected, total} of matches) {
+    const partial = selected.length !== total;
+    const name = 'mutate ' + plan + (partial ? ` (${selected.length} of ${total} entries)` : '');
+    const log = logName('mutate ' + plan);
+    const path = partial ? join('.cache/gate', commit, log.slice(0, -4) + '.json') : plan;
+    steps.push({name, plan, command: 'node', args: ['scripts/mutate.mjs', '--plan', path], log,
+      ...(partial ? {subset: selected} : {})});
+  }
+  return {plans: matches.map(match => match.plan), steps, reason, readers, scope: comparison.from};
+}
+
 export const STATE_VERSION = 1;
 const SUITE_NAMES = Object.keys(SUITES);
 // The names are letters and a colon: no character of a regular expression to escape.
@@ -182,7 +229,7 @@ export function suiteResults(output) {
  * The earlier runs of this commit that a resume continues ({prior}), or why it runs every step ({reason}): no
  * state.json, one that does not parse, another commit (full sha), or other mutation plans. Reads, never writes.
  */
-export function priorRun({directory, sha, commit, plans}) {
+export function priorRun({directory, sha, commit, plans, scope}) {
   const file = join(directory, 'state.json');
   if (!existsSync(file)) return {reason: `no earlier run recorded for ${commit}`};
   let state;
@@ -190,6 +237,7 @@ export function priorRun({directory, sha, commit, plans}) {
   if (state?.version !== STATE_VERSION || !Array.isArray(state.runs) || !state.runs.length || !Array.isArray(state.plans) || typeof state.steps !== 'object' || !state.steps) return {reason: 'state.json could not be read'};
   if (state.commit !== sha) return {reason: `the recorded run is for commit ${String(state.commit).slice(0, commit.length)}`};
   if (JSON.stringify(state.plans) !== JSON.stringify(plans)) return {reason: `the mutation plans changed: ${listed(state.plans)} → ${listed(plans)}`};
+  if (state.scope !== scope) return {reason: 'the Markdown comparison changed'};
   return {prior: state};
 }
 
@@ -379,24 +427,25 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
     error(`gate ${commit} refused: the tree is not clean, and the gate runs on the branch's last commit, so commit first.\n${dirty.map(line => `  ${line}`).join('\n')}`);
     return EXIT.usage;
   }
-  let base; let plans;
+  let base; let selection;
   try {
     base = gateBase({root});
-    plans = changedPlans({root, base});
+    selection = selectGate(root, base, commit);
   } catch (caught) {
     if (!(caught instanceof UsageError)) throw caught;
     error(`gate ${commit} refused: ${caught.message}`);
     return EXIT.usage;
   }
+  const {plans} = selection;
   awake();
   const directory = join(root, '.cache', 'gate', commit);
-  const {prior, reason} = resume ? priorRun({directory, sha: headSha(root), commit, plans}) : {};
-  const items = resumePlan(gateSteps({root, plans}), prior?.steps);
+  const {prior, reason} = resume ? priorRun({directory, sha: headSha(root), commit, plans, scope: selection.scope}) : {};
+  const items = resumePlan(selection.steps, prior?.steps);
   const steps = items.map(item => item.step);
   await mkdir(directory, {recursive: true});
   await clearEarlierRun(directory, {keep: items.filter(item => item.reused).map(item => item.step.log), fresh: !prior});
   const number = nextRun(prior);
-  const state = {version: STATE_VERSION, commit: headSha(root), plans, runs: [...(prior?.runs ?? []), {run: number, started: stamp(date())}], steps: {...prior?.steps}};
+  const state = {version: STATE_VERSION, commit: headSha(root), plans, scope: selection.scope, runs: [...(prior?.runs ?? []), {run: number, started: stamp(date())}], steps: {...prior?.steps}};
   await saveState(directory, state);
   const results = [];
   let failed;
@@ -408,6 +457,7 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
     if (reused) {results.push({step, status: 'reused', took: reused.took, shown: reused.log ?? '', extra: [`from run ${reused.run}`, ...(reused.extra ?? [])], below: [], item}); continue;}
     if (failed) {results.push({step, status: 'not run', shown: ''}); continue;}
     log(`${clock()} gate ${commit} · ${step.name} …`);
+    if (step.subset) await writeFile(join(root, step.args.at(-1)), JSON.stringify(step.subset));
     const started = Date.now();
     const {code, output} = await run(step, {root, logPath});
     const result = {step, status: code === 0 ? 'passed' : 'failed', took: seconds(Date.now() - started), shown, extra: [], below: [], item};
@@ -444,12 +494,12 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
     if (result.status === 'failed') failed = result;
   }
   const width = Math.max(...results.map(result => result.step.name.length), 'mutation plans'.length);
-  const summary = [];
+  const summary = selection.reason ? [selection.reason, ...selection.readers.map(path => '  ' + path)] : [];
   for (const result of results) {
     summary.push([result.step.name.padEnd(width), result.status.padEnd(8), (result.took ?? '').padEnd(8), result.shown, ...(result.extra ?? [])].join(' ').trimEnd());
     for (const line of result.below ?? []) summary.push(`  ${line}`);
   }
-  if (!plans.length) summary.push(`${'mutation plans'.padEnd(width)} none     no tests/**/*.mutations.json added or changed against ${base.name} (${base.short})`);
+  if (!selection.reason && !plans.length) summary.push(`${'mutation plans'.padEnd(width)} none     no tests/**/*.mutations.json added or changed against ${base.name} (${base.short})`);
   const npmTest = results.find(result => result.step.name === 'npm test');
   const below = npmTest?.below ?? [];
   const disk = notCoveredSuites(below.filter(isDiskLine));
@@ -481,17 +531,19 @@ export async function runGate({root = ROOT, run = runStep, log = console.log, er
 export function dryRun({root = ROOT, log = console.log, resume = false} = {}) {
   const {commit, dirty} = gitState(root);
   const base = gateBase({root});
-  const plans = changedPlans({root, base});
+  const selection = selectGate(root, base, commit);
+  const {plans} = selection;
   const directory = join(root, '.cache', 'gate', commit);
-  const {prior, reason} = resume ? priorRun({directory, sha: headSha(root), commit, plans}) : {};
-  const items = resumePlan(gateSteps({root, plans}), prior?.steps);
+  const {prior, reason} = resume ? priorRun({directory, sha: headSha(root), commit, plans, scope: selection.scope}) : {};
+  const items = resumePlan(selection.steps, prior?.steps);
   const steps = items.map(item => item.step);
   const width = Math.max(...steps.map(step => step.name.length));
   log(`gate ${commit} (dry run: nothing runs, nothing is written)`);
   log(`Logs would go to ${relative(root, join(root, '.cache', 'gate', commit))}/`);
   log(`Base: ${base.name} (${base.short})`);
+  if (selection.reason) log(selection.reason);
   items.forEach(({step, reused}, index) => log(`  ${index + 1}. ${step.name.padEnd(width)}  ${reused ? `reused from run ${reused.run}` : [step.command, ...step.args].join(' ')}`));
-  log(plans.length ? `Mutation plans added or changed against ${base.name}: ${plans.join(', ')}` : `Mutation plans: none added or changed against ${base.name}.`);
+  if (!selection.reason) log(plans.length ? `Mutation plans added or changed against ${base.name}: ${plans.join(', ')}` : `Mutation plans: none added or changed against ${base.name}.`);
   if (resume) log(`Would print: ${resumeLine({number: nextRun(prior), runs: prior?.runs, reason, entries: items.map(item => ({...item, ranNow: !item.reused}))})}`);
   if (dirty.length) log(`The tree is not clean, so the real run would refuse (exit 2): commit first.\n${dirty.map(line => `  ${line}`).join('\n')}`);
   return EXIT.passed;

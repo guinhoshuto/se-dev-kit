@@ -56,3 +56,27 @@ test("the anchors follow the headings", () => {
     ["known-limits", "capture", "video", "machine"]
   );
 });
+
+test("the skill shows a new widget's field list to the owner before its first build", () => {
+  const bullet = readFileSync(join(skill, "SKILL.md"), "utf8").split("\n").find((line) => line.startsWith("- For a new widget,"));
+  assert.ok(bullet, "SKILL.md has no bullet for a new widget");
+  assert.match(bullet, /run the CLI's `validate`/);
+  assert.match(bullet, /show the owner the field list it prints/);
+  assert.match(bullet, /before its first build or Studio run/);
+});
+
+test("the skill documents every published sample reference and never a retired one", () => {
+  const manifest = JSON.parse(readFileSync(join(skill, "../../sample-media/manifest.json"), "utf8"));
+  const reference = readFileSync(join(skill, "references/catalog-authoring.md"), "utf8");
+  for (const item of manifest.items) assert.ok(reference.includes(item.reference), `${item.reference} missing from catalog-authoring.md`);
+  for (const item of manifest.items.filter((entry) => entry.kind === "gallery" || entry.kind === "backdrop")) {
+    const row = reference.split("\n").find((line) => line.startsWith(`| \`${item.reference}\` |`));
+    assert.ok(row?.includes(`| \`${item.color}\` |`), `${item.reference} must pair with its manifest color ${item.color} in catalog-authoring.md`);
+  }
+  const skillFiles = readdirSync(skill, {recursive: true}).filter((file) => /\.(md|mjs)$/.test(file));
+  assert.ok(skillFiles.length > 3, "the skill files were not found");
+  for (const file of skillFiles) {
+    const text = readFileSync(join(skill, file), "utf8");
+    for (const {reference} of manifest.retired) assert.equal(text.includes(reference), false, `${file} still names the retired ${reference}`);
+  }
+});

@@ -1,0 +1,60 @@
+{
+  "mutations": [
+    {
+      "file": "scripts/lib/gate-markdown.mjs",
+      "test": "tests/unit/gate-markdown.test.mjs",
+      "name": "^a reference",
+      "from": "if (files.some(file => file.startsWith(skill))) add('skill-sections');",
+      "to": "if (false) add('skill-sections');"
+    },
+    {
+      "file": "scripts/lib/gate-markdown.mjs",
+      "test": "tests/unit/gate-markdown.test.mjs",
+      "name": "^a reference",
+      "from": "'--no-renames'",
+      "to": "'--no-renames', '--diff-filter=d'"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "test": "tests/unit/gate-markdown.test.mjs",
+      "name": "^unread Markdown",
+      "from": "if (readers.length) {",
+      "to": "if (true) {"
+    },
+    {
+      "file": "scripts/lib/gate-markdown.mjs",
+      "test": "tests/unit/gate-markdown.test.mjs",
+      "name": "^the editor references",
+      "from": "!tests.every(test => readers.includes(test))",
+      "to": "false"
+    },
+    {
+      "file": "scripts/lib/gate-markdown.mjs",
+      "test": "tests/unit/gate-markdown.test.mjs",
+      "name": "^the editor references",
+      "from": "if (reference('se-editor-update')) add('se-editor-plan');",
+      "to": "if (false) add('se-editor-plan');"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "test": "tests/unit/gate-markdown.test.mjs",
+      "name": "^a green first parent",
+      "from": "const previous = greenAncestor(root, base);",
+      "to": "const previous = undefined;"
+    },
+    {
+      "file": "scripts/lib/gate-markdown.mjs",
+      "test": "tests/unit/gate-markdown.test.mjs",
+      "name": "^a green first parent",
+      "from": "if (unrelated(list) !== unrelated(before ? mutations(before) : [])) return;",
+      "to": "if (false) return;"
+    },
+    {
+      "file": "scripts/gate.mjs",
+      "test": "tests/unit/gate-markdown.test.mjs",
+      "name": "^an uncovered ancestor",
+      "from": "last === `gate ${short} passed: ${steps.length} step(s).`",
+      "to": "last.includes(\"passed\")"
+    }
+  ]
+}
