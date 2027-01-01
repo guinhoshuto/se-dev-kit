@@ -31,7 +31,7 @@
   ],
   "scripts": {
     "dev": "npm run build:engine && next dev --webpack --hostname 127.0.0.1",
-    "build": "npm run build:engine && next build --webpack",
+    "build": "npm run build:engine && node scripts/build-studio.mjs",
     "build:engine": "tsc -p tsconfig.engine.json && node scripts/copy-assets.mjs",
     "start": "next start --hostname 127.0.0.1",
     "serve": "next start --hostname 127.0.0.1 --port 4310",

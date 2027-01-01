@@ -7,6 +7,7 @@ import {Socket} from 'node:net';
 import {homedir, platform} from 'node:os';
 import {basename, dirname, extname, isAbsolute, join, posix, relative, resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {setTimeout as sleep} from 'node:timers/promises';
 import {promisify} from 'node:util';
 
 // The local Studio that `npm run serve` starts in the Studio checkout. The hosted deployment is paused.
@@ -29,11 +30,13 @@ const ENGINE_DIST = resolve(dirname(fileURLToPath(import.meta.url)), '../../../d
 const LIVE_SKILL = join(homedir(), '.claude', 'skills', 'se-widget-studio');
 // Per-revision catalog limit of the Studio API (lib/schema.ts).
 const CATALOG_LIMIT = 48;
-const sleep = ms => new Promise(done => setTimeout(done, ms));
-
 function fail(message) {throw new Error(message);}
 function check(condition, message) {if (!condition) fail(message);}
 function isLoopback(origin) {return ['127.0.0.1', '[::1]', 'localhost'].includes(new URL(origin).hostname);}
+function requestSignal(signal, timeoutMs = 60_000) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
 
 /**
  * Lets a request whose connection was reset reject instead of ending the process. Node's fetch marks a connection's type
@@ -86,9 +89,9 @@ class WorkerUserError extends Error {}
  * fails. Any answer counts, and so does none within 10 s: a Studio slowed by a busy machine still runs, and the job
  * submission reports what else is wrong.
  */
-export async function studioListens(origin, {timeoutMs = 10_000, requireWorkerUser = false} = {}) {
+export async function studioListens(origin, {timeoutMs = 10_000, requireWorkerUser = false, signal} = {}) {
   try {
-    const response = await fetch(new URL('/api/v1/version', origin), {redirect: 'manual', signal: AbortSignal.timeout(timeoutMs)});
+    const response = await fetch(new URL('/api/v1/version', origin), {redirect: 'manual', signal: requestSignal(signal, timeoutMs)});
     // Older builds have no worker check. Only an explicit failure blocks a job.
     if (requireWorkerUser && response.ok) {
       if ((await response.json())?.workerUserOk === false) {
@@ -102,7 +105,7 @@ export async function studioListens(origin, {timeoutMs = 10_000, requireWorkerUs
   return true;
 }
 
-const studioReady = origin => studioListens(origin, {requireWorkerUser: true});
+const studioReady = (origin, signal) => studioListens(origin, {requireWorkerUser: true, signal});
 
 export function normalizeOrigin(value) {
   let url;
@@ -280,12 +283,7 @@ async function localSampleManifest(manifestPath) {
   };
 }
 
-/**
- * Refuses sws-sample: references before any mutation: first offline against the Studio checkout's manifest
- * (when present), then against the list the selected deployment serves. An older deployment has no list and
- * would block the revision with an unrelated path error or pass gallery arrays through unresolved.
- */
-export async function checkSampleMedia(origin, snapshot, {action = 'created', manifestPath = SAMPLE_MANIFEST} = {}) {
+export async function checkLocalSamples(snapshot, {action = 'created', manifestPath = SAMPLE_MANIFEST} = {}) {
   const references = collectSampleReferences(snapshot);
   if (references.length === 0) return [];
   const local = await localSampleManifest(manifestPath);
@@ -294,8 +292,19 @@ export async function checkSampleMedia(origin, snapshot, {action = 'created', ma
     const describe = reference => local.retired.has(reference) ? `${reference} (retired on ${local.retired.get(reference)})` : reference;
     check(unknown.length === 0, `Unknown sample media reference(s): ${unknown.map(describe).join(', ')}. Valid references: ${local.references.join(', ')}. Nothing was ${action}.`);
   }
+  return references;
+}
+
+/**
+ * Refuses sws-sample: references before any mutation: first offline against the Studio checkout's manifest
+ * (when present), then against the list the selected deployment serves. An older deployment has no list and
+ * would block the revision with an unrelated path error or pass gallery arrays through unresolved.
+ */
+export async function checkSampleMedia(origin, snapshot, {action = 'created', manifestPath = SAMPLE_MANIFEST, signal} = {}) {
+  const references = await checkLocalSamples(snapshot, {action, manifestPath});
+  if (!references.length) return [];
   const url = new URL('/api/v1/sample-media', origin);
-  const response = await studioFetch(url, {redirect: 'manual', signal: AbortSignal.timeout(60_000)});
+  const response = await studioFetch(url, {redirect: 'manual', signal: requestSignal(signal)});
   const bytes = await boundedBody(response, JSON_LIMIT);
   if (response.status === 404) fail(`The Studio at ${origin} does not support sws-sample: references: GET /api/v1/sample-media returned HTTP 404, so this deployment predates built-in sample media. Deploy a Studio version that ships sample-media/ or select one with --origin, and tell the user; do not upload or generate images as a workaround. Nothing was ${action}.`);
   check(response.status === 200, `The Studio at ${origin} could not list its sample media (HTTP ${response.status}). Nothing was ${action}.`);
@@ -322,11 +331,12 @@ async function boundedBody(response, limit) {
   return Buffer.concat(chunks);
 }
 
-async function api(origin, path, {method = 'GET', token, body, headers = {}} = {}) {
+async function api(origin, path, {method = 'GET', token, body, headers = {}, signal} = {}) {
+  signal?.throwIfAborted();
   const url = new URL(path, origin);
   check(url.origin === origin && url.pathname.startsWith('/api/'), 'API request escaped the selected Studio origin.');
   const response = await studioFetch(url, {
-    method, redirect: 'manual', signal: AbortSignal.timeout(60_000),
+    method, redirect: 'manual', signal: requestSignal(signal),
     headers: {...(body === undefined ? {} : {'Content-Type': 'application/json'}), ...(token ? {Authorization: `Bearer ${token}`} : {}), ...headers},
     ...(body === undefined ? {} : {body: JSON.stringify(body)})
   });
@@ -430,6 +440,12 @@ async function listProjects(flags) {
 async function importWidget(flags) {
   const origin = normalizeOrigin(flags['--origin'] ?? process.env.SE_WIDGET_STUDIO_URL ?? DEFAULT_ORIGIN);
   if (flags['--access-out']) await requireAbsent(flags['--access-out'], 'Access output');
+  const prepared = await prepareWidgetImport(flags);
+  const result = await importPreparedWidget(prepared, {origin, accessOut: flags['--access-out'], createKey: process.env.STUDIO_CREATE_KEY});
+  console.log(JSON.stringify(result));
+}
+
+export async function prepareWidgetImport(flags) {
   let source;
   if (flags['--config']) {
     check(!flags['--widget-root'] && !flags['--catalog'], '--config replaces --widget-root and --catalog; pass it alone.');
@@ -441,31 +457,39 @@ async function importWidget(flags) {
   }
   const {snapshot, localAssets} = await buildImportDefinition(...source);
   check(localAssets.length <= 128 && localAssets.reduce((total, asset) => total + asset.bytes.length, 0) <= 100 * 1024 * 1024, 'Local asset upload exceeds the Studio revision limits.');
-  await checkSampleMedia(origin, snapshot);
-  const result = await api(origin, '/api/v1/projects', {method: 'POST', body: snapshot, headers: process.env.STUDIO_CREATE_KEY ? {'X-Studio-Key': process.env.STUDIO_CREATE_KEY} : {}});
+  return {snapshot, localAssets};
+}
+
+export function withUploads(snapshot, uploaded) {
+  return {...snapshot, assets: [...(snapshot.assets ?? []), ...uploaded]};
+}
+
+export async function importPreparedWidget({snapshot, localAssets}, {origin, accessOut, createKey, signal}) {
+  await checkSampleMedia(origin, snapshot, {signal});
+  const result = await api(origin, '/api/v1/projects', {method: 'POST', body: snapshot, headers: createKey ? {'X-Studio-Key': createKey} : {}, signal});
   const created = expect(result, [201], 'Project creation');
   check(ID.test(created.projectId) && ID.test(created.revisionId) && typeof created.token === 'string' && /^[a-zA-Z0-9_-]{24,256}$/.test(created.token) && created.editorUrl === `/p/${created.projectId}#key=${created.token}`, 'Project creation returned an invalid access contract.');
   const access = {
     schemaVersion: 1, purpose: ACCESS_PURPOSE, origin, projectId: created.projectId,
     token: created.token, editorUrl: created.editorUrl, createdAt: new Date().toISOString()
   };
-  const accessFile = await writePrivate(flags['--access-out'] ?? join(defaultAccessDir(), `access-${created.projectId}.json`), access);
+  const accessFile = await writePrivate(accessOut ?? join(defaultAccessDir(), `access-${created.projectId}.json`), access);
   let status = created.status; let revisionId = created.revisionId; let diagnostics;
   try {
     if (localAssets.length) {
       const uploaded = [];
-      for (const asset of localAssets) uploaded.push(await uploadLocalAsset(access, asset));
-      const current = await projectView(access);
-      const completed = expect(await api(origin, `/api/v1/projects/${created.projectId}`, {method: 'PUT', token: created.token, headers: {'If-Match': current.etag}, body: {...snapshot, assets: [...(snapshot.assets ?? []), ...uploaded]}}), [200], 'Asset-backed project replacement');
+      for (const asset of localAssets) uploaded.push(await uploadLocalAsset(access, asset, signal));
+      const current = await projectView(access, signal);
+      const completed = expect(await api(origin, `/api/v1/projects/${created.projectId}`, {method: 'PUT', token: created.token, headers: {'If-Match': current.etag}, body: withUploads(snapshot, uploaded), signal}), [200], 'Asset-backed project replacement');
       status = completed.revision.status; revisionId = completed.revision.id; diagnostics = completed.revision.diagnostics;
     }
   } catch (error) {
     throw new Error(`Project ${created.projectId} was created and its private access was saved at ${accessFile}, but local asset finalization failed. ${error instanceof Error ? error.message : ''}`);
   }
   // A blocked revision is still a created project: show why, so it is fixed with pull/push instead of a new import.
-  if (status === 'blocked' && !localAssets.length) diagnostics = (await projectView(access).catch(() => undefined))?.revision?.diagnostics;
+  if (status === 'blocked' && !localAssets.length) diagnostics = (await projectView(access, signal).catch(() => undefined))?.revision?.diagnostics;
   const blocked = status === 'blocked' && Array.isArray(diagnostics) ? {diagnostics} : {};
-  console.log(JSON.stringify({status, projectId: created.projectId, revisionId, accessFile, uploadedAssets: localAssets.length, editorAvailable: true, ...blocked}));
+  return {status, projectId: created.projectId, revisionId, accessFile, uploadedAssets: localAssets.length, editorAvailable: true, ...blocked};
 }
 
 async function writeCatalog(flags) {
@@ -478,8 +502,8 @@ async function writeCatalog(flags) {
   console.log(JSON.stringify({status: 'written', catalog: out, widgetRoot: config.widgetRoot, counts}));
 }
 
-async function uploadLocalAsset(access, asset) {
-  const reservation = expect(await api(access.origin, `/api/v1/projects/${access.projectId}/uploads`, {method: 'POST', token: access.token, body: {bytes: asset.bytes.length, contentType: asset.contentType}}), [201], `Upload reservation for ${asset.path}`);
+async function uploadLocalAsset(access, asset, signal) {
+  const reservation = expect(await api(access.origin, `/api/v1/projects/${access.projectId}/uploads`, {method: 'POST', token: access.token, body: {bytes: asset.bytes.length, contentType: asset.contentType}, signal}), [201], `Upload reservation for ${asset.path}`);
   check(ID.test(reservation.uploadId) && typeof reservation.url === 'string' && typeof reservation.method === 'string' && reservation.headers && typeof reservation.headers === 'object', 'Upload reservation returned an invalid contract.');
   const target = new URL(reservation.url, access.origin);
   const headers = {};
@@ -491,14 +515,14 @@ async function uploadLocalAsset(access, asset) {
     check(target.origin === access.origin && target.pathname.startsWith(`/api/v1/projects/${access.projectId}/uploads/`), 'Authorized upload target escaped the Studio origin.');
     headers.Authorization = `Bearer ${access.token}`;
   } else check(target.protocol === 'https:' && !target.username && !target.password, 'Direct upload target must be an HTTPS URL without credentials.');
-  const response = await fetch(target, {method: reservation.method, redirect: 'error', signal: AbortSignal.timeout(60_000), headers, body: asset.bytes});
+  const response = await fetch(target, {method: reservation.method, redirect: 'error', signal: requestSignal(signal), headers, body: asset.bytes});
   await response.body?.cancel().catch(() => {});
   check([200, 201, 204].includes(response.status), `Upload for ${asset.path} failed with HTTP ${response.status}.`);
   return {path: asset.path, contentType: asset.contentType, uploadId: reservation.uploadId};
 }
 
-async function projectView(access) {
-  return expect(await api(access.origin, `/api/v1/projects/${access.projectId}`, {token: access.token}), [200], 'Project read');
+async function projectView(access, signal) {
+  return expect(await api(access.origin, `/api/v1/projects/${access.projectId}`, {token: access.token, signal}), [200], 'Project read');
 }
 
 async function status(flags) {
@@ -628,7 +652,8 @@ export function engineBuilds({engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL} 
  * the check, and so the Studio, is asked only at the turn, which on 2026-11-26 came an hour later (#60). The ticket
  * leaves the queue with the wait.
  */
-export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL, startedAt, waitLimitMs, onReady, check, listens = studioReady} = {}) {
+export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, liveSkill = LIVE_SKILL, startedAt, waitLimitMs, onReady, check, signal, listens = origin => studioReady(origin, signal)} = {}) {
+  signal?.throwIfAborted();
   if (!isLoopback(origin)) return;
   const builds = engineBuilds({engineDist, liveSkill});
   let machine;
@@ -640,12 +665,14 @@ export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, li
   const say = message => message.replace(/^Waiting for the machine\b/, 'Waiting for the machine before submitting').replace(/^(The machine is free.*); rendering\.$/, '$1; submitting the job.');
   const verdict = check ?? machine.machineVerdict;
   const stopped = new Error(notRunning(origin));
+  const watcher = new AbortController();
+  const waitSignal = signal ? AbortSignal.any([signal, watcher.signal]) : watcher.signal;
   const asked = async () => {
     if (!(await listens(origin))) throw stopped;
+    waitSignal.throwIfAborted();
     return verdict();
   };
   // A stopped Studio or a failed worker lookup ends the wait, as in `asked`. A build older than #60 ignores the signal.
-  const watcher = new AbortController();
   let watching = true; let timer;
   const watch = () => {timer = setTimeout(async () => {
     let listening;
@@ -655,8 +682,9 @@ export async function waitBeforeSubmitting(origin, {engineDist = ENGINE_DIST, li
   }, pollMs);};
   watch();
   try {
-    await machine.waitForMachine({queue: 'se-widget-studio.job', keepTurn: true, startedAt, waitLimitMs, onReady, check: asked, pollMs, signal: watcher.signal, log: message => process.stderr.write(`[se-widget-studio] ${say(message)}\n`)});
+    await machine.waitForMachine({queue: 'se-widget-studio.job', keepTurn: true, startedAt, waitLimitMs, onReady, check: asked, pollMs, signal: waitSignal, log: message => process.stderr.write(`[se-widget-studio] ${say(message)}\n`)});
   } catch (error) {
+    signal?.throwIfAborted();
     if (error === stopped) throw error;
     fail([error instanceof Error ? error.message : String(error), error?.hint, 'No job was submitted.'].filter(Boolean).join(' '));
   } finally {
@@ -671,7 +699,7 @@ function machinePollMs() {
 
 // Hold only until the first worker joins, or briefly if it fails before reaching the queue.
 // The inherited arrival still orders the worker if startup takes longer.
-async function waitForWorker(command, deadline) {
+async function waitForWorker(command, deadline, signal) {
   const until = Math.min(deadline, Date.now() + 30_000);
   for (const build of engineBuilds({engineDist: ENGINE_DIST, liveSkill: LIVE_SKILL})) {
     let slot;
@@ -679,26 +707,26 @@ async function waitForWorker(command, deadline) {
     if (!slot.renderSlotQueue || !slot.renderSlotHolder) continue;
     while (Date.now() < until) {
       if (slot.renderSlotQueue().some(ticket => ticket.command === command) || slot.renderSlotHolder()?.owner?.command === command) return;
-      await sleep(200);
+      await sleep(200, undefined, {signal});
     }
     return;
   }
 }
 
 // The server arbitrates the race at POST. Only an explicit refusal is safe to retry.
-async function submitJob(access, body) {
+async function submitJob(access, body, signal) {
   const {origin, projectId, token} = access;
   const path = `/api/studio/projects/${projectId}/jobs`;
-  const post = headers => api(origin, path, {method: 'POST', token, body, headers});
+  const post = headers => api(origin, path, {method: 'POST', token, body, headers, signal});
   if (!isLoopback(origin)) return post({});
   const deadline = Date.now() + 4 * 60 * 60_000;
   let startedAt;
   while (Date.now() < deadline) {
-    if (!(await studioReady(origin))) fail(notRunning(origin));
-    const {running, activeJobs} = await countActiveJobs(origin);
+    if (!(await studioReady(origin, signal))) fail(notRunning(origin));
+    const {running, activeJobs} = await countActiveJobs(origin, signal);
     if (!running) fail(notRunning(origin));
     if (activeJobs > 0) {
-      const jobs = expect(await api(origin, path + '?active=1', {token}), [200], 'Project jobs');
+      const jobs = expect(await api(origin, path + '?active=1', {token, signal}), [200], 'Project jobs');
       // Older local builds ignore the filter and return the full job list.
       const count = Array.isArray(jobs) ? jobs.filter(job => job.status === 'queued' || job.status === 'running').length : jobs?.activeJobs;
       check(Number.isSafeInteger(count) && count >= 0, 'Invalid project job count.');
@@ -714,10 +742,10 @@ async function submitJob(access, body) {
         const result = await submit();
         if (result.status !== 202 || !['queued', 'running'].includes(result.data?.status)) return;
         const command = `studio ${body.kind} job ${result.data.id} pass 1`;
-        await waitForWorker(command, deadline);
+        await waitForWorker(command, deadline, signal);
       };
       try {
-        await waitBeforeSubmitting(access.origin, {startedAt, waitLimitMs: deadline - startedAt, onReady});
+        await waitBeforeSubmitting(access.origin, {startedAt, waitLimitMs: deadline - startedAt, onReady, signal});
       } catch (error) {
         // A submitted job can outlive the ticket or the Studio probe. Report its actual response.
         if (!pending) throw error;
@@ -727,20 +755,25 @@ async function submitJob(access, body) {
       if (result.status !== 429) return result;
     }
     process.stderr.write('[se-widget-studio] Waiting for a free job on the local Studio.\n');
-    await sleep(Math.min(machinePollMs(), Math.max(0, deadline - Date.now())));
+    await sleep(Math.min(machinePollMs(), Math.max(0, deadline - Date.now())), undefined, {signal});
   }
   fail('Gave up after 4 hours waiting to submit a local job.');
 }
 
-async function runJob(flags) {
+export function validateJobSelection(kind, selection) {
+  check(['test', 'render'].includes(kind), '--kind must be test or render.');
+  check(typeof selection === 'string' && SELECTION.test(selection), '--selection must be all, a catalog ID, scene:<id>, or video:<id>.');
+}
+
+export async function runJob(flags, {signal} = {}) {
   const access = await readPrivate(required(flags, '--access'));
   const kind = required(flags, '--kind'); const selection = required(flags, '--selection');
-  check(['test', 'render'].includes(kind), '--kind must be test or render.');
-  check(ID.test(selection) || /^(scene|video):[a-zA-Z0-9_-]{1,100}$/.test(selection), '--selection must be all, a catalog ID, scene:<id>, or video:<id>.');
+  validateJobSelection(kind, selection);
   const output = await ensureOutputAbsent(required(flags, '--output-dir'));
-  const created = expect(await submitJob(access, {kind, selection}), [202], 'Job submission');
+  const created = expect(await submitJob(access, {kind, selection}, signal), [202], 'Job submission');
   check(ID.test(created.id), 'Job submission returned an invalid ID.');
-  const job = await pollUntilEnded(access, flags['--access'], created);
+  const job = await pollUntilEnded(access, flags['--access'], created, signal);
+  signal?.throwIfAborted();
   await saveJob(access, flags['--access'], job, {kind, selection, output});
 }
 
@@ -765,7 +798,7 @@ function jobPollMs() {
  * submitted and may still run: on 2026-11-25 one reset poll ended a run as "No Studio is running" and lost a
  * completed 10-minute render (#59). An HTTP answer that is not the job still ends the run at once.
  */
-async function pollUntilEnded(access, accessPath, created) {
+async function pollUntilEnded(access, accessPath, created, signal) {
   let job = created; let lastProgress = ''; let lost = 0;
   const {jobMs} = originLimits(access.origin);
   const deadline = Math.min(Date.now() + jobMs, Date.parse(job.createdAt) + jobMs);
@@ -774,10 +807,10 @@ async function pollUntilEnded(access, accessPath, created) {
   while (!ENDED.includes(job.status)) {
     if (job.progress !== lastProgress) {process.stderr.write(`[se-widget-studio] ${job.status}: ${job.progress}\n`); lastProgress = job.progress;}
     check(Date.now() < deadline, 'Polling reached the job deadline. Use status before deciding whether to submit another job.');
-    await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())));
+    await sleep(Math.min(pollMs, Math.max(1, deadline - Date.now())), undefined, {signal});
     // The job's own route reads one record; the job list reads every job the project ever ran.
     let polled;
-    try {polled = await api(access.origin, `/api/studio/projects/${access.projectId}/jobs/${created.id}`, {token: access.token});} catch (error) {
+    try {polled = await api(access.origin, `/api/studio/projects/${access.projectId}/jobs/${created.id}`, {token: access.token, signal});} catch (error) {
       const code = connectionError(error);
       if (!code) throw error;
       lost += 1;
@@ -860,9 +893,9 @@ async function downloadJob(flags) {
  * stops the local Studio it started only at 0, and only through `stop`, which asks this count itself. A Studio that is
  * not running reports itself as such, never as an error that asks to start it.
  */
-async function countActiveJobs(origin) {
+async function countActiveJobs(origin, signal) {
   let response;
-  try {response = await fetch(new URL('/api/v1/active-jobs', origin), {redirect: 'manual', signal: AbortSignal.timeout(60_000)});} catch (error) {
+  try {response = await fetch(new URL('/api/v1/active-jobs', origin), {redirect: 'manual', signal: requestSignal(signal)});} catch (error) {
     const code = error?.cause?.code ?? error?.code;
     if (isLoopback(origin) && code === 'ECONNREFUSED') return {running: false, activeJobs: 0};
     throw error;

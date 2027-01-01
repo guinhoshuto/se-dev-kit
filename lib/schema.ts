@@ -28,12 +28,11 @@ const snapshotSchema = z.object({
   assets:z.array(z.object({path:z.string().min(1),url:z.string().url().optional(),content:z.string().optional(),encoding:z.enum(['utf8','base64']).optional(),contentType:z.string().max(100).optional(),uploadId:z.string().optional()}).strict()).max(256).default([])
 }).strict();
 
-export function parseSnapshot(input: unknown): WidgetSnapshot {
+export function parseSnapshot(input: unknown, {hosted = hostedLimits()} = {}): WidgetSnapshot {
   const parsed = snapshotSchema.safeParse(input);
   if (!parsed.success) throw new HttpError(422, parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; '));
   const snapshot = parsed.data as WidgetSnapshot;
   const assert = (okay: boolean, message: string) => { if (!okay) throw new HttpError(422, message); };
-  const hosted = hostedLimits();
   for (const catalog of [snapshot.themes,snapshot.fixtures,snapshot.scenes,snapshot.scenarios,snapshot.recipes]) {
     const ids = new Set<string>();
     for (const item of catalog) { safeId(item.id); assert(!ids.has(item.id), `Duplicate catalog identifier: ${item.id}`); ids.add(item.id); }

@@ -153,6 +153,28 @@ Each render manifest in the folder becomes a section, every image and video unde
 
 Start a recipe ID with a letter: the review code takes the ID's initials, and `01-first-look` gives `0FL-01`, which the vault's review kit and `entrega.py` do not cite (se-auto-inc-bar, 2026-11-13).
 
+### Run a local batch
+
+From this Studio checkout's build, run an ordered list of jobs for one widget under one render slot turn. Prepare the checkout with `npm run build` on Node 24.
+
+```sh
+node "$SKILL_DIR/scripts/studio-batch.mjs" --plan /absolute/batch.json
+```
+
+```json
+{
+  "import": {"widgetRoot": "/absolute/widget", "catalog": "/absolute/catalog.json"},
+  "jobs": [
+    {"kind": "test", "selection": "all", "outputDir": "review/test"},
+    {"kind": "render", "selection": "scene:hero", "outputDir": "review/hero"}
+  ]
+}
+```
+
+Paths are relative to the plan file. `catalog` is optional. Use `"config": "/absolute/se-widget-studio.config.mjs"` in place of `widgetRoot` and `catalog` to execute an explicitly trusted local configuration. Its optional `recipes` list limits the catalog like `import --config --recipes`. Every job needs a new, distinct output directory. Use `--help` for the plan format.
+
+Before asking for the render slot, the batch checks the plan, sample references, upload sizes and both the initial and final project snapshots. It starts its own loopback Studio on a private port. Projects stay isolated in a temporary directory. The checkout keeps its font cache between batches. It imports one project and verifies each job's downloads before starting the next. After an error or signal, it finishes draining any accepted job before stopping its server and releasing the slot. Completed outputs stay available. A failure after startup can retain private access and job records in the directory named on stderr. Inspect the records before deciding whether another submission is appropriate. Keep the directory private.
+
 ## Motion against a reference
 
 A widget that recreates a reference video is measured against it before a preview or a render reaches the owner, in every phase of its motion: entrance, growth, swap, exit. Checking times and audio does not replace this: on 2026-12-20 Gift Box Alerts reached the owner twice with the box rising 29 px before it opened, where the reference grows in place.
@@ -203,7 +225,7 @@ A local job has no daily quota and no video length, frame-rate, or variant cap b
 - Estimate the peak disk use before submitting a video job: the final media plus the frames of its largest variant, at 1.2 bytes per output pixel per frame (0.3 in tutorial mode). A 15-second, 30 fps full-HD variant estimates about 1.1 GiB. The job is refused, after it is accepted, with `OUTPUT_DISK_LOW: Recipe … needs an estimated peak of … which has … free` when that exceeds 70% of the free space; free disk or shorten the variant rather than retrying. Frames are deleted after each validated encode.
 - Local `run` checks `GET /api/v1/active-jobs` and, if any jobs are active, checks this project with its private access. An active job here stops the command immediately. Two active jobs elsewhere make it wait for capacity. If another submission wins the race (HTTP 429), it checks again and retries with its original arrival. Capacity and machine readiness share a four-hour limit. During the machine wait the client probes `GET /api/v1/version` before each check and every 20 seconds. A refused connection ends the wait and removes the ticket.
 - When only the slot, its queue and possibly memory block it, the client queues as `vez: se-widget-studio.job`. A chain using `hold --ceder` yields to it. If the machine is busy at its turn, it keeps its ticket until the check clears. It submits with the ticket still live and waits up to 30 seconds for the worker to appear. The first pass uses the client's arrival time. The worker reports slot and machine waits in job progress and has 30 minutes for both before `RENDER_SLOT_TIMEOUT` or `MACHINE_BUSY_TIMEOUT`.
-- **Several short jobs for one pack** should share one turn. From the checkout, start `node dist/shared/render-slot.js hold --rotulo studio-pack --max 30` and wait for the hold. Start a dedicated local Studio with `RENDER_SLOT_HELD=<hold-pid> npm run serve` when port 4310 is free and give each client the same `RENDER_SLOT_HELD`. Run one job at a time. Stop your Studio when idle, then release the hold with `node dist/shared/render-slot.js release --rotulo studio-pack`. Leave other sessions' servers alone. On 2026-12-28, two 15-job runs under a hold took 404 s and 345 s. Another pack took 12 min 36 s for 15 batches and a third took 8 min 26 s for five widgets.
+- **Several short jobs for one pack** should share one turn. Follow [Run a local batch](#run-a-local-batch) to list the jobs in a plan and run them in order with `studio-batch.mjs --plan`. On 2026-12-28, two 15-job runs under a single turn took 404 s and 345 s. Another pack took 12 min 36 s for 15 batches and a third took 8 min 26 s for five widgets.
 - Keep every artifact within 512 MiB and a job's artifacts within 1 GiB in total.
 - When the catalog exceeds a per-revision limit, group recipes so that each group's scenes, themes, and assets fit one revision. Import once; for each later group, `pull`, replace the catalog arrays in `snapshot`, `push`, and run that group's jobs. Each job stays pinned to the revision it was submitted against. Prefer this to one project per group, because projects cannot be listed or deleted.
 - `scene:<id>` renders one still of a catalog scene, and `video:<id>` always records a 5-second, 30 fps H.264 MP4 without alpha. Use a recipe for any other duration, a WebM, a transparent video, or a matrix.

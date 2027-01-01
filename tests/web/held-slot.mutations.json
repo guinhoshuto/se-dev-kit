@@ -16,7 +16,7 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/studio-client.mjs",
-      "from": "        await waitBeforeSubmitting(access.origin, {startedAt, waitLimitMs: deadline - startedAt, onReady});\n",
+      "from": "        await waitBeforeSubmitting(access.origin, {startedAt, waitLimitMs: deadline - startedAt, onReady, signal});\n",
       "to": "",
       "test": "tests/web/skill-client-machine.test.ts",
       "name": "submits the job only once the machine check says free"
