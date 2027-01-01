@@ -10,16 +10,26 @@ type PutOptions = {contentType?:string;ifMatch?:string;overwrite?:boolean};
 const digest = (body:Uint8Array) => `"${createHash('sha256').update(body).digest('hex')}"`;
 const isMissing = (error:unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
+function storageRoot(directory:string):string {
+  const root=resolve(directory);
+  if (root === '/' || root === process.env.HOME || root === process.cwd()) throw new Error('Storage must have a dedicated directory.');
+  return root;
+}
+
 /** Local development only. Atomic replacement plus per-key cross-process lock. */
 export class LocalStore implements ObjectStore {
   readonly root:string;
-  constructor(directory:string) {
-    this.root=resolve(directory);
-    if (this.root === '/' || this.root === process.env.HOME || this.root === process.cwd()) throw new Error('Storage must have a dedicated directory.');
+  private readonly fontRoot:string;
+  constructor(directory:string, fontDirectory?:string) {
+    this.root=storageRoot(directory);
+    this.fontRoot=fontDirectory === undefined ? this.root : storageRoot(fontDirectory);
   }
-  private async path(key:string):Promise<string> {
-    safeKey(key); await mkdir(this.root,{recursive:true});
-    const base=await realpath(this.root); const target=resolve(base,key);
+  private async path(key:string, listing=false):Promise<string> {
+    safeKey(key);
+    // Batch projects are disposable. Keep the shared font cache and its per-key locks together.
+    const root=key.startsWith('fonts/') || (listing && key === 'fonts') ? this.fontRoot : this.root;
+    await mkdir(root,{recursive:true});
+    const base=await realpath(root); const target=resolve(base,key);
     if (!target.startsWith(base+sep)) throw new HttpError(400,'Storage path escapes its directory.');
     let cursor=base;
     for (const part of key.split('/')) {
@@ -49,7 +59,7 @@ export class LocalStore implements ObjectStore {
     } finally {await unlink(temporary).catch(e=>{if(!isMissing(e)) throw e;});await rmdir(lock);}
   }
   async list(prefix:string):Promise<string[]> {
-    const clean=prefix.replace(/\/$/,''); const root=await this.path(clean); const found:string[]=[];
+    const clean=prefix.replace(/\/$/,''); const root=await this.path(clean,true); const found:string[]=[];
     const walk=async (dir:string,relative:string):Promise<void> => {
       let entries;try{entries=await readdir(dir,{withFileTypes:true});}catch(error){if(isMissing(error)) return;throw error;}
       for(const entry of entries) {
@@ -108,7 +118,7 @@ export function getStore():ObjectStore {
     return new BlobStore();
   }
   if(mode!=='local'||process.env.VERCEL)throw new HttpError(503,'Vercel requires private Blob storage; local disk fallback is disabled.');
-  return new LocalStore(process.env.STUDIO_DATA_DIR??'.studio-data');
+  return new LocalStore(process.env.STUDIO_DATA_DIR??'.studio-data',process.env.STUDIO_BATCH_FONT_DIR);
 }
 export async function readJson<T>(store:ObjectStore,key:string):Promise<T|null>{const value=await store.get(key);return value?JSON.parse(Buffer.from(value.body).toString('utf8')) as T:null;}
 export async function writeJson(store:ObjectStore,key:string,value:unknown,options:PutOptions={}):Promise<{etag:string}>{return store.put(key,Buffer.from(JSON.stringify(value)),{contentType:'application/json',...options});}

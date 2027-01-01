@@ -1,0 +1,109 @@
+{
+  "mutations": [
+    {
+      "name": "^batch preflights all jobs",
+      "file": "skills/se-widget-studio/scripts/studio-batch.mjs",
+      "from": "jobs.every(previous => !within(comparable(previous.outputDir), comparable(output)) && !within(comparable(output), comparable(previous.outputDir)))",
+      "to": "true",
+      "test": "tests/unit/studio-batch.test.mjs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-build.mjs",
+      "from": "recorded.engineDigest !== current.engineDigest",
+      "to": "false",
+      "test": "tests/unit/studio-batch.test.mjs",
+      "name": "^a stale Next build"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-build.mjs",
+      "from": "if (build.engineDigest !== expectedEngine) throw new Error('The engine changed while Next.js was building. Run npm run build again.');",
+      "to": "void expectedEngine;",
+      "test": "tests/unit/studio-batch.test.mjs",
+      "name": "^a stale Next build"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-batch.mjs",
+      "from": "  validateRequest(prepared.snapshot);",
+      "to": "",
+      "test": "tests/unit/studio-batch.test.mjs",
+      "name": "^invalid import snapshots"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "await countActiveJobs(origin, signal)",
+      "to": "await countActiveJobs(origin)",
+      "test": "tests/unit/studio-batch.test.mjs",
+      "name": "^a signal during the active jobs probe"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "const waitSignal = signal ? AbortSignal.any([signal, watcher.signal]) : watcher.signal;",
+      "to": "const waitSignal = watcher.signal;",
+      "test": "tests/unit/studio-batch.test.mjs",
+      "name": "^a signal ends the client machine wait"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-client.mjs",
+      "from": "      const result = await submit();\n      if (result.status !== 429) return result;",
+      "to": "      const result = await submit().catch(() => post({'X-Studio-Queue-Since': String(startedAt)}));\n      if (result.status !== 429) return result;",
+      "test": "tests/unit/studio-batch.test.mjs",
+      "name": "^an ambiguous job submission without a signal"
+    },
+    {
+      "name": "^a signal during an ambiguous submission",
+      "file": "skills/se-widget-studio/scripts/studio-batch.mjs",
+      "from": "const env = {...process.env, NODE_ENV: 'production'",
+      "to": "const env = {...process.env, RENDER_SLOT_HELD: undefined, NODE_ENV: 'production'",
+      "test": "tests/unit/studio-batch.test.mjs"
+    },
+    {
+      "name": "^a signal during an ambiguous submission",
+      "file": "skills/se-widget-studio/scripts/private-studio.mjs",
+      "from": "      await Promise.allSettled(requests);",
+      "to": "",
+      "test": "tests/unit/studio-batch.test.mjs"
+    },
+    {
+      "name": "^a signal during an ambiguous submission",
+      "file": "skills/se-widget-studio/scripts/private-studio.mjs",
+      "from": "      await Promise.allSettled(jobs);",
+      "to": "",
+      "test": "tests/unit/studio-batch.test.mjs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-batch.mjs",
+      "name": "^batch rejects unknown",
+      "from": "  await checkLocalSamples(prepared.snapshot);",
+      "to": "",
+      "test": "tests/unit/studio-batch.test.mjs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-batch.mjs",
+      "name": "^batch preflights local uploads",
+      "from": "bytes.length <= MAX_REQUEST_BYTES",
+      "to": "true",
+      "test": "tests/unit/studio-batch.test.mjs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-batch.mjs",
+      "name": "^batch preflights local uploads",
+      "from": "    validateRequest(withUploads(prepared.snapshot, uploads));",
+      "to": "",
+      "test": "tests/unit/studio-batch.test.mjs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-batch.mjs",
+      "name": "^batch preflights local uploads",
+      "from": "Buffer.byteLength(json) <= MAX_REQUEST_BYTES",
+      "to": "json.length <= MAX_REQUEST_BYTES",
+      "test": "tests/unit/studio-batch.test.mjs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-batch.mjs",
+      "name": "^batch preflights local uploads",
+      "from": "uploadId: '00000000-0000-0000-0000-000000000000'",
+      "to": "uploadId: 'short'",
+      "test": "tests/unit/studio-batch.test.mjs"
+    }
+  ]
+}

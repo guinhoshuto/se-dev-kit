@@ -1,0 +1,16 @@
+{
+  "mutations": [
+    {
+      "file": "lib/storage.ts",
+      "from": ",process.env.STUDIO_BATCH_FONT_DIR",
+      "to": "",
+      "test": "tests/web/batch-font-store.test.ts"
+    },
+    {
+      "file": "lib/storage.ts",
+      "from": "key.startsWith('fonts/')",
+      "to": "key.startsWith('fonts')",
+      "test": "tests/web/batch-font-store.test.ts"
+    }
+  ]
+}

@@ -58,7 +58,7 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/studio-client.mjs",
-      "from": "signal: watcher.signal, ",
+      "from": "signal: waitSignal, ",
       "to": "",
       "test": "tests/web/skill-client-machine.test.ts",
       "name": "^a Studio that stops while run waits in the render slot queue"

@@ -1,0 +1,28 @@
+{
+  "mutations": [
+    {
+      "file": "scripts/build-studio.mjs",
+      "from": "built.nextGeneration !== previous?.nextGeneration",
+      "to": "built.nextBuildId !== previous?.nextBuildId",
+      "test": "tests/unit/studio-build.test.mjs"
+    },
+    {
+      "file": "scripts/build-studio.mjs",
+      "from": "built.nextGeneration !== previous?.nextGeneration",
+      "to": "true",
+      "test": "tests/unit/studio-build.test.mjs"
+    },
+    {
+      "file": "scripts/build-studio.mjs",
+      "from": " && !args.some(arg => incomplete.has(arg.split('=', 1)[0]))",
+      "to": "",
+      "test": "tests/unit/studio-build.test.mjs"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/studio-build.mjs",
+      "from": "recorded.nextGeneration !== current.nextGeneration || ",
+      "to": "",
+      "test": "tests/unit/studio-build.test.mjs"
+    }
+  ]
+}

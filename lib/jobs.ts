@@ -115,7 +115,11 @@ export async function startJob(job: Job, revision: Revision, store: ObjectStore,
   const mode = executionMode();
   if (mode === 'local') {
     // Local mode requires a persistent Node process; Vercel never uses this branch.
-    void runJob(job, revision, store, {queueSince}).catch(async error => { await patchJob(store, job, {status: 'failed', error: error instanceof Error ? error.message : String(error), progress: 'Job failed.'}).catch(() => {}); });
+    const task = runJob(job, revision, store, {queueSince}).catch(async error => { await patchJob(store, job, {status: 'failed', error: error instanceof Error ? error.message : String(error), progress: 'Job failed.'}).catch(() => {}); });
+    // The private batch server tracks the task itself, including detached workers and cleanup.
+    // Symbol.for shares the hook between Next's compiled route and its custom server process.
+    const track = (globalThis as typeof globalThis & {[key: symbol]: ((task: Promise<unknown>) => void) | undefined})[Symbol.for('se-widget-studio.trackLocalJob')];
+    track?.(task);
     return job;
   }
   const {start} = await import('workflow/api');
@@ -258,12 +262,18 @@ async function runLocalWorker(input: string, pass: number, timeoutMs: number, on
           if (progress) reported = reported.then(() => onProgress(progress)).catch(() => {});
         }
       });
+      let timedOut = false;
       const timer = setTimeout(() => {
+        timedOut = true;
         if (child.pid) {try {process.kill(process.platform === 'win32' ? child.pid : -child.pid, 'SIGKILL');} catch {child.kill('SIGKILL');}}
-        reject(new Error(`Job exceeded its ${Math.round(jobBudgetMs() / 60_000)} minute execution limit.`));
       }, timeoutMs);
       child.once('error', error => {clearTimeout(timer); reject(error);});
-      child.once('close', code => {clearTimeout(timer); code === 0 ? done() : reject(new Error(`Worker exited with code ${code}. ${errors}`));});
+      child.once('close', code => {
+        clearTimeout(timer);
+        if (timedOut) reject(new Error(`Job exceeded its ${Math.round(jobBudgetMs() / 60_000)} minute execution limit.`));
+        else if (code === 0) done();
+        else reject(new Error(`Worker exited with code ${code}. ${errors}`));
+      });
     });
   } finally {
     await reported;

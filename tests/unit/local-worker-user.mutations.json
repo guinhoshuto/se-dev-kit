@@ -23,7 +23,7 @@
     },
     {
       "file": "skills/se-widget-studio/scripts/studio-client.mjs",
-      "from": "    if (!(await studioReady(origin))) fail(notRunning(origin));",
+      "from": "    if (!(await studioReady(origin, signal))) fail(notRunning(origin));",
       "to": "",
       "test": "tests/web/skill-client-machine.test.ts",
       "name": "^run refuses a failed worker user lookup"

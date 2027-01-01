@@ -2,8 +2,20 @@ import {execFileSync} from "node:child_process";
 import {chmod, cp, mkdir, readFile, writeFile} from "node:fs/promises";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
+import {build} from "esbuild";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// The local batch calls the same snapshot parser as the API, from Node without a TypeScript loader.
+await build({
+  absWorkingDir: projectRoot,
+  entryPoints: ["lib/schema.ts"],
+  outfile: "dist/studio-schema.js",
+  bundle: true,
+  packages: "external",
+  platform: "node",
+  format: "esm",
+  target: "node22"
+});
 const copies = [
   ["src/studio-ui/index.html", "dist/studio-ui/index.html"],
   ["src/studio-ui/styles.css", "dist/studio-ui/styles.css"]
