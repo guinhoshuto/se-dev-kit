@@ -5,10 +5,10 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {readFileSync, writeFileSync, mkdirSync, realpathSync, rmdirSync} from 'node:fs';
 import {resolve, join, posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {plan, tabHash, LAYOUTS} from './se-editor-plan.mjs';
+import {plan, layerCommit, tabHash, LAYOUTS} from './se-editor-plan.mjs';
 import {editorSources, privateRequest, privateTest} from './se-editor-private.mjs';
 import {defaultWidget, commitUnder} from './se-editor-default.mjs';
-import {call, load, ready, applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observe, observeUpdate, leftOutLayers, keyed, tabState, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, reconcile, target, navigateEditor,
+import {call, load, ready, applyTransaction, planField, applyField, verifyField, planData, applyData, verifyData, observeUpdate, planDefaults, leftOutLayers, keyed, tabState, editorURL, digest, privateJSON, readJSON, checkpointAt, requireOK, reconcile, target, navigateEditor,
   AXES, acting, addLayer, control, geometry, readLayers, receiptLayers, saveOnce, until, validateUploads, writeLayer} from './se-editor-transaction.mjs';
 const modulePath = fileURLToPath(import.meta.url);
 const git = (repo, ...args) => execFileSync('git', ['-C', repo, ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
@@ -108,6 +108,7 @@ function modeRequest(value) {
   if (value?.mode === 'data') return dataRequest(value);
   if (value?.mode === 'create') return createRequest(value);
   if (value.mode !== 'update' || !value.repo || !value.to || !value.product) throw new Error('INVALID_REQUEST');
+  if (value.replaceDefaults !== undefined && typeof value.replaceDefaults !== 'boolean') throw new Error('INVALID_REQUEST');
   const each = Array.isArray(value.layers) && value.layers.some(plainObject);
   if (each) value = {...value, layers: updateLayers(value)};
   else if (!Array.isArray(value.layers) || !value.layers.length || value.layers.some((v) => typeof v !== 'string' || !v.trim())
@@ -185,6 +186,28 @@ function requireAtFrom(envelope) {
     return tabs.filter((tab) => !scan[tab].startsWith('OLD ')).map((tab) => tabState(name, tab, scan[tab]));
   });
   if (ahead.length) throw keyed('LAYER_NOT_AT_FROM', ahead);
+}
+/** The baseline of an update's plan. A layer with other code stops it, and the stop says which commit that code is, if any. */
+async function baseline(page, envelope) {
+  try { return await observeUpdate(page, envelope); } catch (error) {
+    if (!error.scanned) throw error;
+    const {repo, to, dir, layers} = envelope.request;
+    const {layer, tabs} = error.scanned;
+    let found;
+    try { found = layerCommit({repo, to, tabs, dir: envelope.codes ? layers.find(({name}) => name === layer).dir : dir}); }
+    catch { found = {commit: null, searched: 0, reason: 'The layer could not be compared with the repository\'s commits: Git refused the search.'}; }
+    throw Object.assign(error, {layerCommit: {layer, ...found}});
+  }
+}
+/** What an update's plan says of the DATA when a default changed, and what to do about each stored value that stays behind. */
+function storedAnswer({stored, replaceable}, replace) {
+  if (!stored) return {};
+  const behind = stored.some((entry) => entry.action === 'keep' && ['old default', 'edited'].includes(entry.stored));
+  const other = 'run `export` to read the stored values, then the `data` mode to change them';
+  return {storedDefaults: stored, ...(behind ? {
+    warning: 'The code has a new default, but DATA keeps the previous value in each storedDefaults entry that is an old default or edited, with action keep, and that is what a buyer imports.',
+    next: replaceable && !replace ? `To replace, in the same Save, each value still at the old default, plan again into a new folder with "replaceDefaults": true. For an edited value, ${other}.`
+      : `To change them, ${other}.`} : {})};
 }
 const DASHBOARD = 'https://streamelements.com/dashboard/overlays';
 const CREATE_LINK = 'https://streamelements.com/overlay/new/editor?er=1';
@@ -350,6 +373,7 @@ async function planCreate(spec, folder, findDefault) {
   return {version: 2, request: spec, codes, layers};
 }
 const changedTabs = (code) => Object.keys(code.tabs).filter((tab) => code.tabs[tab].old !== code.tabs[tab].new);
+const defaultLists = ({changedDefaults, newFields}) => ({changedDefaults, newFields});
 const exportFiles = {html: 'index.html', css: 'style.css', js: 'script.js', fields: 'fields.json', data: 'data.json'};
 async function exportWidgets(page, editor, folder) {
   await page.goto(editor);
@@ -489,21 +513,27 @@ export async function runEgo(runtime, config) {
         envelope = planUpdate(spec, folder);
         await navigateEditor(page, spec.editor, {beforeWrite: true});
         stage = 'PLAN_BASELINE';
-        envelope.baseline = await observeUpdate(page, envelope);
+        envelope.baseline = await baseline(page, envelope);
         requireAtFrom(envelope);
+        const data = await planDefaults(page, envelope, options);
+        if (data.defaults) envelope.defaults = data.defaults;
         privateJSON(envelopeFile, envelope, true);
         await task.finish({keep: []});
-        return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), from: spec.from, to: spec.to, layers: updatedLayers(envelope),
-          ...leftOutLayers(envelope.baseline), product: spec.product, editor: spec.editor, noteBinding: spec.noteBinding, saveCount: 1};
+        return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), from: spec.from, to: spec.to,
+          layers: updatedLayers(envelope).map((layer, index) => ({...layer, ...defaultLists(envelope.codes[envelope.layers[index].code])})),
+          ...storedAnswer(data, spec.replaceDefaults), ...leftOutLayers(envelope.baseline), product: spec.product, editor: spec.editor, noteBinding: spec.noteBinding, saveCount: 1};
       }
       const code = plan({repo: spec.repo, from: spec.from, to: spec.to, dir: spec.dir, out: join(folder, 'upload')});
       await navigateEditor(page, spec.editor, {beforeWrite: true});
       stage = 'PLAN_BASELINE';
       envelope = {version: 1, request: spec, editor: spec.editor, code, layers: spec.layers};
-      envelope.baseline = await observe(page, code, spec.layers);
+      envelope.baseline = await baseline(page, envelope);
+      const data = await planDefaults(page, envelope, options);
+      if (data.defaults) envelope.defaults = data.defaults;
       privateJSON(envelopeFile, envelope, true);
       await task.finish({keep: []});
-      return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), from: code.from, to: code.to, layers: spec.layers, product: spec.product, editor: spec.editor, changedTabs: changedTabs(code), noteBinding: spec.noteBinding, saveCount: 1};
+      return {ok: true, state: 'planned', plan: envelopeFile, approval: digest(envelope), from: code.from, to: code.to, layers: spec.layers, product: spec.product, editor: spec.editor, changedTabs: changedTabs(code),
+        ...defaultLists(code), ...storedAnswer(data, spec.replaceDefaults), noteBinding: spec.noteBinding, saveCount: 1};
     }
     stage = 'APPLY';
     if (spec.mode === 'create') {
@@ -524,7 +554,8 @@ export async function runEgo(runtime, config) {
       await task.finish({keep: []});
       return done;
     }
-    const eachLayer = envelope.codes ? {layers: updatedLayers(envelope)} : {};
+    const eachLayer = {...(envelope.codes ? {layers: updatedLayers(envelope)} : {}),
+      ...(envelope.defaults ? {replacedDefaults: envelope.defaults.map(({layer, replace}) => ({layer, keys: replace}))} : {})};
     if (config.action === 'verify') {
       // A Save whose acknowledgement was lost is reconciled here: the four hashes per layer read back exactly move a
       // save-intent checkpoint to verified, with those hashes, and nothing clicks Save.
@@ -538,7 +569,8 @@ export async function runEgo(runtime, config) {
   } catch (error) {
     if (stage === 'EXPORT') return {ok: false, state: 'stopped', stage, error: 'EXPORT_INCOMPLETE', taskSpaceId: task?.spaceId, ...profileStop(error)};
     // Keep the task's pages for diagnosis, never close someone else's tabs or dismiss a dialog.
-    return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', ...(Array.isArray(error.keys) ? {keys: error.keys} : {}), ...(error.pageError === undefined ? {} : {pageError: error.pageError}), resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
+    return {ok: false, state: 'stopped', stage, taskSpaceId: task?.spaceId, error: /^[A-Z_]+$/.test(error.message) ? error.message : 'EGO_OR_UI_INCONCLUSIVE', ...(Array.isArray(error.keys) ? {keys: error.keys} : {}),
+      ...(error.layerCommit ? {layerCommit: error.layerCommit} : {}), ...(error.next ? {next: error.next} : {}), ...(error.pageError === undefined ? {} : {pageError: error.pageError}), resume: 'Inspect checkpoint and task pages; do not repeat Save or create blindly.'};
   }
 }
 /**

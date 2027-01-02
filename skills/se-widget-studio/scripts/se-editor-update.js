@@ -3,7 +3,8 @@
  * overlay editor (references/se-editor-update.md). Load it with or after `se-editor-read.js`, in the same tab, and only once
  * the owner approved the update: it selects layers, opens the code editor and its HTML, CSS, JS, and Fields tabs,
  * writes code, and clicks Done. Nothing here clicks Save. Only the Ego data and export modes open
- * the Data tab, and hashLayer, for the layers an update leaves out. Only writeData writes it. exportLayer returns private
+ * the Data tab, hashLayer, for the layers an update leaves out, and readDefaults and writeDefaults, for an update that
+ * changes a default. Only writeData and writeDefaults write it. exportLayer returns private
  * source to the local exporter only; hashLayer returns hashes, never text.
  *
  *   seEditor.attach()                  // a file input, for the browser tool's file upload of the plan's `upload` paths
@@ -381,6 +382,9 @@
     const labels = [...document.querySelectorAll(FIELD_LABELS), ...(panel ? panel.querySelectorAll(SETTINGS_FIELD_LABELS) : [])];
     const matching = labels.filter((el) => el.textContent.trim() === label.trim());
     if (!matching.length) {
+      // A media picker's label is its field set's legend (FIELD_LABEL in se-editor-read.js), never a field-label.
+      const legends = panel ? [...panel.querySelectorAll('[data-slot="field-set"] [data-slot="field-legend"]')].filter((el) => el.textContent.trim() === label.trim()) : [];
+      if (legends.length === 1) return {ok: false, unsupported: true, error: `The field "${label}" of "${layer}" is a media picker: nothing was read or written.`};
       return {ok: false, error: `No field of "${layer}" is labelled "${label}": nothing was read or written. A field its FIELDS show only under a condition may be hidden now.`};
     }
     if (matching.length > 1) return {ok: false, error: `${matching.length} fields of "${layer}" are labelled "${label}": nothing was read or written.`};
@@ -388,7 +392,7 @@
     const inputs = row ? [...row.querySelectorAll('input, textarea')].filter((el) => (el.tagName === 'TEXTAREA' || VALUE_TYPES.includes(el.type))
       && el.getAttribute('aria-hidden') !== 'true' && !el.readOnly && !el.disabled) : [];
     if (inputs.length !== 1) {
-      return {ok: false, error: `The field "${label}" of "${layer}" is not one text or number input (a dropdown, a checkbox, a color, an asset): nothing was read or written.`};
+      return {ok: false, unsupported: true, error: `The field "${label}" of "${layer}" is not one text or number input (a dropdown, a checkbox, a color, an asset): nothing was read or written.`};
     }
     return {ok: true, input: inputs[0]};
   };
@@ -584,6 +588,44 @@
     }
     return {ok: true, length: text.length, hash: await short16(text)};
   };
+  // What an update asks of a layer's DATA when its plan changes a default (`changed`: key, and the old and new default
+  // where there is one). Only key names, which default each key holds and a hash of the other keys leave the page. `rest`
+  // names the keys to hash; without it they are the DATA keys in `fields`, minus those `replace` moves to the new default.
+  const openedData = async () => {
+    const found = await tabEditor('data');
+    if (!found.ok) return found;
+    let data = null;
+    try { data = JSON.parse(found.model.getValue()); } catch { data = null; }
+    return plainObject(data) ? {ok: true, data} : {ok: false, json: false, error: 'The DATA is not a JSON object.'};
+  };
+  const againstDefaults = async (data, {changed, fields = [], rest, replace = false}) => {
+    const holds = (entry, name) => Object.hasOwn(entry, name) && JSON.stringify(data[entry.key]) === JSON.stringify(entry[name]);
+    const stored = changed.map((entry) => {
+      const is = !Object.hasOwn(data, entry.key) ? 'missing' : holds(entry, 'old') ? 'old default' : holds(entry, 'new') ? 'new default' : 'edited';
+      return {key: entry.key, stored: is, action: replace && is === 'old default' && Object.hasOwn(entry, 'new') ? 'replace' : 'keep'};
+    });
+    const moved = stored.filter(({action}) => action === 'replace').map(({key}) => key);
+    const keys = rest ?? Object.keys(data).filter((key) => fields.includes(key) && !moved.includes(key)).sort();
+    return {stored, rest: {keys, hash: await sha256(JSON.stringify(keys.map((key) => (Object.hasOwn(data, key) ? [key, data[key]] : [key]))))}};
+  };
+  const readDefaults = async (spec) => {
+    const stop = hidden();
+    if (stop) return stop;
+    const read = await openedData();
+    return read.ok ? {ok: true, ...await againstDefaults(read.data, spec)} : read;
+  };
+  // Moves every key of `changed` from its old default to its new one, and no other, in the code editor already open.
+  // DATA that is not as planned (`rest`: the other keys and their hash) is not written. Nothing clicks Done or Save.
+  const writeDefaults = async ({changed, rest}) => {
+    const stop = hidden();
+    if (stop) return stop;
+    const read = await openedData();
+    if (!read.ok) return read;
+    const now = await againstDefaults(read.data, {changed, rest: rest.keys});
+    if (now.stored.some(({stored}) => stored !== 'old default') || now.rest.hash !== rest.hash) return {ok: false, error: 'The DATA is not as planned: nothing was written.'};
+    for (const entry of changed) read.data[entry.key] = entry.new;
+    return writeData(JSON.stringify(read.data, null, 2));
+  };
 
   api.attach = () => out(attach());
   api.measureInGroup = async (text) => out(await measureInGroup(text));
@@ -603,5 +645,7 @@
   api.hashLayer = async (spec) => out(await hashLayer(spec));
   api.readData = async (spec) => out(await readData(spec));
   api.writeData = async (text) => out(await writeData(text));
-  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'showLayers()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)', 'codeEditorOpen()', 'await hashLayer({index, names})', 'await readData(spec)', 'await writeData(text)']});
+  api.readDefaults = async (spec) => out(await readDefaults(spec));
+  api.writeDefaults = async (spec) => out(await writeDefaults(spec));
+  return out({ok: true, version: api.version, calls: ['attach()', 'await files()', 'await run([names])', 'await open(name)', 'await scan()', 'await apply()', 'await done()', 'showLayers()', 'await readField(label, layer)', 'await setField(label, value, layer)', 'await measureInGroup(text)', 'codeEditorOpen()', 'await hashLayer({index, names})', 'await readData(spec)', 'await writeData(text)', 'await readDefaults(spec)', 'await writeDefaults(spec)']});
 })();

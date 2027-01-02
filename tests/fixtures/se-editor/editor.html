@@ -76,7 +76,9 @@
   In both code editors each tab names its panel in aria-controls, the selected tab says aria-selected (and its md li
   md-active), and monaco.editor.getEditors() gives each open model's editor, whose container is in its tab's panel. Done
   keeps the Data tab's text only when it changed, with every FIELDS key it lacks filled with the field's default, as the
-  editor did on 2026-12-07 (64 keys became 78). window.__fixture.twinDataEditor = true puts a second editor in the Data
+  editor did on 2026-12-07 (64 keys became 78). With the option newFieldsEnterData, Done also gives the DATA each key the
+  Fields tab gained, at its default, with the Data tab left as it was, as the editor did on 2026-12-24 (#105).
+  window.__fixture.twinDataEditor = true puts a second editor in the Data
   tab's panel.
 -->
 <html lang="en">
@@ -613,6 +615,13 @@
   // widget's DATA as it is.
   const keepData = (widget) => {
     const model = models.find((entry) => entry.tab === 'fieldData');
+    const fields = models.find((entry) => entry.tab === 'fields');
+    if (OPTIONS.newFieldsEnterData && fields) {
+      const earlier = JSON.parse(fields.initial);
+      for (const [key, field] of Object.entries(JSON.parse(widget.fields))) {
+        if (!Object.hasOwn(earlier, key) && !Object.hasOwn(widget.fieldData, key)) widget.fieldData[key] = field.value;
+      }
+    }
     if (!model || model.getValue() === model.initial) return;
     let data;
     try { data = JSON.parse(model.getValue()); } catch { return; }

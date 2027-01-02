@@ -160,7 +160,8 @@ test('layers of three widgets are written each from its own folder with one Save
   const out = [['Timer', true], ['Frame', true], ['Frame', true], ['Image', false]].map(([name, custom]) => ({name, custom}));
   const envelope = work.envelope();
   assert.deepEqual(plan, {ok: true, state: 'planned', plan: join(work.folder, 'plan.json'), approval: digest(envelope), from: source.from, to: source.to,
-    layers: each, leftOut: out, product: 'Fixture', editor: EDITOR, noteBinding: undefined, saveCount: 1});
+    layers: each.map((entry) => ({...entry, changedDefaults: [], newFields: entry.changedTabs.includes('fields') ? [{key: 'added', label: KINDS[entry.dir][1], value: ''}] : []})),
+    leftOut: out, product: 'Fixture', editor: EDITOR, noteBinding: undefined, saveCount: 1});
   assert.deepEqual([Object.keys(envelope), envelope.version, Object.keys(envelope.codes)], [['version', 'request', 'editor', 'codes', 'layers', 'baseline'], 2, ['code-1', 'code-2', 'code-3']]);
   assert.deepEqual(envelope.layers.map(({code}) => code), ['code-1', 'code-2', 'code-1', 'code-3']);
   assert.deepEqual(envelope.baseline.leftOut.map(({index, layer: name, hashes}) => [index, name, hashes && Object.keys(hashes)]),
@@ -290,7 +291,7 @@ test('the names form keeps its envelope and its answers, and reads no layer it l
   const envelope = work.envelope();
   assert.deepEqual([Object.keys(envelope), envelope.version, envelope.layers, Object.keys(envelope.baseline)],
     [['version', 'request', 'editor', 'code', 'layers', 'baseline'], 1, ['Cheer', 'Follower'], ['scans', 'canvas']]);
-  assert.deepEqual(Object.keys(plan), ['ok', 'state', 'plan', 'approval', 'from', 'to', 'layers', 'product', 'editor', 'changedTabs', 'noteBinding', 'saveCount']);
+  assert.deepEqual(Object.keys(plan), ['ok', 'state', 'plan', 'approval', 'from', 'to', 'layers', 'product', 'editor', 'changedTabs', 'changedDefaults', 'newFields', 'noteBinding', 'saveCount']);
   editor.change((saved) => { saved[0].data.goal = 8; });
   const result = await work.apply();
   assert.deepEqual([result.state, Object.keys(result)], ['saved-and-reopened', ['ok', 'state', 'confirmation', 'hashes', 'matched', 'labels', 'savedLabels']]);

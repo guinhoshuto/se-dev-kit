@@ -7,7 +7,8 @@
  *
  * Each tab is expected by its SHA-256. FIELDS hash as parsed JSON (`JSON.stringify(JSON.parse(text))`), as the page
  * script does: StreamElements reformats FIELDS when it saves, while HTML, CSS, and JS come back byte for byte. The
- * plan's `labels` are the FIELDS labels that are new or changed, for the label check before Save.
+ * plan's `labels` are the FIELDS labels that are new or changed, for the label check before Save. `changedDefaults` are
+ * the keys of both commits whose default (`value`) changed, and `newFields` the keys only the new commit has.
  *
  * The canvas shows a widget's JS and CSS with each `{{field}}` placeholder filled with the field's value, and a single-brace
  * `{field}` too when `field` is a FIELDS key, so a JS or CSS tab whose code at a commit has placeholders also carries that
@@ -70,6 +71,26 @@ function changedTargets(previous, next) {
 const distinctLabels = (targets) => [...new Set(targets.map(({text}) => text))];
 export function changedLabels(previous, next) {
   return distinctLabels(changedTargets(previous, next));
+}
+
+/**
+ * What `next` changes in the values a widget starts from: the keys of both whose default differs, compared as JSON, and the
+ * keys only `next` has. An entry with no `value` has no default, which differs from any, `null` included, and is left out.
+ */
+export function defaultChanges(previous, next) {
+  const given = (entry, name) => entry && typeof entry === 'object' && Object.hasOwn(entry, 'value') ? {[name]: entry.value} : {};
+  const changedDefaults = [];
+  const newFields = [];
+  for (const [key, field] of Object.entries(next)) {
+    const label = typeof field?.label === 'string' ? field.label : '';
+    if (!Object.hasOwn(previous, key)) {
+      newFields.push({key, label, ...given(field, 'value')});
+      continue;
+    }
+    if (JSON.stringify(given(previous[key], 'value')) === JSON.stringify(given(field, 'value'))) continue;
+    changedDefaults.push({key, label, ...given(previous[key], 'old'), ...given(field, 'new')});
+  }
+  return {changedDefaults, newFields};
 }
 
 function git(repo, args) {
@@ -142,6 +163,46 @@ function parseFields(file, sha, source) {
   throw new Error(`${file} at ${sha.slice(0, 7)} is not a JSON object.`);
 }
 
+/**
+ * The commit whose four files a layer's tabs hold, for a layer at neither commit of its plan: `tabs` is what the page's
+ * scan() reported, each tab's status and the first 12 hex digits of its hash. Every commit of any ref that touches one of
+ * the files is compared, in either layout, each blob hashed once. The newest match wins, one reachable from `to` first.
+ * A tab with no hash was not read, and then nothing can be said of the commits.
+ */
+export function layerCommit({repo, dir, to, tabs}) {
+  const hashes = TABS.map((tab) => / ([0-9a-f]{12})$/.exec(tabs?.[tab] ?? '')?.[1]);
+  const unread = TABS.filter((_, index) => !hashes[index]);
+  if (unread.length) return {commit: null, searched: 0, reason: `The layer could not be compared with the repository's commits: no single code was read in ${unread.join(', ')}.`};
+  const inside = dir ? `${subfolder(dir)}/` : '';
+  const layouts = LAYOUTS.map((layout) => TABS.map((tab) => inside + layout[tab]));
+  const commits = git(repo, ['--literal-pathspecs', '-c', 'log.showSignature=false', 'log', '--all', '--full-history', '--format=%H%x00%cI%x00%s', '--', ...layouts.flat()])
+    .toString().split('\n').filter(Boolean).map((line) => line.split('\0'));
+  const names = commits.flatMap(([sha]) => layouts.flat().map((path) => `${sha}:${path}\n`)).join('');
+  const blobs = execFileSync('git', ['-C', repo, 'cat-file', '--batch-check'], {input: names, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe']})
+    .toString().split('\n').map((line) => /^([0-9a-f]+) blob \d+$/.exec(line)?.[1]);
+  const seen = new Map();
+  const holds = (blob, tab, hash) => {
+    if (!blob) return false;
+    const key = `${tab} ${blob}`;
+    if (!seen.has(key)) {
+      let found;
+      try { found = tabHash(tab, git(repo, ['cat-file', 'blob', blob]).toString('utf8')).slice(0, 12); } catch { /* FIELDS that do not parse. */ }
+      seen.set(key, found);
+    }
+    return seen.get(key) === hash;
+  };
+  const width = layouts.flat().length;
+  const matches = commits.filter((_, at) => layouts.some((_paths, layout) => TABS.every((tab, index) => (
+    holds(blobs[at * width + layout * TABS.length + index], tab, hashes[index])))));
+  if (!matches.length) {
+    return {commit: null, searched: commits.length, reason: `None of the ${commits.length} fetched commits that touch the widget's files ${inside ? `in ${inside} ` : ''}`
+      + 'has the code of this layer: it was edited by hand, or its commit was not fetched.'};
+  }
+  const reachable = new Set(git(repo, ['rev-list', to]).toString().split('\n'));
+  const [commit, date, subject] = matches.find(([sha]) => reachable.has(sha)) ?? matches[0];
+  return {commit, date, subject};
+}
+
 /** Writes the `to` files into `out` (a new folder) and returns the plan. */
 export function plan({repo, from, to = 'HEAD', dir, out}) {
   if (!repo || !from || !out) throw new Error('--repo, --from, and --out are required.');
@@ -186,7 +247,7 @@ export function plan({repo, from, to = 'HEAD', dir, out}) {
     writeFileSync(path, sources[tab], {flag: 'wx'});
     return path;
   });
-  return {version: 1, from: old, to: next, tabs, labels, labelTargets, upload};
+  return {version: 1, from: old, to: next, tabs, labels, labelTargets, upload, ...defaultChanges(...fields)};
 }
 
 function argument(args, name) {

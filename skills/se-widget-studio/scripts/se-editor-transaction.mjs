@@ -86,7 +86,8 @@ export async function scanLayers(page, names) {
     const scan = await call(page, 'seEditor.scan');
     if (!scan?.ok) {
       const diverged = TABS.filter((tab) => scan?.tabs && !/^(?:OLD|NEW)\b/.test(scan.tabs[tab]));
-      throw keyed('CODE_DIVERGED', diverged.length ? diverged.map((tab) => tabState(name, tab, scan.tabs[tab])) : [`${name}: code not read`]);
+      // `scanned` stays in the process: a plan looks for the layer's commit by it.
+      throw Object.assign(keyed('CODE_DIVERGED', diverged.length ? diverged.map((tab) => tabState(name, tab, scan.tabs[tab])) : [`${name}: code not read`]), {scanned: {layer: name, tabs: scan?.tabs}});
     }
     result[name] = scan.tabs;
     requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
@@ -262,6 +263,58 @@ export async function observeUpdate(page, envelope, options) {
   return all ? {scans, leftOut: await readLeftOut(page, all, names)} : {scans, canvas: await call(page, 'seEditor.canvas')};
 }
 export const observe = (page, code, layers, options) => observeUpdate(page, {code, layers}, options);
+/** One layer's DATA against the defaults its plan changes, as readDefaults reports it: key names, states and a hash. */
+async function storedData(page, layer, spec, options) {
+  await opened(page, layer, options);
+  const read = await call(page, 'seEditor.readDefaults', spec);
+  if (!read?.ok) throw keyed(read?.json === false ? 'DATA_NOT_JSON' : 'DATA_UNREADABLE', [layer]);
+  requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+  return read;
+}
+/**
+ * An update's plan of the DATA, when a default changed: `stored`, which default each layer holds for each changed key, and
+ * `replaceable`, whether an old one could move to the new. With `replaceDefaults` also `defaults`, which the approval
+ * binds: for every selected layer, the keys to replace and a hash of the rest of its DATA. Without a change, no DATA is opened.
+ */
+export async function planDefaults(page, envelope, options) {
+  const plans = updatePlans(envelope);
+  if (!plans.some(({code}) => code.changedDefaults.length)) return {};
+  const replace = envelope.request.replaceDefaults === true;
+  const stored = [], defaults = [];
+  let replaceable = false;
+  for (const {code, names} of plans) {
+    const changed = code.changedDefaults;
+    if (!changed.length && !replace) continue;
+    const fields = Object.keys(readJSON(code.upload.find((path) => path.endsWith('/' + code.tabs.fields.file))));
+    for (const layer of names) {
+      const read = await storedData(page, layer, {changed, fields, replace}, options);
+      stored.push(...read.stored.map((entry) => ({layer, ...entry})));
+      defaults.push({layer, replace: read.stored.filter(({action}) => action === 'replace').map(({key}) => key), rest: read.rest});
+      replaceable ||= read.stored.some((entry, index) => entry.stored === 'old default' && Object.hasOwn(changed[index], 'new'));
+    }
+  }
+  return {stored, replaceable, ...(replace ? {defaults} : {})};
+}
+/** What writeDefaults takes for each layer whose DATA the approval binds: its keys to replace, with both defaults, and the rest. */
+const boundDefaults = (envelope) => (envelope.defaults ?? []).map(({layer, replace, rest}) => {
+  const {code} = updatePlans(envelope).find(({names}) => names.includes(layer));
+  return {layer, rest, changed: code.changedDefaults.filter(({key}) => replace.includes(key))};
+});
+/** The bound DATA read again: what differs from the approved plan with each key to replace at `expected`, as `<layer>: data <key>`, or `<layer>: data` for the rest. */
+async function boundData(page, envelope, options) {
+  const read = [];
+  for (const {layer, rest, changed} of boundDefaults(envelope)) {
+    const now = await storedData(page, layer, {changed, rest: rest.keys}, options);
+    read.push({layer, stored: now.stored, same: now.rest.hash === rest.hash});
+  }
+  return (expected) => read.flatMap(({layer, stored, same}) => [
+    ...stored.filter((entry) => entry.stored !== expected).map(({key}) => `${layer}: data ${key}`), ...(same ? [] : [`${layer}: data`])]);
+}
+/** Stops with `code` unless every replaced key holds its new default and the rest of each bound DATA is the plan's. */
+async function requireDefaults(page, envelope, code, options) {
+  const keys = (await boundData(page, envelope, options))('new default');
+  if (keys.length) throw keyed(code, keys);
+}
 /**
  * Clicks the one visible Save control, watching from that moment for the overlay's PUT: a Resource Timing observer keeps
  * the status of each response under `/kappa/v2/overlays/` (an observer still gets entries once the page's Resource
@@ -324,9 +377,22 @@ function settle(checkpoint, persist, matched) {
 }
 async function reconciled(page, envelope, checkpoint, persist, options) {
   const observed = await observeUpdate(page, envelope, options);
-  const matched = confirmedPlans(observed.scans, updatePlans(envelope));
+  const code = confirmedPlans(observed.scans, updatePlans(envelope));
+  let matched = code;
   const planned = checkpoint.phase === 'planned';
   if (matched || planned) requireLeftOut(envelope, observed.leftOut, planned ? 'BASELINE_CHANGED' : 'LEFT_OUT_LAYER_CHANGED_NO_RETRY');
+  // The new code alone is not the update when the approval also moves defaults: before any write the DATA is the plan's or
+  // already the result, and past the save intent only the result.
+  if (envelope.defaults && (code || planned)) {
+    const differs = await boundData(page, envelope, options);
+    const left = differs('new default');
+    if (left.length && !planned) throw keyed('DEFAULTS_NOT_SAVED_NO_RETRY', left);
+    if (left.length || !code) {
+      const moved = [...new Set(differs('old default').map((key) => key.replace(/: data .*$/s, ': data')))];
+      if (moved.length) throw keyed('BASELINE_CHANGED', moved);
+      matched = null;
+    }
+  }
   if (matched) settle(checkpoint, persist, matched);
   return {observed, matched};
 }
@@ -362,11 +428,15 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
   if (['save-intent', 'verified', 'publication-verified'].includes(checkpoint.phase)) throw new Error('SAVE_UNCERTAIN_RECONCILE_NO_RETRY');
   if (digest(before) !== digest(envelope.baseline)) throw new Error('BASELINE_CHANGED');
   // Every layer was scanned above before any is written; apply() also rechecks all four tabs immediately before writing.
+  const bound = boundDefaults(envelope);
   for (const {code, names} of plans) {
     await uploadPlan(page, code);
     for (const name of names) {
       requireOK(await call(page, 'seEditor.open', name), 'LAYER_MISSING_OR_AMBIGUOUS');
       requireOK(await call(page, 'seEditor.apply'), 'WRITE_REFUSED');
+      // In the code editor still open, before its Done.
+      const data = bound.find(({layer, changed}) => layer === name && changed.length);
+      if (data && !(await call(page, 'seEditor.writeDefaults', data))?.ok) throw keyed('DEFAULTS_WRITE_REFUSED', [name]);
       requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
     }
   }
@@ -377,12 +447,14 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
     requireLeftOut(envelope, await readLeftOut(page, await listedNames(page), selected(plans)), 'LEFT_OUT_LAYER_CHANGED');
   }
   const measured = await perPlan(page, plans, labels, options);
+  await requireDefaults(page, envelope, 'DEFAULTS_PRESAVE_MISMATCH', options);
   await target(page, envelope.editor);
   const confirmation = await saveOnce(page, envelope.editor, checkpoint, persist, options);
   const after = await observeUpdate(page, envelope, options);
   const matched = confirmedPlans(after.scans, plans);
   if (!matched) throw new Error('PERSISTENCE_INCONCLUSIVE_NO_RETRY');
   requireLeftOut(envelope, after.leftOut, 'LEFT_OUT_LAYER_CHANGED_NO_RETRY');
+  await requireDefaults(page, envelope, 'DEFAULTS_NOT_SAVED_NO_RETRY', options);
   settle(checkpoint, persist, matched);
   // Read-only after Save: toggling a group now would leave an unsaved change in the editor.
   const savedLabels = await perPlan(page, plans, labels, {...options, toggle: false, before: measured});
@@ -396,7 +468,12 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
 async function fieldValue(page, layer, label, options) {
   await load(page);
   await ready(page, [layer], options);
-  const read = requireOK(await callWith(page, 'seEditor.readField', [label, layer]), 'FIELD_MISSING_OR_AMBIGUOUS');
+  const read = await callWith(page, 'seEditor.readField', [label, layer]);
+  if (read?.unsupported) {
+    throw Object.assign(keyed('FIELD_TYPE_UNSUPPORTED', [`${layer}: "${label}"`]), {
+      next: 'The field mode reads and writes one text or number input. Run `export` to read this field\'s value in data.json, and the `data` mode to change it.'});
+  }
+  requireOK(read, 'FIELD_MISSING_OR_AMBIGUOUS');
   if (typeof read.value !== 'string') throw new Error('FIELD_MISSING_OR_AMBIGUOUS');
   return read.value;
 }

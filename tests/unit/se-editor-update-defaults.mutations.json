@@ -1,0 +1,144 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-plan.mjs",
+      "from": "=== JSON.stringify(given(field, 'value'))) continue;",
+      "to": "=== JSON.stringify(given(field, 'value')) || field.value == null) continue;",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^the code plan lists"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-plan.mjs",
+      "from": "newFields.push({key, label, ...given(field, 'value')});",
+      "to": "newFields.push({key, label, value: field.value ?? null});",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^the code plan lists"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "value.replaceDefaults !== undefined && typeof value.replaceDefaults !== 'boolean'",
+      "to": "false",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^replaceDefaults is a boolean"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "entry.action === 'keep' && ['old default', 'edited'].includes(entry.stored)",
+      "to": "entry.action === 'keep'",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^a plan with a changed default"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "next: replaceable && !replace ?",
+      "to": "next: replaceable ?",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^a plan with a changed default"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "throw keyed(read?.json === false ? 'DATA_NOT_JSON' : 'DATA_UNREADABLE', [layer]);",
+      "to": "throw keyed('DATA_UNREADABLE', [layer]);",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^a plan with a changed default"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  if (!plans.some(({code}) => code.changedDefaults.length)) return {};\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^with no changed default"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (!changed.length && !replace) continue;",
+      "to": "if (!changed.length) continue;",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^layers by folder take"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "...defaultLists(envelope.codes[envelope.layers[index].code])",
+      "to": "...defaultLists(envelope.codes['code-1'])",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^layers by folder take"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "      matched = null;\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^code already at"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "      if (moved.length) throw keyed('BASELINE_CHANGED', moved);\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^DATA that changed since the plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  await requireDefaults(page, envelope, 'DEFAULTS_PRESAVE_MISMATCH', options);\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^DATA that changed since the plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "  await requireDefaults(page, envelope, 'DEFAULTS_NOT_SAVED_NO_RETRY', options);\n",
+      "to": "",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^DATA that changed since the plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "if (left.length && !planned) throw",
+      "to": "if (left.length && false) throw",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^DATA that changed since the plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "(envelope.defaults ?? [])",
+      "to": "envelope.defaults",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^a plan approved before"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-plan.mjs",
+      "from": "  if (unread.length) return {commit: null, searched: 0,",
+      "to": "  if (unread.length > 4) return {commit: null, searched: 0,",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^a layer at another commit"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "dir: envelope.codes ? layers.find(({name}) => name === layer).dir : dir",
+      "to": "dir",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^a layer at another commit"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-plan.mjs",
+      "from": "matches.find(([sha]) => reachable.has(sha)) ?? matches[0]",
+      "to": "matches[0]",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^the commit search takes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-plan.mjs",
+      "from": "'log', '--all', '--full-history'",
+      "to": "'log', '--full-history'",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^the commit search takes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-plan.mjs",
+      "from": "const layouts = LAYOUTS.map(",
+      "to": "const layouts = LAYOUTS.slice(1).map(",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^the commit search takes"
+    }
+  ]
+}
