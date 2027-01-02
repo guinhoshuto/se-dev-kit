@@ -69,6 +69,13 @@
       "to": "",
       "test": "tests/unit/thumbnail.test.mjs",
       "name": "^withinLoad passes on the promise's own error"
+    },
+    {
+      "file": "src/capture/renderer.ts",
+      "from": "const screenshot = drawn(page).then(() => page.screenshot({",
+      "to": "const screenshot = Promise.resolve().then(() => page.screenshot({",
+      "test": "tests/unit/thumbnail.test.mjs",
+      "name": "^a thumbnail's screenshot waits until the page has drawn"
     }
   ]
 }

@@ -88,3 +88,34 @@ export function stallableClock(t) {
   t.after(() => { Date.now = now; });
   return {stall: (ms) => { stalledMs += ms; }};
 }
+
+/**
+ * Takes this process's `setTimeout` over. Every timer loses `stallMs`, as if the machine had stopped for that long right
+ * after it was set: a limit of `stallMs` or less runs out before anything can happen, without the test waiting for it.
+ * `fired` lists, in order, the delay that each timer that ran out was set with, so a test reads which limit ended a wait
+ * from there, not from a clock that a stall moves. `onFired` gets each delay before the timer's own callback runs.
+ * `t.after` puts `setTimeout` back; its hooks run in the order they were added, so a test calls this once.
+ */
+export function watchTimers(t, {stallMs = 0, onFired = () => {}} = {}) {
+  const set = globalThis.setTimeout;
+  const fired = [];
+  globalThis.setTimeout = Object.defineProperties((callback, delay = 0, ...args) => set((...given) => {
+    fired.push(delay);
+    onFired(delay);
+    callback(...given);
+  }, Math.max(0, delay - stallMs), ...args), Object.getOwnPropertyDescriptors(set));
+  t.after(() => { globalThis.setTimeout = set; });
+  return {fired};
+}
+
+/**
+ * Runs `attempt(limitMs)` until it answers true. For a limit of the product that has to run out, but only once a process
+ * the test started has done its part: the attempt answers false when the process had not by then, as it proved nothing,
+ * and asserts only after that check. The limit starts at `chromeTimeout(ms)` and doubles with each attempt, because no
+ * load average shows a stall: on 2026-12-31, at load 7.4 on 8 cores, tests of under 1 s took 8 to 14 s (issue #133).
+ */
+export async function growingLimit(attempt, label, ms, {attempts = 4, at} = {}) {
+  const limits = Array.from({length: attempts}, (_, turn) => chromeTimeout(ms, at) * 2 ** turn);
+  for (const limitMs of limits) if (await attempt(limitMs)) return;
+  throw new Error(`${label} in none of ${attempts} attempts, with limits of ${limits.join(", ")} ms`);
+}

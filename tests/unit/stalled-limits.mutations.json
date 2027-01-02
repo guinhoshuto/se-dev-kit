@@ -1,0 +1,291 @@
+{
+  "mutations": [
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "assert.rejects(launchStudioBrowser({browserPath: fake, launchTimeoutMs: limitMs,",
+      "to": "assert.rejects(launchStudioBrowser({browserPath: fake, launchTimeoutMs: 1_000,",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a browser that never starts"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "return said.length === 0 ? limitMs : patience();",
+      "to": "return said.length === 0 ? limitMs : 5_000;",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time starts Chrome once more"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "return said.length === 0 ? limitMs : patience();",
+      "to": "return said.length === 0 ? 5_000 : patience();",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time starts Chrome once more"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: limitMs, launchRetries: 0, cleanupTimeoutMs: RUNS_OUT_MS})).then(() => assert.fail(\"the launch worked\"), (reason) => reason);\n    assert.equal(error.code",
+      "to": "launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: RUNS_OUT_MS})).then(() => assert.fail(\"the launch worked\"), (reason) => reason);\n    assert.equal(error.code",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time removes the profile"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: limitMs, launchRetries: 0, cleanupTimeoutMs: RUNS_OUT_MS})).then(() => assert.fail(\"the launch worked\"), (reason) => reason);\n    assert.equal(error.code",
+      "to": "launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: RUNS_OUT_MS})).then(() => assert.fail(\"the launch worked\"), (reason) => reason);\n    assert.equal(error.code",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time names the profile even when"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: limitMs, launchRetries: 0, cleanupTimeoutMs: RUNS_OUT_MS})).then(() => assert.fail(\"the launch worked\"), (reason) => reason);\n    writer.stop = true;",
+      "to": "launchTimeoutMs: 1_000, launchRetries: 0, cleanupTimeoutMs: RUNS_OUT_MS})).then(() => assert.fail(\"the launch worked\"), (reason) => reason);\n    writer.stop = true;",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch still pending as the wait ends, with no process"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: limitMs, launchRetries: 0})).then(",
+      "to": "launchTimeoutMs: 1_000, launchRetries: 0})).then(",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch whose Playwright timeout comes first"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: patience(), onLaunchRetry: (line) => said.push(line)}), (error)",
+      "to": "launchTimeoutMs: 5_000, onLaunchRetry: (line) => said.push(line)}), (error)",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that fails for any other reason"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "headed, launchTimeoutMs: patience()}",
+      "to": "headed, launchTimeoutMs: 5_000}",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^every launched browser gets the switches"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: patience(), launchRetries: 0}));\n  const found = launchFolders(browser);",
+      "to": "launchTimeoutMs: 10_000, launchRetries: 0}));\n  const found = launchFolders(browser);",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launched browser's artifacts folder and profile are found"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "closeStudioBrowser(browser, {timeoutMs: patience()});\n  assert.deepEqual([result.closed",
+      "to": "closeStudioBrowser(browser);\n  assert.deepEqual([result.closed",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launched browser's artifacts folder and profile are found"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launched = await launchStudioBrowser({browserPath: fake, launchTimeoutMs: patience()",
+      "to": "launched = await launchStudioBrowser({browserPath: fake, launchTimeoutMs: 10_000",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch under a relative TMPDIR"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "closeStudioBrowser(launched.browser, {timeoutMs: patience()})).closed",
+      "to": "closeStudioBrowser(launched.browser)).closed",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch under a relative TMPDIR"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: patience(), launchRetries: 0}));\n  const own = await temporary.own();\n  assert.equal(own.length, 2",
+      "to": "launchTimeoutMs: 10_000, launchRetries: 0}));\n  const own = await temporary.own();\n  assert.equal(own.length, 2",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a close that runs out of time removes its browser's folders"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: patience(), launchRetries: 0}));\n  const own = await temporary.own();\n  const result",
+      "to": "launchTimeoutMs: 10_000, launchRetries: 0}));\n  const own = await temporary.own();\n  const result",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a close that runs out of time waits for Playwright's own cleanup"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "{timeoutMs: RUNS_OUT_MS, cleanupTimeoutMs: patience()}",
+      "to": "{timeoutMs: RUNS_OUT_MS, cleanupTimeoutMs: 10_000}",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a close that runs out of time waits for Playwright's own cleanup"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "browserPath: hung.fake, launchTimeoutMs: RUNS_OUT_MS, launchRetries: 0, cleanupTimeoutMs: patience()",
+      "to": "browserPath: hung.fake, launchTimeoutMs: RUNS_OUT_MS, launchRetries: 0, cleanupTimeoutMs: 20_000",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time while Playwright still makes its folders"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "browserPath: working.fake, launchTimeoutMs: patience()",
+      "to": "browserPath: working.fake, launchTimeoutMs: 20_000",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time while Playwright still makes its folders"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "(await closeStudioBrowser(browser, {timeoutMs: patience()})).closed",
+      "to": "(await closeStudioBrowser(browser)).closed",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time while Playwright still makes its folders"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: patience(), launchRetries: 0})), /ENOENT",
+      "to": "launchTimeoutMs: 10_000, launchRetries: 0})), /ENOENT",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch whose folders cannot be made"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "slowFolders(t, which, () => failure);",
+      "to": "slowFolders(t, which, () => sleep(3_000));",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch whose profile is not made yet"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "      await eventually(() => assert.equal(asked.profiles, asked.artifacts), \"Playwright's request for the profile\", 20_000, {read: busyLoad});\n",
+      "to": "",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch whose folders are not made yet"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "assert.ok(ranOut(result.cleanup.waitedMs, RUNS_OUT_MS)",
+      "to": "assert.ok(result.cleanup.waitedMs >= RUNS_OUT_MS",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a close that runs out of time removes its browser's folders"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "assert.ok(ranOut(result.elapsedMs, RUNS_OUT_MS)",
+      "to": "assert.ok(result.elapsedMs >= RUNS_OUT_MS",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a close that never returns"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "settlesWithin(closing, options.timeoutMs ?? CLOSE_TIMEOUT_MS)",
+      "to": "settlesWithin(closing, CLOSE_TIMEOUT_MS)",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a close that never returns"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "settlesWithin(closing, options.cleanupTimeoutMs ?? CLEANUP_TIMEOUT_MS)",
+      "to": "settlesWithin(closing, CLEANUP_TIMEOUT_MS)",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a close that runs out of time removes its browser's folders"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "const LAUNCH_GRACE_MS = 5_000;",
+      "to": "const LAUNCH_GRACE_MS = 20_000;",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a browser that never starts"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "launchTimeoutMs: RUNS_OUT_MS, launchRetries: 0, cleanupTimeoutMs: patience()})), (error)",
+      "to": "launchTimeoutMs: RUNS_OUT_MS, launchRetries: 0, cleanupTimeoutMs: 60_000})), (error)",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no launch, close or test of browser-lifecycle"
+    },
+    {
+      "file": "tests/unit/browser-lifecycle.test.mjs",
+      "from": "const LAUNCHES = {timeout: chromeTimeout(60_000)",
+      "to": "const LAUNCHES = {timeout: 60_000",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^no launch, close or test of browser-lifecycle"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "}, Math.max(0, delay - stallMs), ...args)",
+      "to": "}, delay, ...args)",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^watchTimers takes a stall off"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "  t.after(() => { globalThis.setTimeout = set; });\n",
+      "to": "",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^watchTimers takes a stall off"
+    },
+    {
+      "file": "tests/unit/load.mjs",
+      "from": "chromeTimeout(ms, at) * 2 ** turn",
+      "to": "chromeTimeout(ms, at)",
+      "test": "tests/unit/load.test.mjs",
+      "name": "^growingLimit doubles the limit"
+    },
+    {
+      "file": "tests/unit/local-google-fonts-cli.test.mjs",
+      "from": "const commandLimit = () => chromeTimeout(20_000);",
+      "to": "const commandLimit = () => 8_000;",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs",
+      "name": "^Google Fonts refusal is prompt"
+    },
+    {
+      "file": "tests/unit/local-google-fonts-cli.test.mjs",
+      "from": "const commandLimit = () => chromeTimeout(20_000);",
+      "to": "const commandLimit = () => 8_000;",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs",
+      "name": "^static validation warns"
+    },
+    {
+      "file": "tests/unit/local-google-fonts-cli.test.mjs",
+      "from": "const commandLimit = () => chromeTimeout(20_000);",
+      "to": "const commandLimit = () => 8_000;",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs",
+      "name": "^similar hosts, userinfo, local fonts"
+    },
+    {
+      "file": "tests/unit/local-google-fonts-cli.test.mjs",
+      "from": "'plain control queue ticket', 20_000, {read: busyLoad}",
+      "to": "'plain control queue ticket', 6_000",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs",
+      "name": "^Google Fonts refusal is prompt"
+    },
+    {
+      "file": "tests/unit/local-google-fonts-cli.test.mjs",
+      "from": "runs = 4",
+      "to": "runs = 1",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs",
+      "name": "^a command counts as prompt"
+    },
+    {
+      "file": "tests/unit/local-google-fonts-cli.test.mjs",
+      "from": "expired ? `killed at this test's limit of ${limitMs} ms` : error?.code",
+      "to": "error?.code",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs",
+      "name": "^a command that runs past its limit"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "const LAUNCH_GRACE_MS = 5_000;",
+      "to": "const LAUNCH_GRACE_MS = 20_000;",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launch that runs out of time removes the profile"
+    },
+    {
+      "file": "src/capture/browser.ts",
+      "from": "export const CLOSE_TIMEOUT_MS = 10_000;",
+      "to": "export const CLOSE_TIMEOUT_MS = 1;",
+      "test": "tests/unit/browser-lifecycle.test.mjs",
+      "name": "^a launched browser's artifacts folder and profile are found"
+    },
+    {
+      "file": "tests/unit/local-google-fonts-cli.test.mjs",
+      "from": "Math.max(underLoad(6_000), 4 * controlMs)",
+      "to": "underLoad(6_000)",
+      "test": "tests/unit/local-google-fonts-cli.test.mjs",
+      "name": "^a command counts as prompt"
+    }
+  ]
+}

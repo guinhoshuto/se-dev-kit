@@ -7,7 +7,7 @@ import {join, resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import test, {after} from 'node:test';
 import {FREDOKA, FONT_CSS, googleFontWidget} from '../fixtures/google-font-widget.mjs';
-import {underLoad, withinLoad} from './load.mjs';
+import {busyLoad, chromeTimeout, underLoad, watchTimers, withinLoad} from './load.mjs';
 
 const ROOT = mkdtempSync(join(tmpdir(), 'sws-local-fonts-'));
 const SLOT = join(ROOT, 'slot');
@@ -16,6 +16,13 @@ const cli = resolve('dist/cli/index.js');
 Object.assign(process.env, {RENDER_SLOT_DIR: SLOT, MACHINE_CHECK: join(ROOT, 'no-machine-check')});
 after(() => rm(ROOT, {recursive: true, force: true}));
 
+/** The limit of one command, which ends by itself: it only ends one that hangs. */
+const commandLimit = () => chromeTimeout(20_000);
+
+/**
+ * Starts a command. Past its limit it is killed, and its `code` says so: on 2026-12-31 a command that `execFile` ended after
+ * 8.7 s, in a stall of the machine, failed a gate as `'SIGTERM' !== 2` (#133).
+ */
 function start(args) {
   let child;
   const began = performance.now();
@@ -23,8 +30,12 @@ function start(args) {
     const env = {...process.env};
     delete env.RENDER_SLOT_HELD;
     delete env.RENDER_SLOT_SINCE;
-    child = execFile(process.execPath, [cli, ...args], {env, timeout: underLoad(8_000)}, (error, stdout, stderr) => {
-      done({code: error?.code ?? (error ? error.signal : 0), stdout, stderr, elapsed: performance.now() - began});
+    const limitMs = commandLimit();
+    let expired = false;
+    const limit = setTimeout(() => {expired = true; child.kill('SIGKILL');}, limitMs);
+    child = execFile(process.execPath, [cli, ...args], {env}, (error, stdout, stderr) => {
+      clearTimeout(limit);
+      done({code: expired ? `killed at this test's limit of ${limitMs} ms` : error?.code ?? (error ? error.signal : 0), stdout, stderr, elapsed: performance.now() - began});
     });
   });
   return {child, result};
@@ -33,6 +44,38 @@ function start(args) {
 const cliResult = args => start(args).result;
 const withFontWarning = result => JSON.parse(result.stdout).diagnostics.find(item => item.code === 'FONT_UNAVAILABLE');
 
+/**
+ * The fastest of up to `runs` results of `run`, and no more of them than it takes to find one under `limitMs`: a stall of
+ * the machine makes one run slow, and a command that is slow makes them all slow.
+ */
+async function fastest(run, limitMs, runs = 4) {
+  let best;
+  for (let turn = 0; turn < runs && !(best?.elapsed < limitMs); turn += 1) {
+    const result = await run();
+    if (!best || result.elapsed < best.elapsed) best = result;
+  }
+  return best;
+}
+
+/** How long a prompt command may take: 6 s, or 4x what `controlMs` says that a command takes on this machine right now. */
+const promptMs = controlMs => Math.max(underLoad(6_000), 4 * controlMs);
+
+test('a command counts as prompt when one of its runs is, and not when every run is slow', async () => {
+  const runs = times => {
+    const left = [...times];
+    return async () => ({elapsed: left.shift()});
+  };
+  assert.equal((await fastest(runs([8_700, 7_000, 300, 200]), 6_000)).elapsed, 300, 'two runs in a stall, then a prompt one');
+  assert.ok(promptMs(20_000) >= 80_000, 'on a machine where every command is slow, against what one takes there');
+  assert.equal((await fastest(runs([6_500, 6_100, 6_400, 6_900, 200]), 6_000)).elapsed, 6_100, 'four slow runs are a slow command');
+});
+
+test('a command that runs past its limit is killed, and its code says so', async t => {
+  watchTimers(t, {stallMs: 10 * commandLimit()});
+  const {code} = await cliResult(['validate', ROOT, '--json']);
+  assert.match(code, /^killed at this test's limit of \d+ ms$/);
+});
+
 async function widget(name, options) {
   const directory = join(ROOT, name);
   await mkdir(directory);
@@ -40,7 +83,8 @@ async function widget(name, options) {
   return directory;
 }
 
-test('static validation warns for the normalized field and for either Google Fonts host in canonical files', async () => {
+test('static validation warns for the normalized field and for either Google Fonts host in canonical files', {timeout: chromeTimeout(60_000)}, async t => {
+  watchTimers(t, {stallMs: underLoad(8_000)});
   const cases = [
     ['field', {fields: FREDOKA}],
     ['html', {html: `<link href="${FONT_CSS}" rel="stylesheet"><main id="ready">Ready</main>`}],
@@ -62,7 +106,8 @@ test('static validation warns for the normalized field and for either Google Fon
   }
 });
 
-test('Google Fonts refusal is prompt in text and JSON, with no ticket even under an occupied slot', {timeout: underLoad(40_000)}, async t => {
+test('Google Fonts refusal is prompt in text and JSON, with no ticket even under an occupied slot', {timeout: chromeTimeout(60_000)}, async t => {
+  watchTimers(t, {stallMs: underLoad(8_000)});
   const root = await widget('queue-font', {fields: FREDOKA});
   await mkdir(SLOT);
   await mkdir(QUEUE);
@@ -76,21 +121,30 @@ test('Google Fonts refusal is prompt in text and JSON, with no ticket even under
       ticketAppeared();
     }
   });
+  const children = [];
+  // A refusal that waits in the queue takes a ticket and would end only at its limit.
+  const refused = args => fastest(() => {
+    const {child, result} = start(args);
+    children.push(child);
+    return Promise.race([result, ticket.then(() => assert.fail(`${args[0]} took a ticket in the render slot queue`))]);
+  }, promptMs(controlMs));
+  let controlMs = 0;
   let control;
   try {
     const validate = await cliResult(['validate', root]);
     assert.equal(validate.code, 0, validate.stderr);
+    controlMs = validate.elapsed;
     assert.match(validate.stdout, /WARNING +FONT_UNAVAILABLE/);
-    const scenarios = await cliResult(['test', root, '--browser-path', '/no-chrome']);
-    assert.equal(scenarios.code, 2);
+    const scenarios = await refused(['test', root, '--browser-path', '/no-chrome']);
+    assert.equal(scenarios.code, 2, scenarios.stderr || String(scenarios.code));
     assert.match(scenarios.stderr, /ERROR FONT_UNAVAILABLE.*\nHint: .*studio-client\.mjs import --config/);
-    assert.ok(scenarios.elapsed < underLoad(6_000), `refusal took ${scenarios.elapsed} ms`);
+    assert.ok(scenarios.elapsed < promptMs(controlMs), `refusal took ${scenarios.elapsed} ms`);
     t.diagnostic(`CLI test refused in ${Math.round(scenarios.elapsed)} ms with the render slot occupied.`);
     for (const mode of [[], ['--sheet-at', '0'], ['--plan-only']]) {
-      const render = await cliResult(['render', root, '--recipe', 'tutorial', '--browser-path', '/no-chrome', '--json', ...mode]);
-      assert.equal(render.code, 2, render.stderr);
+      const render = await refused(['render', root, '--recipe', 'tutorial', '--browser-path', '/no-chrome', '--json', ...mode]);
+      assert.equal(render.code, 2, render.stderr || String(render.code));
       assert.equal(JSON.parse(render.stderr).code, 'FONT_UNAVAILABLE');
-      assert.ok(render.elapsed < underLoad(6_000), `refusal took ${render.elapsed} ms`);
+      assert.ok(render.elapsed < promptMs(controlMs), `refusal took ${render.elapsed} ms`);
       t.diagnostic(`CLI render ${mode[0] ?? '(standard)'} refused in ${Math.round(render.elapsed)} ms with the render slot occupied.`);
     }
     const dryRun = await cliResult(['render', root, '--recipe', 'still', '--dry-run', '--json']);
@@ -101,18 +155,20 @@ test('Google Fonts refusal is prompt in text and JSON, with no ticket even under
     assert.deepEqual(await readdir(QUEUE), []);
     const plain = await widget('queue-control');
     control = start(['render', plain, '--recipe', 'still', '--browser-path', '/no-chrome', '--json']);
-    await withinLoad(ticket, 'plain control queue ticket', 6_000);
+    await withinLoad(ticket, 'plain control queue ticket', 20_000, {read: busyLoad});
     assert.ok(changes.length > 0, 'the observer sees real tickets in the normal render path');
     assert.ok((await readdir(QUEUE)).some(name => name.includes(String(control.child.pid))));
   } finally {
     observation.close();
+    for (const child of children) child.kill('SIGKILL');
     if (control) {control.child.kill('SIGTERM'); await control.result;}
     await rm(SLOT, {recursive: true, force: true});
     await rm(QUEUE, {recursive: true, force: true});
   }
 });
 
-test('similar hosts, userinfo, local fonts, and selection errors keep their normal behavior', async () => {
+test('similar hosts, userinfo, local fonts, and selection errors keep their normal behavior', {timeout: chromeTimeout(60_000)}, async t => {
+  watchTimers(t, {stallMs: underLoad(8_000)});
   const root = await widget('neighbors', {css: `body{font-family:Arial} /* https://fonts.googleapis.com.evil/css
     https://evil/?ref=https://fonts.googleapis.com/css https://fonts.googleapis.com@evil/css
     https://user:pass@fonts.gstatic.com/s/f.woff2 https://@fonts.googleapis.com/css ftp://fonts.googleapis.com/css */`,

@@ -20,14 +20,16 @@ async function thumbnailOn(t, thumbnail, {answer = () => undefined, ...deadline}
   const source = join(directory, "source.png");
   const target = join(directory, "thumb.png");
   await writeFile(source, "source");
-  const seen = {html: "", closed: false};
+  const seen = {html: "", closed: false, waits: []};
   let close;
   const closing = new Promise((_, reject) => { close = () => reject(new Error("Target page has been closed")); });
   closing.catch(() => {});
   const page = {
     setContent: async (html) => { seen.html = html; },
     locator: () => ({evaluate: async () => {}}),
+    evaluate: async () => { await new Promise((resolve) => setImmediate(resolve)); seen.waits.push("frames drawn"); },
     screenshot: async (options) => {
+      seen.waits.push("screenshot");
       seen.screenshot = options;
       await answer(options, closing);
       await writeFile(options.path, "thumbnail");
@@ -56,6 +58,12 @@ test("a thumbnail taller than MIN_PAGE_HEIGHT keeps its own viewport", async (t)
   assert.equal(error, undefined);
   assert.deepEqual(page.viewport, {width: 640, height: 360});
   assert.deepEqual(screenshot.clip, {x: 0, y: 0, width: 640, height: 360});
+});
+
+test("a thumbnail's screenshot waits until the page has drawn its frames", async (t) => {
+  const {error, waits} = await thumbnailOn(t, {width: 80, height: 60});
+  assert.equal(error, undefined);
+  assert.deepEqual(waits, ["frames drawn", "screenshot"]);
 });
 
 test("a thumbnail's screenshot has no fixed Playwright timeout", async (t) => {

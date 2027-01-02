@@ -11,12 +11,13 @@ import {buildAssetMap} from '../../src/server/assets';
 import {prepareSnapshot} from '../../lib/importer';
 import type {WidgetSnapshot, Revision, Job, ObjectStore} from '../../lib/model';
 import {verificationSnapshot} from '../../scripts/verify-hosted.mjs';
-import {execFile} from 'node:child_process';
+import {execFile, spawn, type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
 import {detectBrowser} from '../../src/capture/browser';
 import {detectMediaTooling} from '../../src/capture/media';
 import {lacksProprietaryCodecs} from '../../src/validation/doctor';
-import {chromeTimeout, eventually} from '../unit/load.mjs';
+import {busyLoad, chromeTimeout, eventually} from '../unit/load.mjs';
+import {jobFailure, withJobSteps} from './job-report';
 
 const execFileAsync = promisify(execFile);
 
@@ -115,6 +116,46 @@ test('execution budgets refuse a job without a valid creation time', () => {
 test('hosted workers have a deterministic provider-safe Sandbox name', () => {
   assert.equal(hostedSandboxName('job_ABC-123'), 'sws-job_ABC-123');
 });
+test('a job that failed names each check of its test report that failed, with what it says', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sws-job-failure-'));
+  try {
+    const store = new LocalStore(root);
+    const check = (id: string, status: 'passed' | 'failed', errors: string[]) => ({id, name: `The ${id} check`, status, durationMs: 1_200, errors, warnings: []});
+    const report = {schemaVersion: 1, smoke: check('browser-smoke', 'passed', []), scenarios: [check('greets', 'passed', []), check('raffle-opens', 'failed', ['expected "Open" in #raffle', 'got "Closed"'])]};
+    await store.put('reports/test-report.json', Buffer.from(JSON.stringify(report)));
+    const failed: Job = {...job('test', 'all'), status: 'failed', error: 'One or more browser checks failed. See the test report.', artifacts: [{id: 'report', name: 'test-report.json', key: 'reports/test-report.json', contentType: 'application/json', bytes: 1, sha256: 'digest'}]};
+    assert.equal(await jobFailure(failed, store), 'test job job-test failed: One or more browser checks failed. See the test report.\n- raffle-opens (The raffle-opens check) failed after 1200 ms: expected "Open" in #raffle; got "Closed"');
+    assert.equal(await jobFailure({...job('render', 'image'), status: 'failed', error: 'No Chrome.'}, store), 'render job job-render failed: No Chrome.', 'a job without a report has its own error');
+  } finally {await rm(root, {recursive: true, force: true});}
+});
+test('jobs that run past their limit say which steps they reached and what still runs, and end it', {timeout: chromeTimeout(60_000)}, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'sws-job-steps-'));
+  try {
+    const store = new LocalStore(root);
+    const queued = job('render', 'image');
+    const key = `projects/${queued.projectId}/jobs/${queued.id}.json`;
+    let worker: ChildProcess | undefined;
+    const earlier = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'was-there-before'], {stdio: 'ignore'});
+    t.after(() => earlier.kill('SIGKILL'));
+    const running = withJobSteps(store, 1_000, async noting => {
+      await writeJson(noting, key, {...queued, status: 'running', progress: 'Preparing isolated browser worker.'});
+      await writeJson(noting, key, {...queued, status: 'running', progress: 'Waiting for the render slot.'}, {overwrite: true});
+      worker = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'stands-in-for-a-worker'], {stdio: 'ignore'});
+      await new Promise((_, reject) => worker!.once('exit', (_code, signal) => reject(new Error(`ended by ${signal}`))));
+    });
+    await assert.rejects(running, (error: Error) => {
+      assert.match(error.message, /^The jobs were still running after 1000 ms\. Steps:\n[\d.]+ s job-render running: Preparing isolated browser worker\.\n[\d.]+ s job-render running: Waiting for the render slot\.\nProcesses:\n/);
+      assert.match(error.message, /\n\d+ for [\d:.-]+: .* stands-in-for-a-worker$/m);
+      assert.doesNotMatch(error.message, /was-there-before/);
+      return true;
+    });
+    await eventually(() => assert.equal(worker?.signalCode, 'SIGKILL'), 'the end of the process a job left', 5_000, {read: busyLoad});
+    assert.deepEqual([earlier.exitCode, earlier.signalCode], [null, null], 'a process from before the jobs is left alone');
+    assert.equal(await withJobSteps(store, chromeTimeout(20_000), async () => 'done'), 'done');
+    const idle = {load: 0, cores: 8};
+    assert.ok(mp4StepsMs(idle) + 30_000 <= chromeTimeout(120_000, idle), 'the MP4 test says its steps before its own timeout ends it');
+  } finally {await rm(root, {recursive: true, force: true});}
+});
 test('[browser] local worker runs the real browser and publishes verified screenshots and test reports', {timeout: chromeTimeout(120_000)}, async () => {
   const root = await mkdtemp(join(tmpdir(), 'sws-worker-test-'));
   try {
@@ -129,7 +170,7 @@ test('[browser] local worker runs the real browser and publishes verified screen
       assert.equal(createHash('sha256').update(value.body).digest('hex'), artifact.sha256);
     }
     const tested = await runJob(job('test', 'all'), revision(), store);
-    assert.equal(tested.status, 'completed', tested.error);
+    assert.equal(tested.status, 'completed', await jobFailure(tested, store));
     assert.equal(tested.artifacts[0]?.name, 'test-report.json');
     const report = await store.get(tested.artifacts[0]!.key);
     assert.equal(JSON.parse(Buffer.from(report!.body).toString()).scenarios[0].status, 'passed');
@@ -157,12 +198,15 @@ test('[browser] a job loads the widget files a media array names, in a widget th
     const prepared = await prepareSnapshot(source, store, 'projects/project-test/prepared/revision-media');
     const media: Revision = {id: 'revision-media', projectId: 'project-test', createdAt: new Date().toISOString(), snapshot: source, status: 'ready', diagnostics: [], prepared};
     const tested = await runJob({...job('test', 'all'), id: 'job-media', revisionId: 'revision-media'}, media, store);
-    assert.equal(tested.status, 'completed', tested.error);
+    assert.equal(tested.status, 'completed', await jobFailure(tested, store));
     const report = JSON.parse(Buffer.from((await store.get(tested.artifacts[0]!.key))!.body).toString());
     assert.equal(report.scenarios[0].status, 'passed', JSON.stringify(report.scenarios[0]));
   } finally {await rm(root, {recursive: true, force: true});}
 });
 
+/** How long the MP4 test's jobs have: less than the test, read at the same time, by the room that `ps` may need. */
+const mp4StepsMs = (at?: {load: number; cores: number}) => chromeTimeout(100_000, at);
+const MP4_STEPS_MS = mp4StepsMs();
 // The hosted Sandbox's Chromium could not decode H.264 (SDK-20); the local Studio runs the system Chrome, which can.
 test('[browser] a local job plays an H.264 MP4 the widget loads, in a test and in a render', {timeout: chromeTimeout(120_000)}, async t => {
   const [browser, tooling] = await Promise.all([detectBrowser(), detectMediaTooling({})]);
@@ -184,13 +228,16 @@ test('[browser] a local job plays an H.264 MP4 the widget loads, in a test and i
     };
     const prepared = await prepareSnapshot(source, store, 'projects/project-test/prepared/revision-mp4');
     const revision: Revision = {id: 'revision-mp4', projectId: 'project-test', createdAt: new Date().toISOString(), snapshot: source, status: 'ready', diagnostics: [], prepared};
-    const tested = await runJob({...job('test', 'all'), id: 'job-mp4-test', revisionId: 'revision-mp4'}, revision, store);
-    assert.equal(tested.status, 'completed', tested.error);
-    const report = JSON.parse(Buffer.from((await store.get(tested.artifacts[0]!.key))!.body).toString());
-    assert.equal(report.scenarios[0].status, 'passed', JSON.stringify(report.scenarios[0]));
-    // A render waits for every <video> to load and fails the job with "Video failed to load" when it cannot.
-    const rendered = await runJob({...job('render', 'image'), id: 'job-mp4-render', revisionId: 'revision-mp4'}, revision, store);
-    assert.equal(rendered.status, 'completed', rendered.error);
+    // On 2026-12-31 this test ran out of its 360 s, and nothing in the log said in which job or step (#133).
+    await withJobSteps(store, MP4_STEPS_MS, async noting => {
+      const tested = await runJob({...job('test', 'all'), id: 'job-mp4-test', revisionId: 'revision-mp4'}, revision, noting);
+      assert.equal(tested.status, 'completed', await jobFailure(tested, store));
+      const report = JSON.parse(Buffer.from((await store.get(tested.artifacts[0]!.key))!.body).toString());
+      assert.equal(report.scenarios[0].status, 'passed', JSON.stringify(report.scenarios[0]));
+      // A render waits for every <video> to load and fails the job with "Video failed to load" when it cannot.
+      const rendered = await runJob({...job('render', 'image'), id: 'job-mp4-render', revisionId: 'revision-mp4'}, revision, noting);
+      assert.equal(rendered.status, 'completed', await jobFailure(rendered, store));
+    });
   } finally {await rm(root, {recursive: true, force: true});}
 });
 
@@ -205,7 +252,7 @@ test('[browser] the verify-hosted verification scenario passes with reload and w
       const prepared = await prepareSnapshot(value, store, `projects/project-test/prepared/verification-${mode}`);
       const verification: Revision = {id: `verification-${mode}`, projectId: 'project-test', createdAt: new Date().toISOString(), snapshot: value, status: 'ready', diagnostics: [], prepared};
       const tested = await runJob({...job('test', 'all'), id: `job-verification-${mode}`, revisionId: verification.id}, verification, store);
-      assert.equal(tested.status, 'completed', tested.error);
+      assert.equal(tested.status, 'completed', await jobFailure(tested, store));
       const report = JSON.parse(Buffer.from((await store.get(tested.artifacts[0]!.key))!.body).toString());
       assert.equal(report.scenarios[0].status, 'passed', `${mode}: ${JSON.stringify(report.scenarios[0])}`);
     }
@@ -616,7 +663,7 @@ test('[browser] a test job whose scenario switches googleFont through updateFiel
     const google = await fakeGoogle();
     const value = googleFontRevision('revision-font-test');
     const tested = await runJob({...job('test', 'all'), projectId: value.projectId, revisionId: value.id, id: 'job-local-font-test'}, value, store, {fonts: google.fonts});
-    assert.equal(tested.status, 'completed', tested.error);
+    assert.equal(tested.status, 'completed', await jobFailure(tested, store));
     assert.equal(tested.fontPass, 2, 'the smoke run and the scenario missed both families in one pass');
     const report = await artifactJson(store, tested, 'test-report.json');
     assert.equal(report.smoke.status, 'passed', JSON.stringify(report.smoke));
