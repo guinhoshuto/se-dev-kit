@@ -68,7 +68,8 @@ test("six layers of three widgets take their own folder's code in one Save, with
   assert.equal(work.plan.ok, true, JSON.stringify(work.plan));
   const each = asked.map(([name, dir]) => ({name, commit: source().to, dir: dir || undefined, changedTabs: KINDS[dir][1] ? ["js", "fields"] : ["js"]}));
   const out = [["Timer", true], ["Frame", true], ["Image", false], ["Frame", true]].map(([name, custom]) => ({name, custom}));
-  assert.deepEqual([work.plan.layers, work.plan.leftOut, work.plan.saveCount], [each, out, 1]);
+  const lists = (dir) => ({changedDefaults: [], newFields: KINDS[dir][1] ? [{key: "speed", label: KINDS[dir][1], value: 1}] : []});
+  assert.deepEqual([work.plan.layers, work.plan.leftOut, work.plan.saveCount], [each.map((entry) => ({...entry, ...lists(entry.dir ?? "")})), out, 1]);
   assert.doesNotMatch(work.text(), /PRIVATEGOAL|timer\(\)/, "a layer left out leaves the page as hashes only");
   assert.deepEqual([await session.saves(), kept(await session.widgets())], [0, kept(widgets)], "a plan writes nothing");
 

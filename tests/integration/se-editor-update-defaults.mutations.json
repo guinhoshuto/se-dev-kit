@@ -1,0 +1,53 @@
+{
+  "mutations": [
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "action: replace && is === 'old default' && Object.hasOwn(entry, 'new') ? 'replace'",
+      "to": "action: replace && is !== 'missing' && Object.hasOwn(entry, 'new') ? 'replace'",
+      "test": "tests/integration/se-editor-update-defaults.test.mjs",
+      "name": "^six layers take"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "for (const entry of changed) read.data[entry.key] = entry.new;",
+      "to": "for (const entry of changed) read.data = {[entry.key]: entry.new};",
+      "test": "tests/integration/se-editor-update-defaults.test.mjs",
+      "name": "^six layers take"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "        ...defaultLists(code), ...storedAnswer",
+      "to": "        ...storedAnswer",
+      "test": "tests/integration/se-editor-update-defaults.test.mjs",
+      "name": "^an update that changes no default"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "    if (now.stored.some(({stored}) => stored !== 'old default') || now.rest.hash !== rest.hash) return {ok: false, error: 'The DATA is not as planned: nothing was written.'};\n",
+      "to": "",
+      "test": "tests/integration/se-editor-update-defaults.test.mjs",
+      "name": "^DATA that changes after the plan"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-ego.mjs",
+      "from": "    if (!error.scanned) throw error;\n",
+      "to": "    throw error;\n",
+      "test": "tests/integration/se-editor-update-defaults.test.mjs",
+      "name": "^an overlay at a commit"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "return {ok: false, unsupported: true, error: `The field \"${label}\" of \"${layer}\" is not one text",
+      "to": "return {ok: false, error: `The field \"${label}\" of \"${layer}\" is not one text",
+      "test": "tests/integration/se-editor-update-defaults.test.mjs",
+      "name": "^a field write on a color"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-update.js",
+      "from": "if (legends.length === 1) return",
+      "to": "if (false) return",
+      "test": "tests/integration/se-editor-update-defaults.test.mjs",
+      "name": "^a field write on a color"
+    }
+  ]
+}
