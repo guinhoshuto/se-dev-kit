@@ -221,6 +221,10 @@ test('code already at `to` with DATA at the old default is not applied: the name
   assert.deepEqual(stop(await work.verify()), [false, 'PERSISTENCE_INCONCLUSIVE_NO_RETRY', undefined]);
   assert.equal((await work.apply()).state, 'saved-and-reopened');
   assert.deepEqual([editor.saves, editor.data()], [1, [{alert: NEW, title: 'mine'}]]);
+  // The real editor is known to keep DATA written in a layer opened again after its code's Done, as a create does.
+  const written = editor.calls.indexOf('seEditor.writeDefaults');
+  assert.deepEqual(editor.calls.slice(written - 3, written + 2).map((name) => name.replace('seEditor.', '')).filter((name) => name !== 'codeEditorOpen'),
+    ['apply', 'done', 'open', 'writeDefaults', 'done']);
 });
 
 test('DATA that changed since the plan stops before any write, and DATA that is not the result stops before and after Save', async (t) => {

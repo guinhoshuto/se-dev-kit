@@ -139,6 +139,13 @@
       "to": "const layouts = LAYOUTS.slice(1).map(",
       "test": "tests/unit/se-editor-update-defaults.test.mjs",
       "name": "^the commit search takes"
+    },
+    {
+      "file": "skills/se-widget-studio/scripts/se-editor-transaction.mjs",
+      "from": "      requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');\n      // The DATA goes in",
+      "to": "      if (!bound.some(({layer, changed}) => layer === name && changed.length)) requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');\n      else { await call(page, 'seEditor.writeDefaults', bound.find(({layer}) => layer === name)); requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE'); continue; }\n      // The DATA goes in",
+      "test": "tests/unit/se-editor-update-defaults.test.mjs",
+      "name": "^code already at `to`"
     }
   ]
 }

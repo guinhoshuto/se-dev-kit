@@ -434,9 +434,12 @@ export async function applyTransaction(page, envelope, checkpoint, persist, opti
     for (const name of names) {
       requireOK(await call(page, 'seEditor.open', name), 'LAYER_MISSING_OR_AMBIGUOUS');
       requireOK(await call(page, 'seEditor.apply'), 'WRITE_REFUSED');
-      // In the code editor still open, before its Done.
+      requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
+      // The DATA goes in after the code's Done, in the layer opened again, as writeLayer() does on the real editor.
       const data = bound.find(({layer, changed}) => layer === name && changed.length);
-      if (data && !(await call(page, 'seEditor.writeDefaults', data))?.ok) throw keyed('DEFAULTS_WRITE_REFUSED', [name]);
+      if (!data) continue;
+      await opened(page, name, options);
+      if (!(await call(page, 'seEditor.writeDefaults', data))?.ok) throw keyed('DEFAULTS_WRITE_REFUSED', [name]);
       requireOK(await call(page, 'seEditor.done'), 'DONE_INCONCLUSIVE');
     }
   }
